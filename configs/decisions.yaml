@@ -1,0 +1,138 @@
+# Decisions to lock before confirmation (spec only; read-only by convention).
+#
+# Each entry is decided by a named stage on DISCOVERY / PILOT data, outcome-blind where noted,
+# then frozen with:   eegtda decisions lock <name> <value-as-yaml> --rationale "..."
+# Locks are recorded in configs/decisions.locked.yaml (commit it: it is the audit trail).
+#
+# `proposed` is only used when running with --allow-proposed (pilot / dev runs).
+
+reference:
+  stage: 4
+  description: Common re-reference scheme.
+  options: [average, laplacian]
+  proposed: average
+
+window_length_s:
+  stage: 4
+  description: Non-overlapping window length, chosen by blinded split-half reliability.
+  options: [30, 60]
+  proposed: 30
+
+band:
+  stage: 4
+  description: Primary connectivity band (the other is secondary).
+  options: [theta_alpha, delta]
+  proposed: theta_alpha
+
+sub_epoch_design:
+  stage: 4
+  description: >
+    Sub-epoch length (s) and overlap (Hann taper) used inside each window for the dwPLI estimate.
+    Simulation (uncoupled pink noise, 4-13 Hz, 30 s windows): 2 s/50% overlap gives K=29 and about
+    the same noise as a 60 s window without overlap, so 30 s time resolution is kept at about half
+    the noise of 2 s/0%. Under true coupling the debiased estimator has a finite-K downward bias
+    (~0.8/K), which overlap does not remove. Compare designs by split-half reliability in the pilot.
+  options:
+    - {sub_epoch_s: 2.0, overlap: 0.0}
+    - {sub_epoch_s: 2.0, overlap: 0.5}
+    - {sub_epoch_s: 1.0, overlap: 0.0}
+  proposed: {sub_epoch_s: 2.0, overlap: 0.0}
+
+suppressed_windows_in_primary_cloud:
+  stage: 4
+  description: >
+    Whether suppressed-background windows enter the primary cloud. If their dwPLI is
+    indistinguishable from estimation noise, exclude them and treat suppression time as a benchmark.
+  options: [true, false]
+  proposed: true
+
+use_pca:
+  stage: 5
+  description: Project edge vectors with a patient-weighted PCA (only if it preserves within-patient distances).
+  options: [true, false]
+  proposed: false
+
+pca_n_components:
+  stage: 5
+  description: Number of PCA components (null if use_pca is false).
+  options: [null, 8]
+  proposed: null
+
+sampling_bins:
+  stage: 6
+  description: >
+    Clock-time bins over the primary epoch for equal-per-bin sampling. Needs time since ROSC at
+    hour resolution; metadata.csv only has days_from_arrest (see docs/dataset.md), so this
+    proposal may have to become per-day / per-recording bins.
+  options: ["n_bins x bin_hours"]
+  proposed: {n_bins: 4, bin_hours: 6}
+
+cloud_size:
+  stage: 6
+  description: Windows per patient cloud (fixed across patients).
+  options: [300]
+  proposed: 300
+
+n_subsamples:
+  stage: 6
+  description: Repeated subsamples per patient; downstream summaries are averaged.
+  options: [20]
+  proposed: 20
+
+min_coverage_rule:
+  stage: 6
+  description: >
+    Minimum clean-window coverage per patient (per bin and total). Set AFTER the Stage 0 audit,
+    without reference to outcome. Excluded patients are counted by CPC.
+  options: ["free-form rule"]
+  proposed: null
+
+landscape_grid:
+  stage: 7
+  description: Fixed grid for persistence landscapes / Betti curves (on scale-normalized distances).
+  options: ["free-form: start, stop, n_points"]
+  proposed: null
+
+landscape_n_levels:
+  stage: 7
+  description: Number of landscape levels.
+  options: [3, 5]
+  proposed: 5
+
+h0_h1_weighting:
+  stage: 7
+  description: Relative weighting of H0 and H1 landscapes in the joint primary test (fixed in discovery).
+  options: ["free-form"]
+  proposed: null
+
+recurrence_lags_min:
+  stage: 8
+  description: Lags (minutes) for the recurrence curve R_i(lag).
+  options: [[1, 5, 15, 30]]
+  proposed: [1, 5, 15, 30]
+
+recurrence_quantile:
+  stage: 8
+  description: Quantile of each patient's own pairwise distances defining the recurrence radius r_i.
+  options: ["free-form"]
+  proposed: null
+
+recurrence_summary:
+  stage: 8
+  description: The single prespecified scalar summarizing R_i(lag) over lags.
+  options: ["free-form"]
+  proposed: null
+
+outcome_coding:
+  stage: 11
+  description: Primary outcome coding. 1-2 vs 4-5 is always run as a labelled sensitivity analysis.
+  options: [ordinal_1_5, 1-2_vs_3-5]
+  proposed: ordinal_1_5
+
+covariate_set:
+  stage: 11
+  description: >
+    Covariates for adjustment (benchmarks are handled separately in the incremental-value model).
+    metadata.csv currently provides only sex; add age, rhythm, TTM, site etc. if they exist elsewhere.
+  options: ["free-form list"]
+  proposed: [sex]

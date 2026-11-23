@@ -1,0 +1,74 @@
+# eeg-tda-cpc
+
+Proof-of-concept: do post-cardiac-arrest CPC groups differ in the **topology of their
+connectivity-state clouds** (and in how those states are traversed over time), beyond classical EEG
+measures? Debiased wPLI per 30/60 s window -> one point cloud per patient -> persistent homology
+(H0 + H1 landscapes), with a temporal recurrence endpoint, strong benchmarks, and a locked
+discovery/confirmation design.
+
+Project plan: [`docs/plan.md`](docs/plan.md). Stage map and checklist: [`docs/pipeline.md`](docs/pipeline.md).
+How the private dataset maps on, and what it cannot support: [`docs/dataset.md`](docs/dataset.md).
+
+## Status
+
+Repository **outline**. The plumbing works and is tested (config, decision locking, stage registry,
+CLI, outcome-blind guard, one-shot confirmation guard, vectorisation, outcome coding, surrogates),
+and **Stage 0 is implemented** against the dataset's `metadata.csv` + JSON sidecars (ingestion,
+channel mapping, CPC-stratified split, pilot sample, coverage), as is the **dwPLI estimator**
+(Hann sub-epochs, optional overlap, odd/even and contiguous split halves). Stages 1-12 are typed stubs with
+docstrings that carry the agreed spec.
+
+## Install
+
+```bash
+pip install -e ".[dev]"      # mne, mne-connectivity, ripser, gudhi, kmapper, statsmodels, ...
+pytest
+eegtda stages
+```
+
+Heavy libraries are imported lazily inside functions, so the plumbing and tests run without them.
+
+## Layout
+
+```
+configs/
+  default.yaml              all non-decision parameters ("proposed" values are flagged)
+  decisions.yaml            the decisions the pilot must fix (options + proposals)
+  decisions.locked.yaml     audit trail of locks (commit this)
+docs/                       plan.md, pipeline.md, dataset.md
+scripts/                    inspect_edf_structure.py (header-only, privacy-preserving EDF summary)
+src/eegtda/
+  config.py decisions.py paths.py schemas.py pipeline.py cli.py
+  cohort/          S0   metadata (covariates vs outcomes), coverage, split, reporting
+  preprocessing/   S1   channel map, units, filter, re-reference
+  windows/         S2   windowing, artifact QC, ACNS-style background
+  connectivity/    S3   dwPLI, edge vectorisation, window benchmarks
+  pilot/           S4-5 split-half reliability, decision rules, metric/PCA check
+  sampling/        S6   equal-size clouds, occupancy-equalised and continuous-only variants
+  topology/        S7   Rips (maxdim=1), landscapes/Betti curves, scale normalisation, readouts
+  temporal/        S8   recurrence R_i(lag), autocorrelation comparators
+  benchmarks/      S9   patient-level classical benchmarks
+  validation/      S10  spectrum-preserving surrogates, simulation, Gaussian null (sensitivity)
+  stats/           S11  outcome coding, primary landscape test, incremental value, sensitivities, confirmation guard
+  interpretation/  S12  windows of interest, Mapper atlas, blinded review packets
+  utils/                outcome guard, seeded RNGs, logging
+tests/
+data/{raw,interim,processed}/    not committed
+results/                         not committed
+```
+
+## Workflow
+
+1. Copy `configs/default.yaml` to `configs/local.yaml` (git-ignored), set `dataset.metadata_csv`, then
+   `eegtda run 0 --config configs/local.yaml` - ingest, audit coverage by CPC, lock the split and pilot sample.
+2. Run S1-S3, then S4/S5/S10 on the pilot subset with `--allow-proposed` (outcome-blind).
+3. `eegtda decisions lock <name> <value> --rationale "..."` for each pilot decision.
+4. Run S1-S3 on everyone, then S6-S9, then S11 on discovery; lock the remaining choices.
+5. `eegtda confirm` - **once**. Then `eegtda run 12` for interpretation.
+
+`eegtda decisions status` shows what is still unlocked.
+
+## Data hygiene
+
+Patient data never enters git: `data/` and `results/` are ignored. Only
+`configs/decisions.locked.yaml` is meant to be committed.

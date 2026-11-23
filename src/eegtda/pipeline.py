@@ -1,0 +1,122 @@
+"""Stage registry and orchestrator.
+
+Every stage is a module `eegtda.<pkg>.stage` exposing `run(cfg, patient_id=None)` (or another
+`entry`). Per-patient stages are fanned out over patients; global stages run once.
+Stages flagged `outcome_blind` execute inside the outcome guard.
+"""
+
+from __future__ import annotations
+
+import importlib
+from collections.abc import Callable
+from contextlib import nullcontext
+from dataclasses import dataclass
+
+from eegtda.cohort.split import Subset
+from eegtda.config import Config
+from eegtda.utils.logging import get_logger
+from eegtda.utils.outcome_guard import outcome_blind
+
+log = get_logger("pipeline")
+
+
+@dataclass(frozen=True)
+class Stage:
+    id: int
+    name: str
+    phase: str  # phase0_pilot | phase1_discovery | phase3_interpretation (phase2 = `confirm`)
+    module: str
+    summary: str
+    entry: str = "run"
+    per_patient: bool = False
+    outcome_blind: bool = True
+    requires: tuple[str, ...] = ()  # decisions that must be locked (or proposed, for pilots)
+
+
+STAGES: tuple[Stage, ...] = (
+    Stage(0, "cohort_audit_split", "phase0_pilot", "eegtda.cohort.stage",
+          "Inclusion, metadata, coverage map by CPC/site, discovery/confirmation split.",
+          outcome_blind=False),
+    Stage(1, "harmonize", "phase0_pilot", "eegtda.preprocessing.stage",
+          "Channel map, resample, band-pass + notch, re-reference, align to ROSC.",
+          per_patient=True, requires=("reference",)),
+    Stage(2, "windows_qc_background", "phase0_pilot", "eegtda.windows.stage",
+          "Non-overlapping windows, artifact flags, ACNS-style background class.",
+          per_patient=True, requires=("window_length_s",)),
+    Stage(3, "connectivity", "phase0_pilot", "eegtda.connectivity.stage",
+          "Debiased wPLI edge vectors z_w (171-d) + window-level benchmarks.",
+          per_patient=True, requires=("window_length_s", "band", "sub_epoch_design")),
+    Stage(4, "reliability_pilot", "phase0_pilot", "eegtda.pilot.stage",
+          "Outcome-blind split-half reliability; proposes window length, band, suppressed-window rule.",
+          entry="run_reliability"),
+    Stage(5, "metric_projection_check", "phase0_pilot", "eegtda.pilot.stage",
+          "Euclidean on full edge vectors vs patient-weighted PCA; keep PCA only if it preserves distances.",
+          entry="run_metric_check", requires=("window_length_s", "band", "sub_epoch_design")),
+    Stage(6, "sample_clouds", "phase1_discovery", "eegtda.sampling.stage",
+          "Equal windows per patient from clock-time bins; repeated subsamples; coverage rule.",
+          per_patient=True,
+          requires=("suppressed_windows_in_primary_cloud", "sampling_bins", "cloud_size",
+                    "n_subsamples", "min_coverage_rule")),
+    Stage(7, "persistent_homology", "phase1_discovery", "eegtda.topology.stage",
+          "Rips (maxdim=1) on raw + scale-normalized clouds; H0/H1 landscapes and Betti curves.",
+          per_patient=True,
+          requires=("use_pca", "pca_n_components", "landscape_grid", "landscape_n_levels")),
+    Stage(8, "temporal_endpoint", "phase1_discovery", "eegtda.temporal.stage",
+          "Recurrence R_i(lag) in original time order + autocorrelation comparators.",
+          per_patient=True,
+          requires=("window_length_s", "recurrence_lags_min", "recurrence_quantile",
+                    "recurrence_summary")),
+    Stage(9, "patient_benchmarks", "phase1_discovery", "eegtda.benchmarks.stage",
+          "Background fractions, suppression, band power, mean dwPLI, spread, effective dimension, reliability.",
+          per_patient=True, requires=("window_length_s", "band")),
+    Stage(10, "pipeline_validation", "phase0_pilot", "eegtda.validation.stage",
+          "Spectrum-preserving surrogates + simulated state switching; Gaussian null as sensitivity only."),
+    Stage(11, "statistics", "phase1_discovery", "eegtda.stats.stage",
+          "Primary joint H0+H1 landscape test, incremental value, secondary temporal, sensitivities.",
+          entry="run_discovery", outcome_blind=False,
+          requires=("outcome_coding", "covariate_set", "h0_h1_weighting")),
+    Stage(12, "interpretation", "phase3_interpretation", "eegtda.interpretation.stage",
+          "Windows driving differences, outcome-blind Mapper atlas, blinded EEG review packets.",
+          outcome_blind=False),
+)
+
+
+def get_stage(stage_id: int) -> Stage:
+    for s in STAGES:
+        if s.id == stage_id:
+            return s
+    raise KeyError(f"No such stage: {stage_id}")
+
+
+def resolve(stage: Stage) -> Callable[..., None]:
+    return getattr(importlib.import_module(stage.module), stage.entry)
+
+
+def _run_one(stage: Stage, cfg: Config, patient_id: str | None) -> None:
+    fn = resolve(stage)
+    with outcome_blind() if stage.outcome_blind else nullcontext():
+        fn(cfg, patient_id=patient_id)
+
+
+def run_stage(
+    stage_id: int,
+    cfg: Config,
+    patient_id: str | None = None,
+    subset: Subset = "all",  # all | pilot | discovery | confirmation
+    n_jobs: int = 1,
+) -> None:
+    stage = get_stage(stage_id)
+    cfg.decisions.assert_available(stage.requires)
+    log.info("Stage %d (%s)", stage.id, stage.name)
+
+    if not stage.per_patient or patient_id is not None:
+        _run_one(stage, cfg, patient_id)
+        return
+
+    from joblib import Parallel, delayed
+
+    from eegtda.cohort.split import load_patient_ids
+
+    ids = load_patient_ids(cfg, subset)
+    log.info("Running stage %d on %d patients (subset=%s, jobs=%d)", stage.id, len(ids), subset, n_jobs)
+    Parallel(n_jobs=n_jobs)(delayed(_run_one)(stage, cfg, pid) for pid in ids)

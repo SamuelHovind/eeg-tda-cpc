@@ -1,0 +1,274 @@
+"""Stage 0 ingestion: metadata.csv + per-EDF JSON sidecars -> canonical tables.
+
+Input (see docs/dataset.md):
+  metadata.csv  one row per EDF: edf_file, json_file, recording_key, patient_key, edf_sequence,
+                sex, cpc_discharge, days_from_arrest, <edf duration>, recording_duration_seconds
+  <json_file>   {"channels": [{label, physical_dimension, physical_min/max, digital_min/max,
+                sample_count, samples_per_data_record, sampling_rate_hz}, ...]}
+
+Output (outcome-linked data is kept in its own table, readable only outside outcome-blind stages):
+  recordings.parquet  one row per EDF (schemas.RECORDING_COLUMNS)           outcome-blind
+  patients.parquet    one row per patient (schemas.PATIENT_COLUMNS)         outcome-blind
+  outcomes.parquet    patient_id, cpc (CPC at discharge)                    outcome-linked
+
+Error messages report counts and row numbers only, never keys, IDs or file names.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+from pathlib import Path
+from typing import Any, cast
+
+import pandas as pd
+
+from eegtda.config import Config
+from eegtda.paths import Paths
+from eegtda.preprocessing.channels import map_channel_names, missing_channels, unit_scale_to_uv
+from eegtda.schemas import OUTCOME_COLUMNS, PATIENT_COLUMNS, RECORDING_COLUMNS
+from eegtda.utils.logging import get_logger
+from eegtda.utils.outcome_guard import assert_outcome_access_allowed
+
+log = get_logger("cohort.metadata")
+
+CANONICAL_COLUMNS = (
+    "edf_file",
+    "json_file",
+    "recording_key",
+    "patient_key",
+    "edf_sequence",
+    "sex",
+    "cpc",
+    "days_from_arrest",
+    "edf_duration_s",
+    "recording_duration_s",
+)
+
+_CPC_PATTERN = r"(?i)^\s*(?:cpc\s*)?([1-5])(?:\.0+)?\s*$"
+
+
+class MetadataError(ValueError):
+    """metadata.csv or a JSON sidecar does not look as expected."""
+
+
+# --------------------------------------------------------------------------------------------
+# metadata.csv
+# --------------------------------------------------------------------------------------------
+def parse_cpc(values: pd.Series) -> pd.Series:
+    """'1', '2.0', 'CPC 3' -> 1.0-5.0; anything else (blank, 0, 6, '1.5', text) -> NaN."""
+    extracted = values.astype("string").str.extract(_CPC_PATTERN)[0]
+    return pd.to_numeric(extracted, errors="coerce").astype("float64")
+
+
+def read_metadata(cfg: Config) -> pd.DataFrame:
+    """Read metadata.csv with canonical column names and validated, typed columns.
+
+    Contains CPC, so it is outcome-linked: refuses to run inside an outcome-blind stage.
+    """
+    assert_outcome_access_allowed("metadata.csv (contains CPC)")
+    if not cfg.dataset.metadata_csv:
+        raise MetadataError("Set dataset.metadata_csv in the config (path to metadata.csv).")
+    columns = cfg.dataset.columns
+    unknown = set(columns) - set(CANONICAL_COLUMNS)
+    if unknown:
+        raise MetadataError(f"dataset.columns has unknown canonical names: {sorted(unknown)}")
+    absent_cfg = set(CANONICAL_COLUMNS) - set(columns)
+    if absent_cfg:
+        raise MetadataError(f"dataset.columns is missing canonical names: {sorted(absent_cfg)}")
+
+    raw = pd.read_csv(Path(cfg.dataset.metadata_csv), dtype=str)
+    missing = [h for h in columns.values() if h not in raw.columns]
+    if missing:
+        raise MetadataError(f"Column header(s) not found in metadata.csv: {missing}")
+
+    df = raw.rename(columns={actual: canon for canon, actual in columns.items()})[list(CANONICAL_COLUMNS)].copy()
+
+    for key in ("recording_key", "patient_key", "edf_file", "json_file"):
+        df[key] = df[key].astype("string").str.strip()
+        n_missing = int(df[key].isna().sum() + (df[key] == "").sum())
+        if n_missing:
+            raise MetadataError(f"{n_missing} row(s) have an empty {key}")
+    df["sex"] = df["sex"].astype("string").str.strip()
+    for num in ("edf_sequence", "days_from_arrest", "edf_duration_s", "recording_duration_s"):
+        df[num] = pd.to_numeric(df[num], errors="coerce")
+    n_unparseable = int(df["cpc"].notna().sum() - parse_cpc(df["cpc"]).notna().sum())
+    df["cpc"] = parse_cpc(df["cpc"])
+    if n_unparseable:
+        log.warning("%d non-empty CPC value(s) could not be parsed as 1-5 and were set to missing", n_unparseable)
+
+    _validate(df)
+    return df
+
+
+def _validate(df: pd.DataFrame) -> None:
+    dup_rec = int(df["recording_key"].duplicated().sum())
+    if dup_rec:
+        raise MetadataError(f"{dup_rec} duplicated recording_key value(s)")
+    dup_seq = int(df.duplicated(["patient_key", "edf_sequence"]).sum())
+    if dup_seq:
+        raise MetadataError(f"{dup_seq} duplicated (patient_key, edf_sequence) pair(s)")
+    if df["edf_sequence"].isna().any():
+        raise MetadataError(f"{int(df['edf_sequence'].isna().sum())} row(s) have no numeric edf_sequence")
+    for col in ("cpc", "sex"):
+        n_conflict = int((df.groupby("patient_key")[col].nunique(dropna=True) > 1).sum())
+        if n_conflict:
+            raise MetadataError(f"{n_conflict} patient(s) have conflicting {col} values across recordings")
+
+
+# --------------------------------------------------------------------------------------------
+# JSON sidecars
+# --------------------------------------------------------------------------------------------
+def read_channels(json_path: Path) -> list[dict[str, Any]]:
+    with open(json_path, encoding="utf-8") as fh:
+        data = json.load(fh)
+    channels = data.get("channels") if isinstance(data, dict) else None
+    if not isinstance(channels, list) or not channels:
+        raise MetadataError("JSON sidecar has no non-empty 'channels' list")
+    return channels
+
+
+def layout_features(channels: list[dict[str, Any]], aliases: dict[str, str]) -> dict[str, Any]:
+    """Per-recording channel-layout summary (see schemas.RECORDING_COLUMNS)."""
+    labels = [str(c.get("label", "")) for c in channels]
+    fs = [float(c.get("sampling_rate_hz", math.nan)) for c in channels]
+    counts = [float(c.get("sample_count", math.nan)) for c in channels]
+    durations = [n / f for n, f in zip(counts, fs, strict=True) if f and f > 0 and n == n]
+
+    issue = ""
+    try:
+        mapping = map_channel_names(labels, aliases)
+    except ValueError:
+        mapping, issue = {}, "duplicate_channel_mapping"
+    eeg = [i for i, lab in enumerate(labels) if lab in mapping]
+    eeg_fs = {fs[i] for i in eeg}
+    units = {str(channels[i].get("physical_dimension", "")).strip() for i in eeg}
+    signature = "|".join(f"{lab}@{f:g}" for lab, f in zip(labels, fs, strict=True))
+    return {
+        "json_duration_s": max(durations) if durations else math.nan,
+        "n_channels": len(channels),
+        "layout_id": hashlib.sha1(signature.encode()).hexdigest()[:8],
+        "eeg_complete": not missing_channels(mapping),
+        "eeg_fs_hz": next(iter(eeg_fs)) if len(eeg_fs) == 1 else math.nan,
+        "eeg_unit": next(iter(units)) if len(units) == 1 else ("mixed" if units else ""),
+        "eeg_unit_scale_to_uv": unit_scale_to_uv(next(iter(units))) if len(units) == 1 else math.nan,
+        "layout_issue": issue,
+    }
+
+
+class _PathResolver:
+    """Resolve edf_file / json_file entries: relative to metadata.csv's folder, else by file name."""
+
+    def __init__(self, root: Path) -> None:
+        self.root = root
+        self._index: dict[str, Path] | None = None
+
+    def __call__(self, value: str) -> Path | None:
+        p = Path(value)
+        candidate = p if p.is_absolute() else self.root / p
+        if candidate.exists():
+            return candidate
+        if self._index is None:
+            self._index = {f.name: f for f in self.root.rglob("*") if f.is_file()}
+        return self._index.get(p.name)
+
+
+# --------------------------------------------------------------------------------------------
+# Public API
+# --------------------------------------------------------------------------------------------
+def build_patient_tables(cfg: Config) -> dict[str, int]:
+    """Write recordings / patients / outcomes tables. Returns summary counts (no identifiers)."""
+    meta = read_metadata(cfg)
+    assert cfg.dataset.metadata_csv is not None  # validated by read_metadata
+    resolve = _PathResolver(Path(cfg.dataset.metadata_csv).parent)
+
+    rows, unresolved, bad_json = [], 0, 0
+    for r in meta.itertuples(index=False):
+        edf, js = resolve(str(r.edf_file)), resolve(str(r.json_file))
+        if edf is None or js is None:
+            unresolved += 1
+            continue
+        try:
+            feats = layout_features(read_channels(js), cfg.dataset.channel_aliases)
+        except (MetadataError, json.JSONDecodeError, OSError):
+            bad_json += 1
+            continue
+        rows.append(
+            {
+                "recording_id": r.recording_key,
+                "patient_id": r.patient_key,
+                "edf_path": str(edf),
+                "json_path": str(js),
+                "edf_sequence": int(cast("float", r.edf_sequence)),
+                "days_from_arrest": r.days_from_arrest,
+                "edf_duration_s": r.edf_duration_s,
+                "recording_duration_s": r.recording_duration_s,
+                **feats,
+            }
+        )
+    if unresolved or bad_json:
+        raise MetadataError(
+            f"{unresolved} recording(s) with a missing EDF/JSON file and {bad_json} unreadable JSON sidecar(s); "
+            "check dataset.metadata_csv and the file locations."
+        )
+
+    recordings = (
+        pd.DataFrame(rows)[list(RECORDING_COLUMNS)].sort_values(["patient_id", "edf_sequence"]).reset_index(drop=True)
+    )
+    g = recordings.groupby("patient_id")
+    sex = meta.groupby("patient_key")["sex"].first()
+    patients = pd.DataFrame(
+        {
+            "sex": sex,
+            "n_recordings": g.size(),
+            "first_day_from_arrest": g["days_from_arrest"].min(),
+            "last_day_from_arrest": g["days_from_arrest"].max(),
+            "total_edf_h": g["edf_duration_s"].sum() / 3600.0,
+            "total_recording_h": g["recording_duration_s"].sum() / 3600.0,
+        }
+    )
+    patients.index.name = "patient_id"
+    patients = patients.reset_index()[list(PATIENT_COLUMNS)]
+    outcomes = (
+        meta.groupby("patient_key")["cpc"].first().rename_axis("patient_id").reset_index()[list(OUTCOME_COLUMNS)]
+    )
+
+    paths = Paths.from_config(cfg)
+    paths.cohort_dir.mkdir(parents=True, exist_ok=True)
+    recordings.to_parquet(paths.recordings_table, index=False)
+    patients.to_parquet(paths.patients_table, index=False)
+    outcomes.to_parquet(paths.outcomes_table, index=False)
+
+    summary = {
+        "n_patients": len(patients),
+        "n_recordings": len(recordings),
+        "n_cpc_missing": int(outcomes["cpc"].isna().sum()),
+        "n_recordings_eeg_incomplete": int((~recordings["eeg_complete"]).sum()),
+        "n_recordings_non_uv_or_unknown_unit": int((recordings["eeg_unit_scale_to_uv"] != 1.0).sum()),
+        "n_layouts": int(recordings["layout_id"].nunique()),
+    }
+    log.info("Stage 0 ingestion: %s", summary)
+    return summary
+
+
+def _read_table(path: Path) -> pd.DataFrame:
+    if not path.exists():
+        raise FileNotFoundError(f"{path.name} not found; run Stage 0 (`eegtda run 0`) first.")
+    return pd.read_parquet(path)
+
+
+def load_patients(cfg: Config) -> pd.DataFrame:
+    """Covariate table (outcome-blind). Safe to call anywhere."""
+    return _read_table(Paths.from_config(cfg).patients_table)
+
+
+def load_outcomes(cfg: Config) -> pd.DataFrame:
+    """Outcome-linked table. Raises OutcomeAccessError inside outcome-blind stages."""
+    assert_outcome_access_allowed("the outcome-linked table")
+    return _read_table(Paths.from_config(cfg).outcomes_table)
+
+
+def index_recordings(cfg: Config) -> pd.DataFrame:
+    """One row per EDF (schemas.RECORDING_COLUMNS), outcome-blind."""
+    return _read_table(Paths.from_config(cfg).recordings_table)

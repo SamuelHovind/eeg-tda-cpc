@@ -1,0 +1,216 @@
+"""Typed, strict configuration loaded from YAML (configs/default.yaml + configs/decisions.yaml)."""
+
+from __future__ import annotations
+
+import dataclasses
+import typing
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, TypeVar
+
+import yaml
+
+from eegtda.decisions import Decisions
+
+T = TypeVar("T")
+
+
+class ConfigError(ValueError):
+    """Raised for unknown or missing configuration keys."""
+
+
+@dataclass(frozen=True)
+class ProjectCfg:
+    name: str
+    seed: int
+
+
+@dataclass(frozen=True)
+class PathsCfg:
+    raw_dir: str
+    interim_dir: str
+    processed_dir: str
+    results_dir: str
+
+
+@dataclass(frozen=True)
+class DatasetCfg:
+    metadata_csv: str | None
+    columns: dict[str, str]
+    channel_aliases: dict[str, str]
+    non_eeg_labels: list[str]
+
+
+@dataclass(frozen=True)
+class SplitCfg:
+    strategy: str
+    discovery_fraction: float = 0.5
+
+
+@dataclass(frozen=True)
+class PilotSelectionCfg:
+    n_patients: int
+
+
+@dataclass(frozen=True)
+class CohortCfg:
+    comatose_at_h: float
+    epoch_start_h: float
+    epoch_end_h: float
+    split: SplitCfg
+    pilot: PilotSelectionCfg
+
+
+@dataclass(frozen=True)
+class PreprocessingCfg:
+    target_sfreq_hz: float
+    bandpass_hz: list[float]
+    mains_hz: float
+
+
+@dataclass(frozen=True)
+class ArtifactCfg:
+    flatline_max_uv: float
+    extreme_amplitude_uv: float
+    high_freq_power_ratio: float
+    mains_power_ratio: float
+
+
+@dataclass(frozen=True)
+class BackgroundCfg:
+    suppression_threshold_uv: float
+    suppression_min_duration_s: float
+
+
+@dataclass(frozen=True)
+class WindowsCfg:
+    artifact: ArtifactCfg
+    background: BackgroundCfg
+
+
+@dataclass(frozen=True)
+class ConnectivityCfg:
+    estimator: str
+    taper: str
+    bands_hz: dict[str, list[float]]
+
+
+@dataclass(frozen=True)
+class PilotCfg:
+    reliability_ratio_floor: float | None
+    candidate_window_lengths_s: list[int]
+    candidate_references: list[str]
+
+
+@dataclass(frozen=True)
+class TopologyCfg:
+    maxdim: int
+    coeff: int
+    normalize: str
+
+
+@dataclass(frozen=True)
+class TemporalCfg:
+    autocorrelation_comparator: bool
+    time_shuffle_sanity_check: bool
+
+
+@dataclass(frozen=True)
+class SimulationCfg:
+    n_patients: int
+    state_switching: bool
+
+
+@dataclass(frozen=True)
+class ValidationCfg:
+    n_surrogates_per_segment: int
+    gaussian_null_draws: int
+    simulation: SimulationCfg
+
+
+@dataclass(frozen=True)
+class StatsCfg:
+    n_permutations: int
+    n_bootstrap: int
+    alpha: float
+    multiplicity: str
+
+
+@dataclass(frozen=True)
+class MapperCfg:
+    lens: str
+    lens_n_components: int
+    cover_n_cubes: list[int]
+    cover_overlap: list[float]
+    clusterer: str
+    windows_per_patient: int
+    variants: list[str]
+    compare_with: str
+
+
+@dataclass(frozen=True)
+class InterpretationCfg:
+    excerpts_per_group: int
+    blinded_review: bool
+
+
+@dataclass(frozen=True)
+class Config:
+    project: ProjectCfg
+    paths: PathsCfg
+    dataset: DatasetCfg
+    cohort: CohortCfg
+    preprocessing: PreprocessingCfg
+    windows: WindowsCfg
+    connectivity: ConnectivityCfg
+    pilot: PilotCfg
+    topology: TopologyCfg
+    temporal: TemporalCfg
+    validation: ValidationCfg
+    stats: StatsCfg
+    mapper: MapperCfg
+    interpretation: InterpretationCfg
+    root: Path = field(default=Path("."))
+    decisions: Decisions = field(default=None)  # type: ignore[assignment]  # set in load()
+
+    @classmethod
+    def load(
+        cls,
+        path: str | Path = "configs/default.yaml",
+        decisions_path: str | Path | None = None,
+        locked_path: str | Path | None = None,
+        root: str | Path | None = None,
+        allow_proposed: bool = False,
+    ) -> Config:
+        """Load config + decisions. `root` defaults to the parent of the config's directory."""
+        path = Path(path).resolve()
+        root_dir = Path(root).resolve() if root else path.parent.parent
+        data = yaml.safe_load(path.read_text())
+        cfg = _build(cls, {**data, "root": root_dir}, "config")
+        decisions = Decisions(
+            Path(decisions_path) if decisions_path else path.parent / "decisions.yaml",
+            Path(locked_path) if locked_path else path.parent / "decisions.locked.yaml",
+            allow_proposed=allow_proposed,
+        )
+        return dataclasses.replace(cfg, decisions=decisions)
+
+
+def _build(cls: type[T], data: Mapping[str, Any], where: str) -> T:
+    """Recursively build a (frozen) dataclass from a mapping; strict on unknown/missing keys."""
+    hints = typing.get_type_hints(cls)
+    fields = dataclasses.fields(cls)  # type: ignore[arg-type]
+    unknown = set(data) - {f.name for f in fields}
+    if unknown:
+        raise ConfigError(f"Unknown key(s) in {where}: {sorted(unknown)}")
+    kwargs: dict[str, Any] = {}
+    for f in fields:
+        if f.name in data:
+            value = data[f.name]
+            hint = hints[f.name]
+            if dataclasses.is_dataclass(hint) and isinstance(value, Mapping):
+                value = _build(typing.cast("type[Any]", hint), value, f"{where}.{f.name}")
+            kwargs[f.name] = value
+        elif f.default is dataclasses.MISSING and f.default_factory is dataclasses.MISSING:
+            raise ConfigError(f"Missing required key: {where}.{f.name}")
+    return cls(**kwargs)

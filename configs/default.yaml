@@ -1,0 +1,111 @@
+# Default configuration.
+#
+# Everything that is a *pre-specified design decision fixed by the pilot* lives in
+# decisions.yaml (and is frozen in decisions.locked.yaml), NOT here.
+# Values below marked "proposed" are working defaults that were not fixed in the plan;
+# calibrate them outcome-blind in the pilot (Stages 4-5/10).
+
+project:
+  name: eeg-tda-cpc
+  seed: 20261122
+
+paths:
+  raw_dir: data/raw
+  interim_dir: data/interim
+  processed_dir: data/processed
+  results_dir: results
+
+dataset:
+  # Path to metadata.csv. Keep it OUTSIDE the repo (patient data never enters git).
+  # edf_file / json_file entries are resolved relative to its parent folder, with a recursive
+  # file-name search as fallback.
+  metadata_csv: null
+  columns:                   # canonical name -> column header in metadata.csv
+    edf_file: edf_file
+    json_file: json_file
+    recording_key: recording_key
+    patient_key: patient_key
+    edf_sequence: edf_sequence
+    sex: sex
+    cpc: cpc_discharge
+    days_from_arrest: days_from_arrest
+    edf_duration_s: adf_duration_seconds        # spelled "adf_" in the file; fix here if it is a typo
+    recording_duration_s: recording_duration_seconds
+  channel_aliases: {T3: T7, T4: T8, T5: P7, T6: P8}   # old -> modern 10-20 names
+  non_eeg_labels: [ekg, emg1, emg2, emg3, a1, a2, mk]
+
+cohort:
+  comatose_at_h: 24          # inclusion: comatose at 24 h post-ROSC
+  epoch_start_h: 24          # primary epoch (hours since ROSC). NOTE: metadata.csv only has
+  epoch_end_h: 48            # days_from_arrest (day resolution); see docs/dataset.md
+  split:
+    strategy: stratified_random   # by_site is NOT possible: metadata.csv has no site column
+    discovery_fraction: 0.5       # stratified by CPC
+  pilot:
+    n_patients: 150          # plan: ~100-200, outcome-blind, spanning sites/backgrounds
+
+preprocessing:
+  target_sfreq_hz: 128       # proposed
+  bandpass_hz: [0.5, 45.0]
+  mains_hz: 50.0             # set per site if sites differ
+  # reference scheme (average | laplacian) is a locked decision
+
+windows:
+  # window length (30 | 60 s) is a locked decision
+  artifact:                  # all proposed; calibrate outcome-blind in the pilot
+    flatline_max_uv: 1.0
+    extreme_amplitude_uv: 500.0
+    high_freq_power_ratio: 0.5
+    mains_power_ratio: 0.3
+  background:                # ACNS-style absolute uV rules (do NOT make patient-relative)
+    suppression_threshold_uv: 10.0
+    suppression_min_duration_s: 0.5
+
+connectivity:
+  estimator: dwpli           # debiased wPLI (squared estimate; can be slightly negative)
+  taper: hann                # hann | boxcar. Sub-epoch length/overlap: decision `sub_epoch_design`
+  bands_hz:
+    theta_alpha: [4.0, 13.0]
+    delta: [1.0, 4.0]
+  # which band is primary is a locked decision (plan default: theta_alpha)
+
+pilot:
+  reliability_ratio_floor: null   # PRE-REGISTER before looking at pilot results
+  candidate_window_lengths_s: [30, 60]
+  candidate_references: [average, laplacian]
+
+topology:
+  maxdim: 1
+  coeff: 2
+  normalize: median_pairwise_distance
+
+temporal:
+  autocorrelation_comparator: true
+  time_shuffle_sanity_check: true
+
+validation:
+  n_surrogates_per_segment: 20      # proposed
+  gaussian_null_draws: 50           # sensitivity analysis only
+  simulation:
+    n_patients: 200                 # proposed
+    state_switching: true
+
+stats:
+  n_permutations: 10000
+  n_bootstrap: 2000
+  alpha: 0.05
+  multiplicity: holm
+
+mapper:                             # exploratory, outcome-blind
+  lens: pca
+  lens_n_components: 2
+  cover_n_cubes: [10, 15, 20]       # small sensitivity grid
+  cover_overlap: [0.3, 0.4, 0.5]
+  clusterer: dbscan
+  windows_per_patient: 100          # equal patient contribution; proposed
+  variants: [raw, within_patient_centred]
+  compare_with: kmeans
+
+interpretation:
+  excerpts_per_group: 20            # proposed
+  blinded_review: true
