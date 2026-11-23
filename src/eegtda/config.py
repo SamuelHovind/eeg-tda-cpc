@@ -130,11 +130,26 @@ class ValidationCfg:
 
 
 @dataclass(frozen=True)
+class ClassificationCfg:
+    models: list[str]  # logistic | linear_svm | rbf_svm
+    n_splits: int  # outer folds (patient-level, stratified)
+    n_repeats: int  # repeated CV; out-of-fold scores are averaged over repeats
+    inner_splits: int  # inner folds for hyperparameter selection
+    n_pca_grid: list[int]  # candidate numbers of landscape PCs (chosen in the inner loop)
+    n_null: int  # shuffled-topology null repetitions for the paired AUROC gain
+    specificity: float  # descriptive sensitivity-at-specificity readout (secondary)
+
+
+@dataclass(frozen=True)
 class StatsCfg:
     n_permutations: int
-    n_bootstrap: int
+    n_bootstrap: int  # resampling of curve means / AUROCs
+    n_bootstrap_models: int  # bootstrap with model REFITS (incremental value): ~1-2 s per ordinal fit at n=2000
     alpha: float
     multiplicity: str
+    strata: list[str]  # permutation strata: patient columns (e.g. sex) and/or layout_id
+    min_stratum_size: int  # smaller strata are pooled into one
+    classification: ClassificationCfg
 
 
 @dataclass(frozen=True)
@@ -151,8 +166,7 @@ class MapperCfg:
 
 @dataclass(frozen=True)
 class InterpretationCfg:
-    excerpts_per_group: int
-    blinded_review: bool
+    windows_per_group: int  # driver windows described per group (no human review)
 
 
 @dataclass(frozen=True)

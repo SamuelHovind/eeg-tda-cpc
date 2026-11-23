@@ -93,8 +93,19 @@ validation:
 stats:
   n_permutations: 10000
   n_bootstrap: 2000
+  n_bootstrap_models: 500           # each refit of the ordered-logit pair takes seconds at n~2000; parallelised
   alpha: 0.05
   multiplicity: holm
+  strata: [sex, layout_id]          # permutations never cross these; layout_id is the hardware proxy (also used for leave-one-layout-out CV)
+  min_stratum_size: 10              # smaller strata are pooled
+  classification:                   # held-out benchmark, run in Stage 11 only (needs outcomes)
+    models: [logistic, rbf_svm]
+    n_splits: 5
+    n_repeats: 3
+    inner_splits: 3
+    n_pca_grid: [5, 10, 20]
+    n_null: 100
+    specificity: 0.95               # descriptive readout only; this is not a prognostic claim
 
 mapper:                             # exploratory, outcome-blind
   lens: pca
@@ -106,6 +117,5 @@ mapper:                             # exploratory, outcome-blind
   variants: [raw, within_patient_centred]
   compare_with: kmeans
 
-interpretation:
-  excerpts_per_group: 20            # proposed
-  blinded_review: true
+interpretation:                     # no human EEG review: drivers are described quantitatively
+  windows_per_group: 20             # proposed

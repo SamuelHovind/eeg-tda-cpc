@@ -16,8 +16,8 @@ outcome guard. "Needs" = decisions that must be locked (or proposed, with `--all
 | 8 | Temporal endpoint | `temporal.stage` | patient | yes | window_length_s, recurrence_* | Z, windows (original order) | `processed/temporal/{pid}.parquet` |
 | 9 | Patient benchmarks | `benchmarks.stage` | patient | yes | window_length_s, band | Z, windows | `processed/benchmarks/{pid}.parquet` |
 | 10 | Pipeline validation | `validation.stage` | global | yes | - | pilot segments | `results/validation/` |
-| 11 | Statistics | `stats.stage:run_discovery` / `run_confirmation` | global | no | outcome_coding, covariate_set, h0_h1_weighting (+ all, for confirmation) | all tables + outcomes | `results/stats/` |
-| 12 | Interpretation | `interpretation.stage` | global | no (Mapper atlas is blind) | - | all | `results/interpretation/` |
+| 11 | Statistics (group curves, joint test, incremental value, held-out classification) | `stats.stage:run_discovery` / `run_confirmation` | global | no | outcome_coding, covariate_set, h0_h1_weighting, landscape_n_components (+ all, for confirmation) | topology + benchmarks + temporal tables, outcomes | `results/stats/{discovery,confirmation}/` (see docs/stage11.md) |
+| 12 | Interpretation (quantitative, no human review) | `interpretation.stage` | global | no (Mapper atlas is blind) | - | all | `results/interpretation/` |
 
 ## Typical session
 
@@ -49,13 +49,14 @@ Suggested order:
 - [ ] 4-5. `pilot.reliability`, `decision_rules` (pre-register `pilot.reliability_ratio_floor` first), `metric_check`
 - [ ] 10. `validation.simulation` (surrogates and Gaussian null already implemented)
 - [ ] 6. `sampling.clouds`
-- [ ] 7. `topology.*`
+- [~] 7. `topology.normalize`, `landscapes`, `persistence.rips_diagrams`/`patient_topology` (use_pca=false) done; `readouts`, `stage` pending
+- [ ] 6b. `sampling` (clouds, subsamples, coverage rule) feeds Stage 7
 - [ ] 8. `temporal.*` (confirm the working definition of R_i(lag) in `recurrence.py`)
 - [ ] 9. `benchmarks.patient_level`
-- [ ] 11. `stats.primary`, `incremental`, `secondary`, `sensitivity`
-- [ ] 12. `interpretation.*`
+- [x] 11. `stats.{inputs,frozen,curves,primary,models,incremental,classification,secondary,sensitivity,figures,analysis,stage}` (tested on synthetic cohorts; waits for Stage 7-9 outputs)
+- [~] 12. `interpretation.driver_description`, `windows_of_interest` done; `mapper_atlas`, `stage` pending (blinded review removed)
 
-Already implemented and tested: Stage 0 (on a synthetic dataset shaped like the real one), the dwPLI estimator, config loading, decision locking, stage registry/CLI, outcome-blind
+Already implemented and tested: Stage 11 (on synthetic cohorts with real persistence), the Stage 7 primitives, Stage 0 (on a synthetic dataset shaped like the real one), the dwPLI estimator, config loading, decision locking, stage registry/CLI, outcome-blind
 guard, one-shot confirmation guard, edge vectorisation, outcome coding, seeded RNGs, phase-randomised
 surrogates, Gaussian null.
 

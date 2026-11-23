@@ -101,9 +101,12 @@ landscape_n_levels:
 
 h0_h1_weighting:
   stage: 7
-  description: Relative weighting of H0 and H1 landscapes in the joint primary test (fixed in discovery).
-  options: ["free-form"]
-  proposed: null
+  description: >
+    Relative weight of the H0 and H1 landscape blocks in the joint primary test, e.g.
+    {h0: 1.0, h1: 1.0}. Each block is first divided by its discovery-sample total SD (frozen), so the
+    weights are shares of the squared distance. Fixed in discovery.
+  options: ["{h0: w0, h1: w1}"]
+  proposed: {h0: 1.0, h1: 1.0}
 
 recurrence_lags_min:
   stage: 8
@@ -123,9 +126,19 @@ recurrence_summary:
   options: ["free-form"]
   proposed: null
 
+landscape_n_components:
+  stage: 11
+  description: >
+    Number of landscape principal components used by the ordered-logit and incremental-value models
+    (the PCA is fitted on discovery data and frozen). Fixed in discovery, never tuned on confirmation.
+  options: [5, 10, 20]
+  proposed: 10
+
 outcome_coding:
   stage: 11
-  description: Primary outcome coding. 1-2 vs 4-5 is always run as a labelled sensitivity analysis.
+  description: >
+    Primary outcome coding. 1-2 vs 4-5 is always run as a labelled sensitivity analysis. The
+    held-out classification benchmark always uses 1-2 vs 3-5 (positive class = worse outcome).
   options: [ordinal_1_5, 1-2_vs_3-5]
   proposed: ordinal_1_5
 

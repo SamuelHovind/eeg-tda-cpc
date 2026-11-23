@@ -10,7 +10,8 @@ Do CPC groups differ in **(1) the topological shape** of their connectivity-stat
 spread, dimension, amplitude and classical temporal statistics explain? And which windows/states
 account for the difference?
 
-This is a **group-difference study**, not a prognostic classifier. Loops (H1) are one readout of
+This is a **group-difference study**, not a prognostic tool: a held-out classifier is included only as a
+benchmark of how well the groups separate (see below). Loops (H1) are one readout of
 whole-cloud shape, not the hypothesis: the study does not bet on persistent loops existing.
 
 ## The object
@@ -34,9 +35,11 @@ not inside any network. Within-network beta_1 is deferred.
 | Key controls | Within-continuous-background analysis; occupancy-equalised sensitivity; Gaussian null as sensitivity only |
 | Pipeline validation | Multivariate spectrum-preserving surrogates and simulated known state changes |
 | Secondary (temporal) | R_i(lag) over prespecified lags + one summary scalar; leave-and-return variant; compared with autocorrelation |
-| Exploratory | Outcome-blind Mapper atlas with frozen assignment, compared with simple clustering; blinded EEG review |
+| Group comparison | Mean landscapes and Betti curves per CPC group with bootstrap bands, simultaneous permutation test of where on the filtration scale groups differ (raw and adjusted for benchmarks) |
+| Held-out benchmark | Patient-level nested CV on benchmarks / topology / combined with identical folds; paired AUROC gain over benchmarks; label-permutation and shuffled-topology controls; leave-one-layout-out |
+| Exploratory | Outcome-blind Mapper atlas with frozen assignment, compared with simple clustering; quantitative description of the driving scales, patients and windows (no human EEG review) |
 | Outcome analysis | All five CPC categories shown; ordinal or 1-2 vs 3-5 primary; 1-2 vs 4-5 sensitivity; replication on held-out patients/sites |
-| Deferred | Delay-embedded PH, node enrichment, transition entropy, 12-72 h evolution, within-network beta_1, classification |
+| Deferred | Delay-embedded PH, node enrichment, transition entropy, 12-72 h evolution, within-network beta_1 |
 
 ## Normalisation (decided)
 
@@ -64,7 +67,8 @@ handled in the design and model.
 |---|---|
 | No group difference in shape or temporal endpoint | Clear negative: topology of dwPLI state clouds at this scale does not separate the groups |
 | Shape difference that vanishes after benchmarks/controls | TDA recovers spread, dimension or amplitude information that simpler features carry |
-| Shape difference that survives controls, within-continuous-background, and replication | Candidate new descriptor of the state repertoire; interpret via EEG review of driving windows |
+| Shape difference that survives controls, within-continuous-background, and replication | Candidate new descriptor of the state repertoire; interpret via the scales, patients and windows that drive it (quantitative; no human review) |
+| Topology separates the groups but adds nothing to the benchmarks in the incremental and held-out comparisons | TDA re-expresses spread/dimension/amplitude here |
 | Temporal endpoint differs, shape does not | Groups differ in how states recur, not which states exist; note this endpoint is recurrence quantification, not TDA |
 
 ## Phases
@@ -72,9 +76,12 @@ handled in the design and model.
 0. **Audit and pilot** (outcome-blind): coverage by CPC/site; reliability pilot; metric check; surrogates and simulation; lock decisions.
 1. **Discovery**: full pipeline on discovery data; fix remaining choices; write down the confirmatory tests.
 2. **Confirmation**: run the locked analysis once.
-3. **Interpretation**: EEG review of driving windows, blinded to outcome.
+3. **Interpretation**: quantitative description of the driving filtration scales, patients and windows (benchmarks, background mix, existing annotations). There is no human EEG review.
 
 ## Dataset constraints
 
 The private dataset's metadata (no site, only sex as covariate, CPC at discharge, day-resolution time)
 narrows parts of this plan. See [`dataset.md`](dataset.md) for what is affected and what must be decided.
+Stage 11 is described in [`stage11.md`](stage11.md). With no human review the background classes
+(automated absolute-uV rules) are never validated by a reader: treat them as benchmarks and controls,
+and check that the within-continuous-background control survives several thresholds.

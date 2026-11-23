@@ -1,0 +1,25 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Data and results are never committed (patient data!)
+data/raw/*
+data/interim/*
+data/processed/*
+results/*
+!data/*/.gitkeep
+!results/.gitkeep
+
+# Local configs may contain dataset paths
+configs/local*.yaml
+
+# Keep the audit trail of locked decisions in git
+!configs/decisions.locked.yaml
+
+# Notebooks
+.ipynb_checkpoints/
