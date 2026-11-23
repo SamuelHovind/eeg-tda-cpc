@@ -49,8 +49,8 @@ src/eegtda/
   temporal/        S8   recurrence R_i(lag), autocorrelation comparators
   benchmarks/      S9   patient-level classical benchmarks
   validation/      S10  spectrum-preserving surrogates, simulation, Gaussian null (sensitivity)
-  stats/           S11  outcome coding, primary landscape test, incremental value, sensitivities, confirmation guard
-  interpretation/  S12  windows of interest, Mapper atlas, blinded review packets
+  stats/           S11  group curves, joint landscape test, incremental value, held-out classification, sensitivities, confirmation guard
+  interpretation/  S12  quantitative driver description, windows of interest, Mapper atlas
   utils/                outcome guard, seeded RNGs, logging
 tests/
 data/{raw,interim,processed}/    not committed

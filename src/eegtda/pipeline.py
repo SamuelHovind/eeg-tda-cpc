@@ -72,11 +72,12 @@ STAGES: tuple[Stage, ...] = (
     Stage(10, "pipeline_validation", "phase0_pilot", "eegtda.validation.stage",
           "Spectrum-preserving surrogates + simulated state switching; Gaussian null as sensitivity only."),
     Stage(11, "statistics", "phase1_discovery", "eegtda.stats.stage",
-          "Primary joint H0+H1 landscape test, incremental value, secondary temporal, sensitivities.",
+          "Group comparison of landscapes/Betti curves, joint H0+H1 test, incremental value, held-out "
+          "classification benchmark, secondary temporal, sensitivities.",
           entry="run_discovery", outcome_blind=False,
-          requires=("outcome_coding", "covariate_set", "h0_h1_weighting")),
+          requires=("outcome_coding", "covariate_set", "h0_h1_weighting", "landscape_n_components")),
     Stage(12, "interpretation", "phase3_interpretation", "eegtda.interpretation.stage",
-          "Windows driving differences, outcome-blind Mapper atlas, blinded EEG review packets.",
+          "Quantitative description of the windows/patients driving differences; outcome-blind Mapper atlas.",
           outcome_blind=False),
 )
 
