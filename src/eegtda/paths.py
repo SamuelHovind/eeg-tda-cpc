@@ -57,8 +57,11 @@ class Paths:
         return self.cohort_dir / "pilot.parquet"
 
     # --- Per-patient artifacts --------------------------------------------------------------
-    def harmonized(self, recording_id: str) -> Path:  # Stage 1: one file per EDF recording
-        return self.interim / "harmonized" / f"{recording_id}-raw.fif"
+    def harmonized(self, recording_id: str) -> Path:  # Stage 1: (19, T) float32 uV, memory-mappable
+        return self.interim / "harmonized" / f"{recording_id}.npy"
+
+    def harmonized_meta(self, recording_id: str) -> Path:  # Stage 1: provenance + filter settings
+        return self.harmonized(recording_id).with_suffix(".json")
 
     def windows(self, pid: str) -> Path:  # Stage 2/3: window table (+ benchmark columns)
         return self.interim / "windows" / f"{pid}.parquet"

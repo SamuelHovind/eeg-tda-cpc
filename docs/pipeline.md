@@ -6,9 +6,9 @@ outcome guard. "Needs" = decisions that must be locked (or proposed, with `--all
 | # | Stage | Entry module | Scope | Blind | Needs | Reads | Writes |
 |--:|---|---|---|:-:|---|---|---|
 | 0 | Cohort, audit, split | `cohort.stage` | global | no | - | metadata.csv + JSON sidecars | `interim/cohort/{recordings,patients,outcomes,coverage,split,pilot}.parquet` |
-| 1 | Signal harmonisation | `preprocessing.stage` | patient | yes | reference | EDFs (all of a patient's recordings) | `interim/harmonized/{recording_id}-raw.fif` |
-| 2 | Windows, QC, background | `windows.stage` | patient | yes | window_length_s | harmonised EEG | `interim/windows/{pid}.parquet` |
-| 3 | Connectivity + window benchmarks | `connectivity.stage` | patient | yes | window_length_s, band, sub_epoch_design | harmonised EEG, windows | `interim/connectivity/{pid}.npz`, windows (+benchmark cols) |
+| 1 | Signal harmonisation | `preprocessing.stage` | patient | yes | - | EDFs (all of a patient's recordings) | `interim/harmonized/{recording_id}.npy` (19 x T, float32 uV, 128 Hz) + `.json` |
+| 2 | Windows, QC, background | `windows.stage` | patient | yes | window_length_s, reference | harmonised EEG | `interim/windows/{pid}.parquet` |
+| 3 | Connectivity + window benchmarks | `connectivity.stage` | patient | yes | window_length_s, reference, band, sub_epoch_design | harmonised EEG, windows | `interim/connectivity/{pid}.npz`, windows (+benchmark cols) |
 | 4 | Reliability pilot | `pilot.stage:run_reliability` | global | yes | - | pilot patients, S1-S3 at candidates | `results/pilot/` + proposals |
 | 5 | Metric / projection check | `pilot.stage:run_metric_check` | global | yes | window_length_s, band, sub_epoch_design | pilot Z | `results/pilot/` + proposals |
 | 6 | Sample patient clouds | `sampling.stage` | patient | yes | suppressed_windows_in_primary_cloud, sampling_bins, cloud_size, n_subsamples, min_coverage_rule | windows | `processed/clouds/{pid}.npz` |
@@ -42,7 +42,7 @@ Suggested order:
 
 - [x] 0. `cohort.metadata` ingestion, `preprocessing.channels` mapping, `split` (CPC-stratified), pilot, coverage per day
 - [ ] 0b. `reporting.flow_table` - blocked on the days_from_arrest -> epoch decision (docs/dataset.md)
-- [ ] 1. `preprocessing.harmonize` (per recording; channel mapping and unit scaling already exist)
+- [x] 1. `preprocessing.edf` (memory-mapped EDF reader), `resample`, `harmonize` (see below)
 - [ ] 2. `windows.windowing`, `artifacts`, `background` (absolute uV rules)
 - [x] 3a. `connectivity.dwpli.dwpli_matrix` (Hann sub-epochs, optional overlap; see docs/dwpli_subepochs.md)
 - [ ] 3b. `connectivity.window_benchmarks`, `connectivity.stage`
@@ -65,3 +65,27 @@ surrogates, Gaussian null.
 Per-patient artifacts are keyed by `patient_id` so every per-patient stage fans out with joblib
 (or one job per patient on a cluster: `eegtda run <stage> --patient <pid>`). Nothing under `data/`
 or `results/` is committed; `configs/decisions.locked.yaml` is.
+
+
+## Stage 1 as built
+
+Per recording and channel: EDF read at the channel's own rate -> unit to uV -> polyphase resample
+to 128 Hz with a FIR designed so that nothing that can alias into the 0.5-45 Hz band survives
+(flat to 45 Hz, 80 dB down from 83 Hz on) -> zero-phase 4th-order Butterworth band-pass -> notch
+at 50 and 60 Hz (the site, hence the mains frequency, is unknown). All seven rates in the data
+(256, 500, 512, 1000, 1024, 2000, 2048 Hz) reduce to integer up/down ratios. Output is one
+memory-mappable `(19, T)` float32 array per EDF in CHANNELS_1020 order plus a JSON with source
+rate, units, filters and `reference: recording (none applied)`.
+
+- **No re-reference in Stage 1.** The scheme is the locked decision `reference`, taken after the
+  pilot. Stage 1 keeps the recording's own reference and `harmonize.apply_reference(data, scheme)`
+  (average or Laplacian) is applied when Stages 2-3 load a window, so the decision never forces a
+  re-read of the EDFs. Hence `reference` moved from Stage 1's `requires` to Stages 2 and 3.
+- **Recordings without all 19 scalp channels are not written** (3 of the 16 fixtures; 168 of 2799
+  real EDFs have 8 channels). They are counted by reason in the log, never named. Whether such
+  patients are excluded or analysed on a common-montage sensitivity set is an open decision.
+- **Speed.** About 1000 recorded seconds per second per core at 2000 Hz (a 24 h file in under 2
+  minutes), memory bounded by chunking (5 min chunks with 5 s margins, reflected at file ends).
+- **Mains and rate checks.** `preprocessing.rate_check` / `scripts/check_sampling_rate.py` compare
+  the declared rate with the position of the mains line; on the real data headers and sidecars
+  agree for all 2799 files.

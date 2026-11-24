@@ -144,7 +144,7 @@ def load_stats_data(cfg: Config, subset: Subset) -> StatsData:
     meta["covariates_missing"] = [c for c in cfg.decisions.get("covariate_set") if c not in patients.columns]
     covariates = _dummy_code(patients[cov_names]) if cov_names else pd.DataFrame(index=patients.index)
 
-    rec = index_recordings(cfg).sort_values(["patient_id", "edf_sequence"])
+    rec = index_recordings(cfg).sort_values(["patient_id", "file_order"])
     layout = rec.groupby("patient_id")["layout_id"].first().reindex(ids)
     strata_src = pd.DataFrame(index=pd.Index(ids))
     for col in cfg.stats.strata:

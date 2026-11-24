@@ -17,13 +17,13 @@ data is in this repository; everything below is structure only.
 | Canonical | Header in file | Notes |
 |---|---|---|
 | edf_file, json_file | `edf_file`, `json_file` | resolved relative to metadata.csv's folder, else by file name |
-| recording_key | `recording_key` | unique per EDF |
+| recording_key | `recording_key` | NOT unique in the real file (15 repeats); repeats get the EDF file stem appended |
 | patient_key | `patient_key` | several EDFs per patient |
-| edf_sequence | `edf_sequence` | order of the EDFs within a patient |
+| edf_sequence | `edf_sequence` | NOT unique within a patient (1526 repeats); order is `file_order`, see below |
 | sex | `sex` | |
 | cpc | `cpc_discharge` | CPC **at discharge** |
 | days_from_arrest | `days_from_arrest` | day resolution |
-| edf_duration_s | `adf_duration_seconds` | spelled "adf_" in the file; edit the config if it is a typo |
+| edf_duration_s | `adf_duration_seconds` | **column is absent from the real file**; taken from the JSON sidecar (max sample_count / rate) |
 | recording_duration_s | `recording_duration_seconds` | meaning vs. the EDF duration to be confirmed |
 
 JSON sidecar: `{"channels": [{label, physical_dimension, physical_min/max, digital_min/max,
@@ -78,3 +78,26 @@ These change the plan as written; they need a decision.
    (`eeg_unit_scale_to_uv`), mixed sampling rates, and incomplete 19-channel sets
    (`eeg_complete`). Absolute microvolts matter (suppression and artifact thresholds), so check
    these counts before Stage 1.
+
+
+## What the structure profile of the real data showed (counts only; `profile.json`, 2799 EDFs, 1258 patients)
+
+| Finding | Consequence in the repo |
+|---|---|
+| No `adf_duration_seconds` column | optional canonical column; `edf_duration_s` = sidecar duration |
+| 1526 repeated (patient, edf_sequence) pairs, 15 repeated recording_key values | not keys any more. `file_order` = rank by (days_from_arrest, edf_sequence, recording_key); `order_ambiguous` flags ties; repeated keys get a suffix, exact duplicate rows are dropped (all counted in the Stage 0 summary) |
+| EDF header dates agree with `days_from_arrest` in 1534 of 1541 consecutive pairs | day order is trustworthy; header start time can break same-day ties (not read yet) |
+| Scalp sampling rate 256 / 500 / 512 / 1000 / 1024 / 2000 / 2048 Hz, non-scalp channels also at 1 and 5 Hz | Stage 1 must read per-channel rates; every rate resamples to 128 Hz by an integer-ratio polyphase filter |
+| 56 channel layouts; 19 scalp channels in 2612 EDFs, 8 in 168 (F3 F4 P3 P4 O1 O2 T3 T4) | `eeg_complete` is False for those; inclusion rule is an open decision (below) |
+| Legacy T3/T4/T5/T6 in about a third of the scalp-channel labels, modern T7/T8/P7/P8 in the rest | aliased (already) |
+| A few EDFs label channels `Fp1-Ref`, `F3-Ref`, ... | not yet mapped (Stage 1: strip the `-Ref` suffix) |
+| 774 EDF+C files carry an annotation channel; the sidecar sometimes lists it | ignored in the layout signature |
+| Median 1205 s of data per EDF, p75 7090 s, max 87552 s; median 1 EDF per patient | the sampling design assumed long recordings; see `cloud_size` below |
+| All scalp channels in uV; one sampled file with median sigma over 500 uV | Stage 2 needs an absolute-scale sanity check |
+
+Open decisions this raises (Stage 1/2 are blocked on the first two):
+1. Patients whose only recordings lack the 19-channel layout (about 6 % of EDFs have 8 channels):
+   exclude and report by CPC, or analyse on a reduced common montage as a sensitivity analysis.
+2. `cloud_size` (300 windows of 30 s needs 2.5 h of clean data): the median patient has 20 min.
+   Cloud size has to follow the coverage distribution, or the per-patient clouds are not comparable.
+3. Mains frequency (50 or 60 Hz) is unknown without a site column.
