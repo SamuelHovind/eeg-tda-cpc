@@ -7,7 +7,7 @@ outcome guard. "Needs" = decisions that must be locked (or proposed, with `--all
 |--:|---|---|---|:-:|---|---|---|
 | 0 | Cohort, audit, split | `cohort.stage` | global | no | - | metadata.csv + JSON sidecars | `interim/cohort/{recordings,patients,outcomes,coverage,split,pilot}.parquet` |
 | 1 | Signal harmonisation | `preprocessing.stage` | patient | yes | - | EDFs (all of a patient's recordings) | `interim/harmonized/{recording_id}.npy` (19 x T, float32 uV, 128 Hz) + `.json` |
-| 2 | Windows, QC, background | `windows.stage` | patient | yes | window_length_s, reference | harmonised EEG | `interim/windows/{pid}.parquet` |
+| 2 | Windows, QC, background | `windows.stage` | patient | yes | window_length_s, window_overlap, reference | harmonised EEG | `interim/windows/{pid}.parquet` |
 | 3 | Connectivity + window benchmarks | `connectivity.stage` | patient | yes | window_length_s, reference, band, sub_epoch_design | harmonised EEG, windows | `interim/connectivity/{pid}.npz`, windows (+benchmark cols) |
 | 4 | Reliability pilot | `pilot.stage:run_reliability` | global | yes | - | pilot patients, S1-S3 at candidates | `results/pilot/` + proposals |
 | 5 | Metric / projection check | `pilot.stage:run_metric_check` | global | yes | window_length_s, band, sub_epoch_design | pilot Z | `results/pilot/` + proposals |
@@ -43,7 +43,7 @@ Suggested order:
 - [x] 0. `cohort.metadata` ingestion, `preprocessing.channels` mapping, `split` (CPC-stratified), pilot, coverage per day
 - [ ] 0b. `reporting.flow_table` - blocked on the days_from_arrest -> epoch decision (docs/dataset.md)
 - [x] 1. `preprocessing.edf` (memory-mapped EDF reader), `resample`, `harmonize` (see below)
-- [ ] 2. `windows.windowing`, `artifacts`, `background` (absolute uV rules)
+- [x] 2. `windows.windowing`, `artifacts`, `background`, `stage` (absolute uV rules; see below)
 - [x] 3a. `connectivity.dwpli.dwpli_matrix` (Hann sub-epochs, optional overlap; see docs/dwpli_subepochs.md)
 - [ ] 3b. `connectivity.window_benchmarks`, `connectivity.stage`
 - [ ] 4-5. `pilot.reliability`, `decision_rules` (pre-register `pilot.reliability_ratio_floor` first), `metric_check`
@@ -89,3 +89,38 @@ rate, units, filters and `reference: recording (none applied)`.
 - **Mains and rate checks.** `preprocessing.rate_check` / `scripts/check_sampling_rate.py` compare
   the declared rate with the position of the mains line; on the real data headers and sidecars
   agree for all 2799 files.
+
+
+## Stage 2 as built
+
+**Windows.** Complete windows of `window_length_s`, starting at multiples of the hop
+`length x (1 - window_overlap)`, never across two files. `window_overlap` (new decision, options 0
+and 0.5, proposed 0) is the overlap BETWEEN analysis windows. It is not the sub-epoch overlap
+INSIDE a window (`sub_epoch_design`), which is what the pink-noise simulation showed to halve the
+estimator noise. Overlapping windows share samples, so neighbouring estimates are correlated and
+the number of independent points does not grow with the number of windows. The option buys finer
+time resolution and more lagged pairs for the temporal endpoint. `non_overlapping_subset(table)`
+gives a greedy set of windows that share no samples, for drawing clouds (Stage 6) so every patient's
+points stand on the same footing; `contiguous_runs(table)` gives runs of consecutive valid windows
+for Stage 8 (a lag of k windows is k hops). Compare 0 and 0.5 outcome-blind in the pilot.
+
+**Time columns.** `days_from_arrest` and `clock_hour` (hour of day from the EDF header start time;
+the header date is never read) are filled. `t_since_rosc_h` and `clock_bin` stay missing until the
+days_from_arrest -> epoch decision exists (docs/dataset.md).
+
+**Artifact flags** (dropped, never interpolated; all thresholds absolute and proposed):
+`flatline` (a channel constant in the native signal for a 5 s bin, or window std under 0.1 uV),
+`extreme_amplitude` (any |x| above 500 uV), `high_frequency` (median over channels of power in
+30-45 Hz over 1-45 Hz above 0.5), `line_noise` (mains-line power share above 0.3). Flat channels and
+mains are measured in Stage 1, on the native signal and before the notch, and saved per 5 s next
+to the harmonized array (`{recording_id}.qc.npz`). `electrode_pop`, `ecg`, `bad_channel` are not
+implemented. The flatline limit is 0.1 uV and not 1 uV on purpose: deeply suppressed EEG has a std
+of about 0.5-3 uV, and suppressed windows are data (decision `suppressed_windows_in_primary_cloud`).
+
+**Background class** from absolute microvolt rules on the re-referenced window: suppression is a
+stretch where every channel's peak-to-peak amplitude over 0.25 s is under 10 uV for at least
+0.5 s. Class by suppressed share: >= 0.9 suppressed; >= 0.5 with at least 2 bursts burst_suppression;
+>= 0.1 discontinuous; else continuous. Automated and unreviewed, so a descriptive benchmark and not
+a label. The cut-offs are in `windows.background` and depend on the montage, hence on `reference`.
+
+Output: `interim/windows/{pid}.parquet` with `schemas.WINDOW_COLUMNS`.

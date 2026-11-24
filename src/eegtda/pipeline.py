@@ -42,7 +42,7 @@ STAGES: tuple[Stage, ...] = (
           per_patient=True),
     Stage(2, "windows_qc_background", "phase0_pilot", "eegtda.windows.stage",
           "Non-overlapping windows, artifact flags, ACNS-style background class.",
-          per_patient=True, requires=("window_length_s", "reference")),
+          per_patient=True, requires=("window_length_s", "window_overlap", "reference")),
     Stage(3, "connectivity", "phase0_pilot", "eegtda.connectivity.stage",
           "Debiased wPLI edge vectors z_w (171-d) + window-level benchmarks.",
           per_patient=True, requires=("window_length_s", "reference", "band", "sub_epoch_design")),

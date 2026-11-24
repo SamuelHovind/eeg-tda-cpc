@@ -84,6 +84,13 @@ class ArtifactCfg:
 class BackgroundCfg:
     suppression_threshold_uv: float
     suppression_min_duration_s: float
+    # All proposed, automated and unreviewed; fractions refer to the share of a window in suppression.
+    local_window_s: float = 0.25  # span over which peak-to-peak amplitude is measured
+    burst_min_duration_s: float = 0.1  # a non-suppressed stretch shorter than this is not a burst
+    discontinuous_fraction_min: float = 0.1
+    burst_suppression_fraction_min: float = 0.5
+    burst_min_count: int = 2  # bursts needed for "alternating" burst-suppression
+    suppressed_fraction_min: float = 0.9
 
 
 @dataclass(frozen=True)

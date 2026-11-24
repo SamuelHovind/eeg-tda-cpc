@@ -125,25 +125,30 @@ class EdfFile:
         return self.signal(label).n_per_record / self.record_duration_s
 
     # ---- samples ------------------------------------------------------------------------------
-    def read(self, label: str, start_s: float = 0.0, stop_s: float | None = None) -> np.ndarray:
-        """float32 samples of one channel between start_s and stop_s (clipped to the file), in the
+    def n_samples(self, label: str) -> int:
+        return self.n_records * self.signal(label).n_per_record
+
+    def read_samples(self, label: str, start: int, stop: int) -> np.ndarray:
+        """float32 samples [start, stop) of one channel (indices clipped to the file), in the
         channel's own physical dimension."""
         sig = self.signal(label)
         if sig.is_annotation:
             raise EdfError("the annotation channel has no sample values")
-        stop_s = self.duration_s if stop_s is None else min(stop_s, self.duration_s)
-        r0 = max(int(np.floor(start_s / self.record_duration_s)), 0)
-        r1 = int(np.ceil(stop_s / self.record_duration_s))
-        if r1 <= r0 or self.n_records == 0:
+        n = sig.n_per_record
+        start, stop = max(int(start), 0), min(int(stop), self.n_records * n)
+        if stop <= start:
             return np.empty(0, dtype=np.float32)
+        r0, r1 = start // n, -(-stop // n)
         mm = np.memmap(self.path, dtype="<i2", mode="r", offset=self.header_bytes,
                        shape=(self.n_records, self.record_samples))  # fmt: skip
-        block = np.asarray(mm[r0:r1, sig.offset_in_record : sig.offset_in_record + sig.n_per_record])
+        block = np.asarray(mm[r0:r1, sig.offset_in_record : sig.offset_in_record + n])
         del mm
-        x = block.reshape(-1).astype(np.float64)
+        x = block.reshape(-1).astype(np.float64)[start - r0 * n : stop - r0 * n]
         gain = (sig.pmax - sig.pmin) / (sig.dmax - sig.dmin) if sig.dmax != sig.dmin else 1.0
-        x = (x - sig.dmin) * gain + sig.pmin
-        fs = sig.n_per_record / self.record_duration_s
-        i0 = int(round((start_s - r0 * self.record_duration_s) * fs))
-        i1 = i0 + int(round((stop_s - start_s) * fs))
-        return x[i0:i1].astype(np.float32)
+        return ((x - sig.dmin) * gain + sig.pmin).astype(np.float32)
+
+    def read(self, label: str, start_s: float = 0.0, stop_s: float | None = None) -> np.ndarray:
+        """float32 samples between start_s and stop_s (clipped to the file)."""
+        fs = self.sampling_rate(label)
+        stop_s = self.duration_s if stop_s is None else min(stop_s, self.duration_s)
+        return self.read_samples(label, int(round(start_s * fs)), int(round(stop_s * fs)))

@@ -18,6 +18,18 @@ window_length_s:
   options: [30, 60]
   proposed: 30
 
+window_overlap:
+  stage: 4
+  description: >
+    Overlap between consecutive analysis windows (fraction of the window length; hop = length x
+    (1 - overlap)). NOT the sub-epoch overlap inside a window (`sub_epoch_design`). Overlapping
+    windows share samples, so their estimates are correlated and the number of independent points
+    does not grow with the number of windows. The option buys finer time resolution and more lagged
+    pairs for the temporal endpoint; Stage 6 draws clouds from `non_overlapping_subset` so that
+    cloud points stay on the same footing for every patient. Compare by split-half reliability.
+  options: [0.0, 0.5]
+  proposed: 0.0
+
 band:
   stage: 4
   description: Primary connectivity band (the other is secondary).

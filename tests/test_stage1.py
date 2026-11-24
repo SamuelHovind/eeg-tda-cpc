@@ -166,3 +166,42 @@ def test_patient_stage_skips_and_counts(cfg: Config, tmp_path, caplog):
     data, meta = load_harmonized(dcfg, "R0")
     assert data.shape == (19, 40 * 128) and meta["source_rate_hz"] == [256.0]
     assert Paths.from_config(dcfg).harmonized("R0").suffix == ".npy"
+
+
+# ---- QC series written next to the harmonized signal ---------------------------------------
+def test_flat_bins_use_raw_sample_values():
+    from eegtda.preprocessing.resample import flat_bins
+
+    rng = np.random.default_rng(0)
+    x = np.concatenate([rng.normal(0, 1, 1000), np.full(1000, 3.0), rng.normal(0, 1, 1000)])
+    assert flat_bins(x, 1000).tolist() == [False, True, False]
+    assert flat_bins(np.round(rng.normal(0, 0.2, 1000) / 0.15) * 0.15, 1000).tolist() == [False]  # coarse steps, not flat
+    assert flat_bins(np.full(300, 1.0), 1000).tolist() == [True]  # partial last bin
+
+
+def test_mains_ratio_series_sees_the_line():
+    from eegtda.preprocessing.harmonize import mains_ratio_series
+
+    t = np.arange(128 * 20) / 128
+    rng = np.random.default_rng(0)
+    clean = rng.normal(0, 10, t.size)
+    noisy = clean + 40 * np.sin(2 * np.pi * 50 * t)
+    r0, r1 = mains_ratio_series(clean, 128.0, [50.0, 60.0]), mains_ratio_series(noisy, 128.0, [50.0, 60.0])
+    assert r0.shape == (4,) and (r0 < 0.15).all() and (r1 > 0.6).all()
+    assert mains_ratio_series(clean[:100], 128.0, [50.0]).size == 0
+
+
+def test_qc_and_time_of_day_are_written(cfg: Config, tmp_path):
+    rng = np.random.default_rng(3)
+    n = 256 * 40
+    sig = [(lab, 256.0, 20 * rng.normal(size=n)) for lab in LABELS_OLD]
+    sig[3] = (sig[3][0], 256.0, np.where(np.arange(n) // 256 >= 20, 5.0, sig[3][2]))  # F3 dead from 20 s
+    t = np.arange(n) / 256
+    sig[0] = (sig[0][0], 256.0, sig[0][2] + 80 * np.sin(2 * np.pi * 50 * t))  # mains on Fp1 only
+    p = write_edf(tmp_path / "a.edf", sig)
+    meta = harmonize_recording(cfg, p, tmp_path / "o" / "a.npy", tmp_path / "o" / "a.json")
+    assert meta["start_time_of_day_s"] == 10 * 3600  # the test writer's header time 10.00.00
+    qc = np.load(tmp_path / "o" / "a.qc.npz")
+    assert qc["flat_fraction"].shape == (8,) and float(qc["bin_s"]) == 5.0
+    assert np.allclose(qc["flat_fraction"], [0, 0, 0, 0, 1 / 19, 1 / 19, 1 / 19, 1 / 19])
+    assert np.isfinite(qc["mains_ratio"]).all() and (qc["mains_ratio"] < 0.2).all()  # median over channels: one noisy channel is not enough
