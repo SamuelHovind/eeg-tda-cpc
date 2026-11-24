@@ -1,12 +1,21 @@
-"""Stage 2 entry point (per patient): window table with QC flags and background class.
+"""Stage 2 entry point (per patient), pipeline v2: windows at two scales with sub-epoch QC.
 
-For every harmonized recording of the patient, in file_order: cut windows (optionally overlapping,
-decision `window_overlap`), re-reference each window with the locked scheme, raise artifact flags
-(Stage 1 QC series supply the flat-channel and mains measures) and classify the background.
-Windows never span two files. Output: Paths.windows(patient_id), schemas.WINDOW_COLUMNS.
+For every harmonized recording of the patient, in file_order, and for each scale ("primary" =
+`window_length_s`, "variability" = `variability_window_s`): cut non-overlapping windows,
+re-reference each window with the locked scheme, check every sub-epoch of every band
+(windows/subepochs.py) and describe the background of the whole window (absolute uV rules).
+Windows never span two files.
+
+A window is `usable_{band}` when at least K of its sub-epochs are clean; `is_valid` is usability in
+the primary band. Suppressed windows are kept and flagged by `background_class`; whether they enter
+the analysis is a sensitivity question, not a QC one.
+
+Output: Paths.windows(patient_id), columns `schemas.window_columns(bands)`.
 """
 
 from __future__ import annotations
+
+from collections import Counter
 
 import numpy as np
 import pandas as pd
@@ -15,60 +24,83 @@ from eegtda.cohort.metadata import index_recordings
 from eegtda.config import Config
 from eegtda.paths import Paths
 from eegtda.preprocessing.harmonize import apply_reference, load_harmonized, load_qc
-from eegtda.schemas import WINDOW_COLUMNS
+from eegtda.schemas import ARTIFACT_FLAGS, window_columns
 from eegtda.utils.logging import get_logger
-from eegtda.windows.artifacts import detect_artifacts
 from eegtda.windows.background import background_features
-from eegtda.windows.windowing import make_window_table, window_geometry
+from eegtda.windows.subepochs import SubEpochPlan, clean_subepochs, mask_to_str, subepoch_plan
+from eegtda.windows.windowing import SCALES, make_window_table, window_lengths
 
 log = get_logger("windows.stage")
 
 
-def _qc_for_window(qc: dict[str, np.ndarray], start_s: float, stop_s: float) -> tuple[float, float]:
-    """(largest flat-channel share, mean mains share) over the 5 s bins a window touches."""
-    bin_s = float(qc["bin_s"])
-    b0, b1 = int(start_s // bin_s), int(np.ceil(stop_s / bin_s))
-    flat, mains = qc["flat_fraction"][b0:b1], qc["mains_ratio"][b0:b1]
-    flat_max = float(np.nanmax(flat)) if flat.size else 0.0
-    mains_mean = float(np.nanmean(mains)) if mains.size and np.isfinite(mains).any() else float("nan")
-    return flat_max, mains_mean
+def _bands(cfg: Config) -> list[str]:
+    primary = str(cfg.decisions.get("band"))
+    bands = list(cfg.connectivity.bands_hz)
+    if primary not in bands:
+        raise ValueError(f"primary band {primary!r} not in connectivity.bands_hz {bands}")
+    return [primary] + [b for b in bands if b != primary]
 
 
 def windows_for_recording(cfg: Config, patient_id: str, row) -> pd.DataFrame:  # noqa: ANN001
     scheme = str(cfg.decisions.get("reference"))
+    bands = _bands(cfg)
     data, meta = load_harmonized(cfg, str(row.recording_id))
     qc = load_qc(cfg, str(row.recording_id))
     sfreq = float(meta["sfreq_hz"])
-    length, _ = window_geometry(cfg, sfreq)
-    table = make_window_table(
-        cfg, str(row.recording_id), data.shape[1], sfreq,
-        days_from_arrest=float(row.days_from_arrest), start_time_of_day_s=meta.get("start_time_of_day_s"),
-    )  # fmt: skip
-    flags, valid, bg, frac, bursts = [], [], [], [], []
-    for w in table.itertuples(index=False):
-        x = apply_reference(np.asarray(data[:, w.start_sample : w.start_sample + length], dtype=np.float64), scheme)
-        flat_max, mains = _qc_for_window(qc, w.start_s, w.stop_s)
-        f = detect_artifacts(x, sfreq, cfg.windows.artifact, flat_fraction=flat_max, mains_ratio=mains)
-        feat = background_features(x, sfreq, cfg.windows.background)
-        flags.append(";".join(f))
-        valid.append(not f)
-        bg.append(feat["background_class"])
-        frac.append(feat["suppression_fraction"])
-        bursts.append(feat["n_bursts"])
-    table["patient_id"] = patient_id
-    table["file_order"] = int(row.file_order)
-    table["artifact_flags"] = flags
-    table["is_valid"] = np.array(valid, dtype=bool)
-    table["background_class"] = bg
-    table["suppression_fraction"] = frac
-    table["n_bursts"] = bursts
-    table["sedation_status"] = "unknown"
-    return table
+    tables = []
+    for scale, length_s in window_lengths(cfg).items():
+        table = make_window_table(
+            str(row.recording_id), data.shape[1], sfreq, length_s, scale,
+            days_from_arrest=float(row.days_from_arrest), start_time_of_day_s=meta.get("start_time_of_day_s"),
+        )  # fmt: skip
+        n_win_samples = int(round(length_s * sfreq))
+        plans: dict[str, SubEpochPlan] = {
+            b: subepoch_plan(cfg, b, n_win_samples, sfreq) for b in bands
+        }
+        cols: dict[str, list] = {
+            k: []
+            for k in ("artifact_flags", "background_class", "suppression_fraction", "n_bursts")
+        }
+        for b in bands:
+            for k in ("n_clean", "clean_mask"):
+                cols[f"{k}_{b}"] = []
+        for w in table.itertuples(index=False):
+            s0 = int(w.start_sample)
+            x = apply_reference(
+                np.asarray(data[:, s0 : s0 + n_win_samples], dtype=np.float64), scheme
+            )
+            raised: Counter[str] = Counter()
+            for b, plan in plans.items():
+                mask, flags = clean_subepochs(
+                    x, sfreq, plan, cfg.windows.artifact, qc, float(w.start_s)
+                )
+                raised.update(flags)
+                cols[f"n_clean_{b}"].append(int(mask.sum()))
+                cols[f"clean_mask_{b}"].append(mask_to_str(mask))
+            cols["artifact_flags"].append(";".join(f for f in ARTIFACT_FLAGS if raised[f]))
+            feat = background_features(x, sfreq, cfg.windows.background)
+            cols["background_class"].append(feat["background_class"])
+            cols["suppression_fraction"].append(feat["suppression_fraction"])
+            cols["n_bursts"].append(feat["n_bursts"])
+        for k, v in cols.items():
+            table[k] = v
+        for b, plan in plans.items():
+            table[f"n_subepochs_{b}"] = plan.n_max
+            table[f"k_{b}"] = plan.k
+            table[f"n_clean_{b}"] = table[f"n_clean_{b}"].astype(np.int64)
+            table[f"usable_{b}"] = table[f"n_clean_{b}"] >= plan.k
+        table["is_valid"] = table[f"usable_{bands[0]}"].astype(bool)
+        table["patient_id"] = patient_id
+        table["file_order"] = int(row.file_order)
+        table["sedation_status"] = "unknown"
+        tables.append(table)
+    return pd.concat(tables, ignore_index=True)
 
 
 def run(cfg: Config, patient_id: str | None = None) -> None:
     assert patient_id is not None, "per-patient stage"
     paths = Paths.from_config(cfg)
+    columns = list(window_columns(_bands(cfg)))
     rec = index_recordings(cfg)
     rec = rec[rec["patient_id"] == patient_id].sort_values("file_order")
     tables, missing = [], 0
@@ -77,12 +109,21 @@ def run(cfg: Config, patient_id: str | None = None) -> None:
             missing += 1  # not harmonized in Stage 1 (e.g. incomplete layout)
             continue
         tables.append(windows_for_recording(cfg, patient_id, row))
-    out = pd.concat(tables, ignore_index=True) if tables else pd.DataFrame({c: [] for c in WINDOW_COLUMNS})
+    if tables:
+        out = pd.concat(tables, ignore_index=True)
+        out["_scale"] = out["scale"].map({s: i for i, s in enumerate(SCALES)})
+        out = out.sort_values(["_scale", "file_order", "start_s"], kind="stable").drop(
+            columns="_scale"
+        )
+    else:
+        out = pd.DataFrame({c: [] for c in columns})
     out["window_id"] = np.arange(len(out), dtype=np.int64)
-    out = out[list(WINDOW_COLUMNS)]
+    out = out[columns].reset_index(drop=True)
     paths.windows(patient_id).parent.mkdir(parents=True, exist_ok=True)
     out.to_parquet(paths.windows(patient_id), index=False)
+    prim = out[out["scale"] == "primary"] if len(out) else out
     log.info(
-        "Stage 2: %d window(s) from %d recording(s) (%d without harmonized data); %d valid",
-        len(out), len(tables), missing, int(out["is_valid"].sum()) if len(out) else 0,
+        "Stage 2: %d primary window(s) (%d usable), %d variability window(s), from %d recording(s) "
+        "(%d without harmonized data)",
+        len(prim), int(prim["is_valid"].sum()) if len(prim) else 0, len(out) - len(prim), len(tables), missing,
     )  # fmt: skip

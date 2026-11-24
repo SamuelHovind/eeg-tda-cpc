@@ -43,6 +43,18 @@ def test_wrong_declared_rate_is_named():
     assert verdict(rate_hypotheses(x, 256.0), 256.0) == "other:500"
 
 
+def test_second_harmonic_is_not_mistaken_for_a_half_rate():
+    """Declared 1000 Hz, truly 1000 Hz, with a 100 Hz harmonic stronger than the 50 Hz line.
+    A 500 Hz file would also put its line at 100 Hz; the line at 50 Hz settles it."""
+    n = 1000 * 60
+    t = np.arange(n) / 1000
+    x = _eeg(1000, 60, amp=3.0) + 12.0 * np.sin(2 * np.pi * 100 * t)
+    assert verdict(rate_hypotheses(x, 1000.0), 1000.0) == "declared"
+    # same data without the fundamental (notch filtered): cannot be told from a 500 Hz file
+    y = _eeg(1000, 60, amp=0.0) + 12.0 * np.sin(2 * np.pi * 100 * t)
+    assert verdict(rate_hypotheses(y, 1000.0), 1000.0) == "harmonic?:500"
+
+
 def test_no_line_means_silent_not_wrong():
     x = _eeg(500, 60, amp=0.0)
     assert verdict(rate_hypotheses(x, 500.0), 500.0) == "none"
@@ -107,3 +119,16 @@ def test_script_agrees_with_the_library_module():
         lib = verdict(rate_hypotheses(x, float(declared)), float(declared))
         alone = ns["verdict"](ns["hypotheses"](x, float(declared)), float(declared))
         assert lib == alone, (true, declared, lib, alone)
+
+
+def test_script_peak_histogram_and_matching_verdict(tmp_path, capsys):
+    ns = _load_script()
+    x = _eeg(500, 60)  # 50 Hz line
+    f, p = ns["welch_psd"](x, 500.0, 500 * 16)
+    assert abs(ns["top_peak"](f, p, 500.0) - 50.0) < 0.2
+    assert ns["top_peak"](*ns["welch_psd"](_eeg(500, 60, amp=0.0), 500.0, 500 * 16), 500.0) is None
+    for i in range(6):
+        write_edf(tmp_path / f"f{i}.edf", [("Fp1", 500.0, _eeg(500, 40, rng=np.random.default_rng(i)))])
+    assert ns["main"]([str(tmp_path), "--seconds", "30"]) == 0
+    out = capsys.readouterr().out
+    assert "Strongest narrow-band peak" in out and "50 Hz=6" in out

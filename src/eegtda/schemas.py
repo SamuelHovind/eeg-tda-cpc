@@ -98,27 +98,42 @@ RECORDING_COLUMNS: tuple[str, ...] = (
 )
 
 # --- Window table (one row per window; written by Stage 2, extended by Stage 3) ----------------
-WINDOW_COLUMNS: tuple[str, ...] = (
+WINDOW_COLUMNS: tuple[str, ...] = (  # pipeline v2; band-specific columns: window_columns()
     "patient_id",
-    "window_id",  # running number over the patient's windows in (file_order, start_s) order
+    "window_id",  # running number over the patient's windows in (scale, file_order, start_s) order
     "recording_id",  # file boundaries stay visible: windows never span two files
     "file_order",
-    "window_idx",  # position inside the recording, 0-based
+    "scale",  # "primary" (window_length_s) or "variability" (variability_window_s)
+    "window_idx",  # position inside the recording at this scale, 0-based
     "start_sample",  # exact first sample at the harmonized rate (start_s * sfreq)
+    "n_samples",
     "start_s",  # seconds from the start of the recording
     "stop_s",
-    "overlap_prev",  # shares samples with the previous window of the recording (window_overlap > 0)
     "days_from_arrest",
     "clock_hour",  # hour of day (0-24) from the EDF header start time; NaN if unavailable
-    "t_since_rosc_h",  # NaN until the days_from_arrest -> epoch decision (docs/dataset.md)
+    "t_since_rosc_h",  # NaN: only the calendar day since arrest is known (docs/dataset.md)
     "clock_bin",  # <NA> for the same reason
-    "artifact_flags",  # ";"-joined schemas.ARTIFACT_FLAGS, "" if none
-    "is_valid",  # no artifact flag
-    "background_class",  # one of BACKGROUND_CLASSES (absolute uV rules)
+    "artifact_flags",  # ";"-joined schemas.ARTIFACT_FLAGS raised by any sub-epoch, "" if none
+    "is_valid",  # usable in the primary band (decision `band`)
+    "background_class",  # one of BACKGROUND_CLASSES (absolute uV rules, whole window)
     "suppression_fraction",  # share of the window in suppression (<threshold, >= min duration)
     "n_bursts",
     "sedation_status",  # "unknown": not in metadata.csv
 )
+
+BAND_WINDOW_COLUMNS: tuple[str, ...] = (  # one set per band in connectivity.bands_hz
+    "n_subepochs_{band}",  # sub-epochs that fit in the window (n_max)
+    "k_{band}",  # clean sub-epochs required, and used by Stage 3
+    "n_clean_{band}",
+    "clean_mask_{band}",  # "1"/"0" per sub-epoch in order
+    "usable_{band}",  # n_clean >= k
+)
+
+
+def window_columns(bands: list[str] | tuple[str, ...]) -> tuple[str, ...]:
+    """WINDOW_COLUMNS followed by the band-specific columns, bands in the given order."""
+    return WINDOW_COLUMNS + tuple(c.format(band=b) for b in bands for c in BAND_WINDOW_COLUMNS)
+
 
 # Appended at Stage 3 (suppression_fraction is already a Stage 2 column)
 WINDOW_BENCHMARK_COLUMNS: tuple[str, ...] = (

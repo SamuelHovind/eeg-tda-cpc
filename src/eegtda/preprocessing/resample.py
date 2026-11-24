@@ -46,13 +46,33 @@ def antialias_taps(up: int, down: int, source_hz: float, target_hz: float, passb
     return firwin(ntaps, (passband_hz + stop_hz) / 2, window=("kaiser", beta), fs=fs_up)
 
 
+def flat_bins(x: np.ndarray, bin_n: int, max_change_fraction: float = 0.01) -> np.ndarray:
+    """True for every bin of `bin_n` native samples in which at most `max_change_fraction` of the
+    samples differ from their predecessor: a disconnected or saturated channel, found from the
+    raw sample values, so the quantisation step of the amplifier does not matter."""
+    n_full = x.size // bin_n
+    out = []
+    if n_full:
+        arr = x[: n_full * bin_n].reshape(n_full, bin_n)
+        out.append((np.diff(arr, axis=1) != 0).sum(axis=1) <= max_change_fraction * (bin_n - 1))
+    rest = x[n_full * bin_n :]
+    if rest.size:
+        out.append(np.array([(np.diff(rest) != 0).sum() <= max_change_fraction * max(rest.size - 1, 1)]))
+    return np.concatenate(out) if out else np.empty(0, dtype=bool)
+
+
 def resample_channel(edf: EdfFile, label: str, scale: float, target_hz: float, passband_hz: float,
-                     chunk_s: float = 300.0, margin_s: float = 5.0) -> np.ndarray:  # fmt: skip
+                     chunk_s: float = 300.0, margin_s: float = 5.0,
+                     flat_out: list[np.ndarray] | None = None, flat_bin_s: float = 5.0) -> np.ndarray:  # fmt: skip
     """The whole channel at `target_hz`, float32, multiplied by `scale` (unit -> uV).
 
     Chunked so a 24 h file at 2000 Hz never sits in memory at its native rate. Each chunk carries
     `margin_s` of real signal on both sides (reflected at the file ends) and the margin is cut off
     after filtering, so chunk joins are exact up to the filter's tail.
+
+    If `flat_out` is a list, one boolean array per chunk is appended to it (see `flat_bins`), for
+    consecutive bins of `flat_bin_s` seconds of the native signal. `chunk_s` must be a multiple of
+    `flat_bin_s` for the bins to line up across chunks.
     """
     fs = edf.sampling_rate(label)
     n = edf.n_samples(label)
@@ -68,6 +88,9 @@ def resample_channel(edf: EdfFile, label: str, scale: float, target_hz: float, p
         e = min(s + step, n)
         a, b = s - margin, e + margin
         x = edf.read_samples(label, a, b).astype(np.float64) * scale
+        if flat_out is not None:
+            lo = s - max(a, 0)
+            flat_out.append(flat_bins(x[lo : lo + (e - s)], int(round(flat_bin_s * fs))))
         pad_l, pad_r = max(0, -a), max(0, b - n)
         if pad_l or pad_r:  # reflect at the file ends so the filter sees no artificial step
             x = np.pad(x, (pad_l, pad_r), mode="reflect" if x.size > 1 else "edge")

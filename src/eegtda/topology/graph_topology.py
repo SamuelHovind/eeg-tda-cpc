@@ -30,7 +30,8 @@ import numpy as np
 from eegtda.topology.landscapes import betti_curve, persistence_landscape
 
 Filtration = Literal["norm", "raw"]
-_trapezoid = getattr(np, "trapezoid", None) or getattr(np, "trapz")  # numpy < 2 has only trapz  # noqa: B009
+_TRAPEZOID_NAME = "trapezoid" if hasattr(np, "trapezoid") else "trapz"  # numpy < 2 has only trapz
+_trapezoid = getattr(np, _TRAPEZOID_NAME)
 
 
 # ---- complex -----------------------------------------------------------------------------------

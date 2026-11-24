@@ -55,9 +55,16 @@ STAGES: tuple[Stage, ...] = (
         "windows_qc_background",
         "phase0_pilot",
         "eegtda.windows.stage",
-        "Non-overlapping windows, artifact flags, ACNS-style background class.",
+        "v2: non-overlapping windows at two scales, per-band sub-epoch QC, ACNS-style background.",
         per_patient=True,
-        requires=("window_length_s", "window_overlap", "reference"),
+        requires=(
+            "window_length_s",
+            "variability_window_s",
+            "reference",
+            "band",
+            "sub_epoch_design",
+            "clean_subepoch_fraction",
+        ),
     ),
     Stage(
         3,

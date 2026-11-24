@@ -22,6 +22,7 @@ file boundaries are gaps downstream.
 from __future__ import annotations
 
 import json
+import warnings
 from pathlib import Path
 from typing import Any
 
@@ -40,6 +41,8 @@ from eegtda.utils.logging import get_logger
 log = get_logger("preprocessing.harmonize")
 
 NOTCH_Q = 35.0
+QC_BIN_S = 5.0  # resolution of the QC series saved next to every harmonized recording
+MAINS_HALF_WIDTH_HZ = 1.0
 
 
 class HarmonizeError(ValueError):
@@ -80,8 +83,31 @@ def _filters(cfg: Config) -> list[np.ndarray]:
     return sos
 
 
-def harmonize_recording(cfg: Config, edf_path: str | Path, out_path: Path, meta_path: Path) -> dict[str, Any]:
-    """Harmonize one EDF; writes `out_path` (.npy) and `meta_path` (.json). Returns the metadata."""
+def mains_ratio_series(y: np.ndarray, fs: float, lines_hz: list[float], bin_s: float = QC_BIN_S) -> np.ndarray:
+    """Per full `bin_s` bin: power within +-1 Hz of the mains frequencies / (that + power in
+    1-45 Hz). Computed on the resampled signal BEFORE the band-pass and notch, because those
+    remove the very thing being measured. Values are relative, not calibrated: the anti-alias
+    filter attenuates 50-60 Hz a little."""
+    n = int(round(bin_s * fs))
+    k = y.size // n
+    if k == 0:
+        return np.empty(0)
+    seg = y[: k * n].reshape(k, n).astype(np.float64)
+    pw = np.abs(np.fft.rfft((seg - seg.mean(axis=1, keepdims=True)) * np.hanning(n), axis=1)) ** 2
+    f = np.fft.rfftfreq(n, 1 / fs)
+    line = np.zeros(f.size, dtype=bool)
+    for f0 in lines_hz:
+        line |= np.abs(f - f0) <= MAINS_HALF_WIDTH_HZ
+    inband = (f >= 1.0) & (f <= 45.0)
+    p_line, p_in = pw[:, line].sum(axis=1), pw[:, inband].sum(axis=1)
+    return p_line / np.maximum(p_line + p_in, 1e-30)
+
+
+def harmonize_recording(cfg: Config, edf_path: str | Path, out_path: Path, meta_path: Path,
+                        qc_path: Path | None = None) -> dict[str, Any]:  # fmt: skip
+    """Harmonize one EDF; writes `out_path` (.npy), `meta_path` (.json) and `qc_path` (.qc.npz:
+    per-5 s `flat_fraction` of channels and `mains_ratio`). Returns the metadata."""
+    qc_path = qc_path or out_path.with_name(out_path.stem + ".qc.npz")
     try:
         edf = EdfFile(edf_path)
     except EdfError as exc:
@@ -97,17 +123,23 @@ def harmonize_recording(cfg: Config, edf_path: str | Path, out_path: Path, meta_
     target = cfg.preprocessing.target_sfreq_hz
     sos_chain = _filters(cfg)
     rows, rates, units = [], {}, {}
+    flat_rows, mains_rows = [], []
+    lines = [f for f in cfg.preprocessing.notch_hz if f < target / 2]
     for canon in CHANNELS_1020:
         raw = by_canon[canon]
         scale = unit_scale_to_uv(edf.signal(raw).dim)
         if not np.isfinite(scale):
             raise HarmonizeError("unknown_unit")
+        flat_chunks: list[np.ndarray] = []
         try:
-            y = resample_channel(edf, raw, scale, target, passband_hz=cfg.preprocessing.bandpass_hz[1])
+            y = resample_channel(edf, raw, scale, target, passband_hz=cfg.preprocessing.bandpass_hz[1],
+                                 flat_out=flat_chunks, flat_bin_s=QC_BIN_S)  # fmt: skip
         except ResampleError as exc:
             raise HarmonizeError("unsupported_rate") from exc
         if y.size < 64:
             raise HarmonizeError("too_short")
+        flat_rows.append(np.concatenate(flat_chunks))
+        mains_rows.append(mains_ratio_series(y, target, lines))
         y64 = y.astype(np.float64)
         for sos in sos_chain:
             y64 = sosfiltfilt(sos, y64)
@@ -119,10 +151,21 @@ def harmonize_recording(cfg: Config, edf_path: str | Path, out_path: Path, meta_
     data = np.stack(rows)
     if not np.isfinite(data).all():
         raise HarmonizeError("non_finite_samples")
+    n_bins = -(-data.shape[1] // int(round(QC_BIN_S * target)))
+    flat = np.zeros((len(flat_rows), n_bins))  # a bin that could not be assessed counts as not flat
+    mains = np.full((len(mains_rows), n_bins), np.nan)
+    for i, (f, m) in enumerate(zip(flat_rows, mains_rows, strict=True)):
+        flat[i, : min(f.size, n_bins)] = f[:n_bins]
+        mains[i, : min(m.size, n_bins)] = m[:n_bins]
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
     np.save(out_path, data)
+    with warnings.catch_warnings():  # a recording shorter than one 5 s bin has no mains estimate
+        warnings.simplefilter("ignore", RuntimeWarning)
+        mains_median = np.nanmedian(mains, axis=0)
+    np.savez(qc_path, flat_fraction=flat.mean(axis=0), mains_ratio=mains_median, bin_s=QC_BIN_S)
     meta = {
+        "start_time_of_day_s": None if not np.isfinite(edf.start_time_of_day_s) else edf.start_time_of_day_s,
         "channels": list(CHANNELS_1020),
         "sfreq_hz": target,
         "n_samples": int(data.shape[1]),
@@ -144,6 +187,12 @@ def load_harmonized(cfg: Config, recording_id: str, mmap: bool = True) -> tuple[
     paths = Paths.from_config(cfg)
     data = np.load(paths.harmonized(recording_id), mmap_mode="r" if mmap else None)
     return data, json.loads(paths.harmonized_meta(recording_id).read_text())
+
+
+def load_qc(cfg: Config, recording_id: str) -> dict[str, np.ndarray]:
+    """Per-5 s series written by Stage 1: `flat_fraction` and `mains_ratio` (NaN where unknown)."""
+    with np.load(Paths.from_config(cfg).harmonized_qc(recording_id)) as z:
+        return {k: z[k] for k in z.files}
 
 
 def harmonize_patient(cfg: Config, patient_id: str) -> list[Path]:

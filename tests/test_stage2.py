@@ -1,4 +1,4 @@
-"""Stage 2: windows (with optional overlap), artifact flags, background class, end to end."""
+"""Stage 2 (pipeline v2): windows at two scales, sub-epoch QC, background class, end to end."""
 
 import dataclasses
 import json
@@ -12,11 +12,18 @@ from eegtda.config import Config
 from eegtda.paths import Paths
 from eegtda.preprocessing.edf import EdfFile
 from eegtda.preprocessing.harmonize import harmonize_patient
-from eegtda.schemas import BACKGROUND_CLASSES, WINDOW_COLUMNS
+from eegtda.schemas import BACKGROUND_CLASSES, window_columns
 from eegtda.windows import stage as stage2
 from eegtda.windows.artifacts import detect_artifacts, drop_rates, high_frequency_ratio
 from eegtda.windows.background import background_features, classify_background
-from eegtda.windows.windowing import contiguous_runs, make_window_table, non_overlapping_subset
+from eegtda.windows.subepochs import (
+    clean_subepochs,
+    mask_to_str,
+    required_clean,
+    str_to_mask,
+    subepoch_plan,
+)
+from eegtda.windows.windowing import make_window_table, window_lengths
 
 from .edf_writer import write_edf
 from .test_stage1 import LABELS_OLD
@@ -28,54 +35,75 @@ def _cfg(cfg_pilot: Config, **decisions) -> Config:
     return dataclasses.replace(cfg_pilot, decisions=cfg_pilot.decisions.override(**decisions))
 
 
-# ---- windows -----------------------------------------------------------------------------
-def test_non_overlapping_windows(cfg_pilot):
-    t = make_window_table(cfg_pilot, "R", int(100 * FS), FS, days_from_arrest=2, start_time_of_day_s=9 * 3600)
-    assert len(t) == 3  # 100 s of 30 s windows: the 10 s tail is dropped
-    assert t["start_s"].tolist() == [0.0, 30.0, 60.0] and t["stop_s"].tolist() == [30.0, 60.0, 90.0]
-    assert not t["overlap_prev"].any()
-    assert t["start_sample"].tolist() == [0, 3840, 7680]
-    assert np.allclose(t["clock_hour"], [9.0, 9 + 30 / 3600, 9 + 60 / 3600])
+# ---- windows ----------------------------------------------------------------------------
+def test_non_overlapping_windows_at_two_scales(cfg_pilot):
+    assert window_lengths(cfg_pilot) == {"primary": 60.0, "variability": 30.0}
+    t = make_window_table(
+        "R", int(150 * FS), FS, 60.0, "primary", days_from_arrest=2, start_time_of_day_s=9 * 3600
+    )
+    assert t["start_s"].tolist() == [0.0, 60.0] and t["stop_s"].tolist() == [
+        60.0,
+        120.0,
+    ]  # 30 s tail dropped
+    assert t["start_sample"].tolist() == [0, 7680] and (t["n_samples"] == 7680).all()
+    assert np.allclose(t["clock_hour"], [9.0, 9 + 60 / 3600]) and (t["scale"] == "primary").all()
     assert t["t_since_rosc_h"].isna().all() and t["clock_bin"].isna().all()
-
-
-def test_overlapping_windows(cfg_pilot):
-    c = _cfg(cfg_pilot, window_overlap=0.5)
-    t = make_window_table(c, "R", int(100 * FS), FS)
-    assert t["start_s"].tolist() == [0.0, 15.0, 30.0, 45.0, 60.0]  # last full window ends at 90 s
-    assert t["overlap_prev"].tolist() == [False, True, True, True, True]
-    assert t["clock_hour"].isna().all()  # no header time given
-    t75 = make_window_table(_cfg(cfg_pilot, window_overlap=0.75), "R", int(100 * FS), FS)
-    assert t75["start_s"].iloc[1] == 7.5 and len(t75) == 10  # starts 0 ... 67.5
+    v = make_window_table("R", int(150 * FS), FS, 30.0, "variability")
+    assert v["start_s"].tolist() == [0.0, 30.0, 60.0, 90.0, 120.0] and v["clock_hour"].isna().all()
+    assert len(make_window_table("R", int(50 * FS), FS, 60.0)) == 0
     with pytest.raises(ValueError):
-        make_window_table(_cfg(cfg_pilot, window_overlap=1.0), "R", 1000, FS)
+        make_window_table("R", 1000, FS, 30.0, "other")
 
 
-def test_recording_shorter_than_a_window_has_none(cfg_pilot):
-    assert len(make_window_table(cfg_pilot, "R", int(20 * FS), FS)) == 0
+# ---- sub-epochs --------------------------------------------------------------------------
+def test_subepoch_plans_and_k(cfg_pilot):
+    p = subepoch_plan(cfg_pilot, "theta_alpha", int(60 * FS), FS)
+    assert (p.n_seg, p.n_max, p.k) == (256, 59, 50) and p.starts[1] == 128
+    d = subepoch_plan(cfg_pilot, "delta", int(60 * FS), FS)
+    assert (d.n_seg, d.n_max, d.k) == (512, 29, 24)
+    assert (
+        subepoch_plan(cfg_pilot, "theta_alpha", int(30 * FS), FS).k == 24
+    )  # 29 sub-epochs in 30 s
+    assert subepoch_plan(cfg_pilot, "delta", int(30 * FS), FS).k == 11  # 14 sub-epochs in 30 s
+    assert required_clean(10, 0.85) == 8 and required_clean(20, 1.0) == 20
+    with pytest.raises(ValueError):
+        required_clean(2, 0.85)
+    with pytest.raises(ValueError):
+        required_clean(10, 0.0)
+    with pytest.raises(ValueError):
+        subepoch_plan(cfg_pilot, "delta", int(3 * FS), FS)
 
 
-def _table(rec, idx, valid, start, stop):
-    return pd.DataFrame({"recording_id": rec, "window_idx": idx, "is_valid": valid, "start_s": start, "stop_s": stop})
+def test_spike_flags_only_the_subepochs_that_contain_it(cfg_pilot):
+    plan = subepoch_plan(cfg_pilot, "theta_alpha", int(60 * FS), FS)
+    x = _eeg(n=int(60 * FS))
+    x[4, int(10.5 * FS)] = 900.0
+    mask, flags = clean_subepochs(x, FS, plan, cfg_pilot.windows.artifact)
+    assert np.flatnonzero(~mask).tolist() == [9, 10]  # 2 s sub-epochs starting at 9 s and 10 s
+    assert flags == {"extreme_amplitude": 2}
 
 
-def test_contiguous_runs_respect_gaps_and_file_boundaries():
-    t = _table(["A"] * 5 + ["B"] * 3, [0, 1, 2, 3, 4, 0, 1, 2],
-               [True, True, False, True, True, True, True, True],
-               [0, 30, 60, 90, 120, 0, 30, 60], [30, 60, 90, 120, 150, 30, 60, 90])  # fmt: skip
-    runs = contiguous_runs(t)
-    assert [r.tolist() for r in runs] == [[0, 1], [3, 4], [5, 6, 7]]  # A|B boundary and the gap both split
+def test_stage1_qc_bins_flag_the_subepochs_they_touch(cfg_pilot):
+    plan = subepoch_plan(cfg_pilot, "delta", int(60 * FS), FS)  # 4 s sub-epochs every 2 s
+    qc = {"bin_s": np.array(5.0), "flat_fraction": np.zeros(24), "mains_ratio": np.full(24, np.nan)}
+    qc["flat_fraction"][2] = 0.1  # 10-15 s: a channel was flat in the native signal
+    mask, flags = clean_subepochs(_eeg(n=int(60 * FS)), FS, plan, cfg_pilot.windows.artifact, qc)
+    # sub-epochs [s, s+4) with s = 0, 2, ...: those overlapping [10, 15) start at 8, 10, 12, 14
+    assert (plan.starts[~mask] / FS).tolist() == [8.0, 10.0, 12.0, 14.0] and flags == {
+        "flatline": 4
+    }
+    qc["mains_ratio"][:] = 0.5
+    mask, flags = clean_subepochs(
+        _eeg(n=int(60 * FS)), FS, plan, cfg_pilot.windows.artifact, qc, 60.0
+    )
+    assert not mask.any() and flags["line_noise"] == plan.n_max
 
 
-def test_non_overlapping_subset_with_overlap_and_invalid_windows():
-    # 50 % overlap, windows 0..5 start every 15 s and last 30 s; window 2 is invalid
-    t = _table(["A"] * 6, range(6), [True, True, False, True, True, True],
-               [0, 15, 30, 45, 60, 75], [30, 45, 60, 75, 90, 105])  # fmt: skip
-    keep = non_overlapping_subset(t)
-    assert keep.tolist() == [True, False, False, True, False, True]
-    sel = t[keep]
-    assert (sel["start_s"].to_numpy()[1:] >= sel["stop_s"].to_numpy()[:-1]).all()  # share no samples
-    assert non_overlapping_subset(t, valid_only=False).tolist() == [True, False, True, False, True, False]
+def test_mask_strings():
+    m = np.array([True, False, True, True])
+    assert mask_to_str(m) == "1011" and str_to_mask("1011").tolist() == m.tolist()
+    with pytest.raises(ValueError):
+        str_to_mask("10x1")
 
 
 # ---- artifacts ---------------------------------------------------------------------------
@@ -103,7 +131,9 @@ def test_each_artifact_flag(cfg_pilot):
     x[5, 100] = 900.0
     assert "extreme_amplitude" in detect_artifacts(x, FS, a)
     t = np.arange(3840) / FS
-    emg = _eeg(amp=1.0) + 40 * np.sin(2 * np.pi * 38 * t) * np.random.default_rng(1).normal(1, 0.3, 3840)
+    emg = _eeg(amp=1.0) + 40 * np.sin(2 * np.pi * 38 * t) * np.random.default_rng(1).normal(
+        1, 0.3, 3840
+    )
     assert high_frequency_ratio(_eeg(), FS) < 0.5 < high_frequency_ratio(emg, FS)
     assert detect_artifacts(emg, FS, a) == ["high_frequency"]
     assert detect_artifacts(_eeg(), FS, a, mains_ratio=0.5) == ["line_noise"]
@@ -138,7 +168,11 @@ def test_background_classes(cfg_pilot):
     assert classify_background(_eeg(amp=0.8), FS, b) == "suppressed"
     bs = _burst_suppression(burst_s=1.0, quiet_s=2.5)  # about 70 % suppressed, many bursts
     f = background_features(bs, FS, b)
-    assert f["background_class"] == "burst_suppression" and 0.5 < f["suppression_fraction"] < 0.9 and f["n_bursts"] >= 2
+    assert (
+        f["background_class"] == "burst_suppression"
+        and 0.5 < f["suppression_fraction"] < 0.9
+        and f["n_bursts"] >= 2
+    )
     disc = _burst_suppression(burst_s=4.0, quiet_s=1.0)  # about 20 % suppressed
     assert classify_background(disc, FS, b) == "discontinuous"
     assert all(classify_background(w, FS, b) in BACKGROUND_CLASSES for w in (bs, disc))
@@ -153,8 +187,12 @@ def test_suppression_needs_every_channel_quiet(cfg_pilot):
 def test_rules_are_absolute_not_patient_relative(cfg_pilot):
     b = cfg_pilot.windows.background
     quiet = _eeg(amp=0.8)
-    assert classify_background(quiet, FS, b) == classify_background(quiet * 1.0, FS, b) == "suppressed"
-    assert classify_background(quiet * 40, FS, b) == "continuous"  # same shape, 40x louder: a different class
+    assert (
+        classify_background(quiet, FS, b) == classify_background(quiet * 1.0, FS, b) == "suppressed"
+    )
+    assert (
+        classify_background(quiet * 40, FS, b) == "continuous"
+    )  # same shape, 40x louder: a different class
 
 
 # ---- end to end --------------------------------------------------------------------------
@@ -165,7 +203,9 @@ def _dataset(tmp_path, cfg, sections):
     rng = np.random.default_rng(5)
     parts = [rng.normal(0, a, (19, int(256 * s))) for s, a in sections]
     x = np.concatenate(parts, axis=1)
-    sig = [(lab, 256.0, x[i]) for i, lab in enumerate(LABELS_OLD)] + [("EKG", 256.0, rng.normal(size=x.shape[1]))]
+    sig = [(lab, 256.0, x[i]) for i, lab in enumerate(LABELS_OLD)] + [
+        ("EKG", 256.0, rng.normal(size=x.shape[1]))
+    ]
     write_edf(root / "R0.edf", sig)
     ed = EdfFile(root / "R0.edf")
     (root / "R0.json").write_text(json.dumps({"channels": [
@@ -174,47 +214,85 @@ def _dataset(tmp_path, cfg, sections):
     pd.DataFrame([{"edf_file": "R0.edf", "json_file": "R0.json", "recording_key": "R0", "patient_key": "P1",
                    "edf_sequence": 1, "sex": "male", "cpc_discharge": 2, "days_from_arrest": 3,
                    "recording_duration_seconds": 100}]).to_csv(root / "metadata.csv", index=False)  # fmt: skip
-    dcfg = dataclasses.replace(cfg, dataset=dataclasses.replace(cfg.dataset, metadata_csv=str(root / "metadata.csv")))
+    dcfg = dataclasses.replace(
+        cfg, dataset=dataclasses.replace(cfg.dataset, metadata_csv=str(root / "metadata.csv"))
+    )
     metadata.build_patient_tables(dcfg)
     harmonize_patient(dcfg, "P1")
     return dcfg
+
+
+def _read(c):
+    return pd.read_parquet(Paths.from_config(c).windows("P1"))
 
 
 def test_stage2_end_to_end(cfg_pilot, tmp_path):
     # 150 s: 60 s normal, 30 s of near-silence (suppressed), 60 s normal
     c = _dataset(tmp_path, cfg_pilot, [(60, 15.0), (30, 0.8), (60, 15.0)])
     stage2.run(c, "P1")
-    t = pd.read_parquet(Paths.from_config(c).windows("P1"))
-    assert list(t.columns) == list(WINDOW_COLUMNS)
-    assert len(t) == 5 and t["window_id"].tolist() == [0, 1, 2, 3, 4]
-    assert t["start_s"].tolist() == [0, 30, 60, 90, 120] and (t["days_from_arrest"] == 3).all()
-    assert t["background_class"].tolist() == ["continuous", "continuous", "suppressed", "continuous", "continuous"]
-    assert t["is_valid"].all() and (t["artifact_flags"] == "").all()
-    assert not t["overlap_prev"].any() and (t["sedation_status"] == "unknown").all()
+    t = _read(c)
+    assert list(t.columns) == list(window_columns(["theta_alpha", "delta"]))
+    assert t["window_id"].tolist() == list(range(7))
+    assert t["scale"].tolist() == ["primary"] * 2 + ["variability"] * 5
+    p, v = t[t["scale"] == "primary"], t[t["scale"] == "variability"]
+    assert p["start_s"].tolist() == [0, 60] and v["start_s"].tolist() == [0, 30, 60, 90, 120]
+    assert v["background_class"].tolist() == [
+        "continuous",
+        "continuous",
+        "suppressed",
+        "continuous",
+        "continuous",
+    ]
+    assert (
+        p["background_class"].iloc[0] == "continuous"
+        and 0.4 < p["suppression_fraction"].iloc[1] < 0.6
+    )
+    # suppressed EEG is data: every window is usable in both bands
+    assert t["is_valid"].all() and t["usable_theta_alpha"].all() and t["usable_delta"].all()
+    assert (t["artifact_flags"] == "").all() and (t["days_from_arrest"] == 3).all()
+    assert p["n_subepochs_theta_alpha"].tolist() == [59, 59] and p["k_theta_alpha"].tolist() == [
+        50,
+        50,
+    ]
+    assert p["k_delta"].tolist() == [24, 24] and v["k_theta_alpha"].tolist() == [24] * 5
+    assert (p["clean_mask_theta_alpha"] == "1" * 59).all() and (
+        v["clean_mask_delta"] == "1" * 14
+    ).all()
+    assert (t["sedation_status"] == "unknown").all()
 
 
-def test_stage2_with_window_overlap(cfg_pilot, tmp_path):
-    c = _dataset(tmp_path, _cfg(cfg_pilot, window_overlap=0.5), [(150, 15.0)])
-    stage2.run(c, "P1")
-    t = pd.read_parquet(Paths.from_config(c).windows("P1"))
-    assert t["start_s"].tolist() == [0, 15, 30, 45, 60, 75, 90, 105, 120]
-    assert t["overlap_prev"].tolist() == [False] + [True] * 8
-    assert non_overlapping_subset(t).sum() == 5  # the same five windows as without overlap
-    assert [len(r) for r in contiguous_runs(t)] == [9]
-
-
-def test_stage2_flags_a_flat_channel(cfg_pilot, tmp_path):
-    # a disconnected electrode for the middle 60 s: every window touching it is flagged
+def test_stage2_flags_a_flat_channel_per_subepoch(cfg_pilot, tmp_path):
+    # a disconnected electrode from 45 s to 105 s
     rng = np.random.default_rng(5)
     c = _dataset(tmp_path, cfg_pilot, [(150, 15.0)])
-    # rewrite the EDF with channel 3 held constant between 45 s and 105 s
     x = rng.normal(0, 15.0, (19, 256 * 150))
     x[3, 256 * 45 : 256 * 105] = 7.0
-    sig = [(lab, 256.0, x[i]) for i, lab in enumerate(LABELS_OLD)] + [("EKG", 256.0, rng.normal(size=x.shape[1]))]
+    sig = [(lab, 256.0, x[i]) for i, lab in enumerate(LABELS_OLD)] + [
+        ("EKG", 256.0, rng.normal(size=x.shape[1]))
+    ]
     write_edf(tmp_path / "ds" / "R0.edf", sig)
     harmonize_patient(c, "P1")
     stage2.run(c, "P1")
-    t = pd.read_parquet(Paths.from_config(c).windows("P1"))
-    # the electrode is dead from 45 s to 105 s: windows 30-60, 60-90 and 90-120 touch it
-    assert t["artifact_flags"].tolist() == ["", "flatline", "flatline", "flatline", ""]
-    assert t["is_valid"].tolist() == [True, False, False, False, True]
+    t = _read(c)
+    p, v = t[t["scale"] == "primary"], t[t["scale"] == "variability"]
+    # 0-60 s: only the last 15 s are bad, yet 15 of 59 flagged sub-epochs leave 44 < K = 50
+    first = str_to_mask(p["clean_mask_theta_alpha"].iloc[0])
+    assert first[:44].all() and not first[44:].any()
+    assert p["usable_theta_alpha"].tolist() == [False, False] and not p["is_valid"].any()
+    assert v["usable_theta_alpha"].tolist() == [True, False, False, False, True]
+    assert v["artifact_flags"].tolist() == ["", "flatline", "flatline", "flatline", ""]
+
+
+def test_stage2_lower_fraction_keeps_partly_flagged_windows(cfg_pilot, tmp_path):
+    c = _dataset(tmp_path, _cfg(cfg_pilot, clean_subepoch_fraction=0.75), [(60, 15.0)])
+    x = np.random.default_rng(5).normal(0, 15.0, (19, 256 * 60))
+    x[2, 256 * 50 : 256 * 50 + 51] = 900.0  # a 0.2 s artifact at 50 s (survives resampling)
+    sig = [(lab, 256.0, x[i]) for i, lab in enumerate(LABELS_OLD)] + [
+        ("EKG", 256.0, np.zeros(x.shape[1]))
+    ]
+    write_edf(tmp_path / "ds" / "R0.edf", sig)
+    harmonize_patient(c, "P1")
+    stage2.run(c, "P1")
+    p = _read(c).query("scale == 'primary'")
+    assert p["k_theta_alpha"].iloc[0] == 44 and p["n_clean_theta_alpha"].iloc[0] == 57
+    assert p["is_valid"].iloc[0] and p["artifact_flags"].iloc[0] == "extreme_amplitude"

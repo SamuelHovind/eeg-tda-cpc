@@ -13,7 +13,7 @@ The pilot (Stage 4) may compare designs; the proposal is the plain non-overlappi
 | L 4 s, 0 % | 7 | 0.066 | 0.248 |
 
 Simulation: two independent pink-noise channels, 200 Hz, 4-13 Hz, Hann taper, 400 repetitions per
-design (user's run; reproduced independently). The debiased mean was 0.000 +/- 0.003 in every design.
+design (user's run; reproduced independently). The debiased mean was between -0.003 and +0.002 in every design.
 So 50 % overlap with a Hann taper gives about the noise of a 60 s window while keeping 30 s time
 resolution. Neighbouring Hann segments are close to independent because the taper down-weights the
 shared edges.
@@ -43,6 +43,6 @@ shared edges.
 ## Open
 
 * The pilot should compare designs by the pre-registered split-half ratio, not by null noise alone.
-* Mains and low-frequency content: for 4-13 Hz with L = 2 s the frequency resolution is 0.5 Hz
+* Delta band: for 4-13 Hz with L = 2 s the frequency resolution is 0.5 Hz
   (19 bins); the delta band (1-4 Hz) has only ~7 bins at L = 2 s, so the secondary band may need a
   longer L. This is not yet tested; the simulation only covers 4-13 Hz.

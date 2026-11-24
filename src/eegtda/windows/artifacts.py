@@ -1,4 +1,5 @@
-"""Artifact detection. A flagged window is dropped (never interpolated: interpolation fabricates
+"""Artifact detection. Pipeline v2 applies the rules to every SUB-EPOCH (windows/subepochs.py); a
+flagged sub-epoch is left out of the dwPLI estimate, never interpolated (interpolation fabricates
 connectivity). Drop rates are tracked by group and must be reported.
 
 Implemented flags (schemas.ARTIFACT_FLAGS): flatline, extreme_amplitude, high_frequency,
@@ -6,7 +7,7 @@ line_noise. NOT implemented yet: electrode_pop, ecg, bad_channel; extreme amplit
 flat-channel rule catch most of what they would.
 
 All thresholds are absolute (uV or fractions), proposed, and to be calibrated outcome-blind in the
-pilot. The window is the (19, n) array AFTER the chosen re-reference.
+pilot. The segment is the (19, n) array AFTER the chosen re-reference.
 """
 
 from __future__ import annotations

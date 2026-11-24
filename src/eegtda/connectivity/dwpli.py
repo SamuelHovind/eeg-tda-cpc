@@ -52,11 +52,25 @@ class SubEpochDesign:
         return int(np.floor((window_s - self.sub_epoch_s) / hop + 1e-9)) + 1
 
 
-def design_for(cfg: Config) -> SubEpochDesign:
-    return SubEpochDesign.from_decision(cfg.decisions.get("sub_epoch_design"))
+def design_for(cfg: Config, band: str | None = None) -> SubEpochDesign:
+    """Sub-epoch design for a band from decision `sub_epoch_design`.
+
+    The value is either one design for every band, {sub_epoch_s, overlap}, or one per band,
+    {theta_alpha: {sub_epoch_s, overlap}, delta: {...}} (pipeline v2: longer sub-epochs for delta,
+    since 2 s gives only about 1 Hz resolution). `band` defaults to the primary band.
+    """
+    value = cfg.decisions.get("sub_epoch_design")
+    if "sub_epoch_s" in value:
+        return SubEpochDesign.from_decision(value)
+    name = band if band is not None else str(cfg.decisions.get("band"))
+    if name not in value:
+        raise KeyError(f"sub_epoch_design has no entry for band {name!r}")
+    return SubEpochDesign.from_decision(value[name])
 
 
-def band_for(cfg: Config, which: Literal["primary", "secondary"] = "primary") -> tuple[float, float]:
+def band_for(
+    cfg: Config, which: Literal["primary", "secondary"] = "primary"
+) -> tuple[float, float]:
     """Resolve the primary/secondary band from decision `band` and cfg.connectivity.bands_hz."""
     primary = cfg.decisions.get("band")
     names = list(cfg.connectivity.bands_hz)
@@ -124,7 +138,9 @@ def dwpli_matrix(
     starts = segment_starts(n_samples, n_seg, design.overlap)
     keep = select_segments(starts, n_seg, n_samples, half)
     if len(keep) < 2:
-        raise ValueError(f"Need at least 2 sub-epochs, got {len(keep)} (window too short for the design)")
+        raise ValueError(
+            f"Need at least 2 sub-epochs, got {len(keep)} (window too short for the design)"
+        )
 
     segs = np.stack([window[:, s : s + n_seg] for s in starts[keep]])  # (K, C, n_seg)
     segs = (segs - segs.mean(axis=-1, keepdims=True)) * _taper(taper, n_seg)
@@ -132,7 +148,9 @@ def dwpli_matrix(
     freqs = np.fft.rfftfreq(n_seg, 1.0 / sfreq)
     in_band = (freqs >= band_hz[0]) & (freqs <= band_hz[1])
     if not in_band.any():
-        raise ValueError(f"No frequency bins inside {band_hz} Hz for sub-epochs of {design.sub_epoch_s} s")
+        raise ValueError(
+            f"No frequency bins inside {band_hz} Hz for sub-epochs of {design.sub_epoch_s} s"
+        )
     x = spec[:, :, in_band]  # (K, C, F)
     im = np.imag(x[:, :, None, :] * np.conj(x[:, None, :, :]))  # (K, C, C, F)
 

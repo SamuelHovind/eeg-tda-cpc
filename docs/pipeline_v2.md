@@ -186,6 +186,13 @@ decisions (`sampling_bins`, `cloud_size`, `n_subsamples`, `use_pca`, recurrence_
 code stays until Stage 8 (variability) and the registry are rewired. Window selection, the v2 Stage
 6 step, is done inside Stage 7 (`n_windows_per_patient`).
 
+## Stage 2 as built (2026-11-24)
+
+Windows at two scales (60 s primary, 30 s variability) in one table; per-band sub-epoch QC with a
+clean mask, K = floor(0.85 x n_max) and `usable_{band}`; background per window. Details in
+docs/pipeline.md. Decisions: `window_length_s` (60), `variability_window_s` (30),
+`sub_epoch_design` (per band), `clean_subepoch_fraction` (0.85); `window_overlap` is retired.
+
 ## Stage 7 as built (2026-11-24)
 
 - `topology/graph_topology.py`, numpy only (secure side): rank and absolute edge filtrations,

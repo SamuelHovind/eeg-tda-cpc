@@ -54,7 +54,8 @@ preprocessing:
   # still choose the scheme without re-reading and re-resampling every EDF.
 
 windows:
-  # window length (30 | 60 s) is a locked decision
+  # window lengths (window_length_s, variability_window_s), sub-epoch design and the clean-sub-epoch
+  # fraction are locked decisions; the artifact rules below are applied to every sub-epoch
   artifact:                  # all proposed; calibrate outcome-blind in the pilot
     flatline_max_uv: 0.1       # std over a whole window below this = dead channel. NOT 1 uV: deeply
                                # suppressed EEG has a std of about 0.5-3 uV and must stay valid

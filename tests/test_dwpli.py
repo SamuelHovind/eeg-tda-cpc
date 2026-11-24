@@ -107,7 +107,12 @@ def test_lagged_coupling_is_detected():
     vals = []
     for _ in range(40):
         src = pink(rng, 1, int(30 * FS) + lag)[0]
-        w = np.stack([src[lag:] + 0.3 * pink(rng, 1, src.size - lag)[0], src[:-lag] + 0.3 * pink(rng, 1, src.size - lag)[0]])
+        w = np.stack(
+            [
+                src[lag:] + 0.3 * pink(rng, 1, src.size - lag)[0],
+                src[:-lag] + 0.3 * pink(rng, 1, src.size - lag)[0],
+            ]
+        )
         vals.append(dwpli_matrix(w, FS, BAND, SubEpochDesign(2, 0.5))[0, 1])
     assert np.mean(vals) > 0.3
 
@@ -122,7 +127,16 @@ def test_finite_k_bias_under_coupling_is_smaller_with_more_segments():
         n = src.size - lag
         w = np.stack([src[lag:] + 0.3 * pink(rng, 1, n)[0], src[:-lag] + 0.3 * pink(rng, 1, n)[0]])
         ref.append(dwpli_matrix(w, FS, BAND, SubEpochDesign(2, 0.5))[0, 1])  # K = 119
-        short.append(np.mean([dwpli_matrix(w[:, i * 1200 : (i + 1) * 1200 + 0], FS, BAND, SubEpochDesign(2, 0.0))[0, 1] for i in range(0, 20)]))
+        short.append(
+            np.mean(
+                [
+                    dwpli_matrix(
+                        w[:, i * 1200 : (i + 1) * 1200 + 0], FS, BAND, SubEpochDesign(2, 0.0)
+                    )[0, 1]
+                    for i in range(0, 20)
+                ]
+            )
+        )
     # per-30s-window estimates (K=15) averaged over windows sit below the high-K estimate
     assert np.mean(short) < np.mean(ref)
 
@@ -156,14 +170,25 @@ def test_unknown_half_and_short_window_raise():
 
 
 def test_design_and_band_from_config(cfg_pilot: Config):
-    assert design_for(cfg_pilot) == SubEpochDesign(2.0, 0.5)  # 50% overlap is the proposal (docs/simulations.md)
+    # proposal: 2 s / 50 % for theta-alpha (docs/simulations.md), 4 s / 50 % for delta (frequency resolution)
+    assert design_for(cfg_pilot) == SubEpochDesign(2.0, 0.5)  # primary band
+    assert design_for(cfg_pilot, "theta_alpha") == SubEpochDesign(2.0, 0.5)
+    assert design_for(cfg_pilot, "delta") == SubEpochDesign(4.0, 0.5)
+    with pytest.raises(KeyError):
+        design_for(cfg_pilot, "gamma")
     assert band_for(cfg_pilot) == (4.0, 13.0)
     assert band_for(cfg_pilot, "secondary") == (1.0, 4.0)
-    opts = [SubEpochDesign.from_decision(o) for o in cfg_pilot.decisions.options("sub_epoch_design")]
-    assert SubEpochDesign(2.0, 0.5) in opts
-    assert SubEpochDesign(2.0, 0.0) in opts
+    flat = [
+        SubEpochDesign.from_decision(o)
+        for o in cfg_pilot.decisions.options("sub_epoch_design")
+        if "sub_epoch_s" in o
+    ]
+    assert SubEpochDesign(2.0, 0.5) in flat and SubEpochDesign(2.0, 0.0) in flat
 
 
 def test_overlap_design_can_be_locked(cfg: Config):
-    cfg.decisions.lock("sub_epoch_design", {"sub_epoch_s": 2.0, "overlap": 0.5}, "split-half ratio best")
+    cfg.decisions.lock(
+        "sub_epoch_design", {"sub_epoch_s": 2.0, "overlap": 0.5}, "split-half ratio best"
+    )
     assert design_for(cfg) == SubEpochDesign(2.0, 0.5)
+    assert design_for(cfg, "delta") == SubEpochDesign(2.0, 0.5)  # one design for every band
