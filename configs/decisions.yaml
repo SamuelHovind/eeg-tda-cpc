@@ -14,21 +14,22 @@ reference:
 
 window_length_s:
   stage: 4
-  description: Non-overlapping window length, chosen by blinded split-half reliability.
+  description: >
+    Pipeline v2: length of the non-overlapping primary windows (topology, benchmarks). Toy
+    simulations (docs/simulations.md; project note on window length): 60 s windows (K=59 at
+    2 s / 50 %) gave the most valid topology readouts for a 20 min recording, 10 s the least; H1 at
+    short windows mostly tracked the noise level. 60 s trades away states shorter than a minute.
   options: [30, 60]
-  proposed: 30
+  proposed: 60
 
-window_overlap:
+variability_window_s:
   stage: 4
   description: >
-    Overlap between consecutive analysis windows (fraction of the window length; hop = length x
-    (1 - overlap)). NOT the sub-epoch overlap inside a window (`sub_epoch_design`). Overlapping
-    windows share samples, so their estimates are correlated and the number of independent points
-    does not grow with the number of windows. The option buys finer time resolution and more lagged
-    pairs for the temporal endpoint; Stage 6 draws clouds from `non_overlapping_subset` so that
-    cloud points stay on the same footing for every patient. Compare by split-half reliability.
-  options: [0.0, 0.5]
-  proposed: 0.0
+    Pipeline v2: length of the non-overlapping windows for window-to-window variability (Stage 8).
+    Shorter than the primary windows so a 20 min recording gives enough windows for an SD
+    (about 40 at 30 s); the estimation-noise part is subtracted using split halves.
+  options: [20, 30]
+  proposed: 30
 
 band:
   stage: 4
@@ -39,16 +40,27 @@ band:
 sub_epoch_design:
   stage: 4
   description: >
-    Sub-epoch length (s) and overlap (Hann taper) used inside each window for the dwPLI estimate.
-    Simulation (uncoupled pink noise, 4-13 Hz, 30 s windows): 2 s/50% overlap gives K=29 and about
-    the same noise as a 60 s window without overlap, so 30 s time resolution is kept at about half
-    the noise of 2 s/0%. Under true coupling the debiased estimator has a finite-K downward bias
-    (~0.8/K), which overlap does not remove. Compare designs by split-half reliability in the pilot.
+    Sub-epoch length (s) and overlap (Hann taper) inside each window for the dwPLI estimate, either
+    one design for all bands or one per band. Simulation (uncoupled pink noise, 4-13 Hz): 2 s / 50 %
+    overlap has about half the noise of 2 s / 0 % at the same window length. Pipeline v2 proposes
+    4 s for delta, because 2 s with a Hann taper resolves only about 1 Hz, coarse for 1-4 Hz. Under
+    true coupling the debiased estimator has a finite-K downward bias (~0.8/K), which overlap does
+    not remove. Compare designs by split-half reliability in the pilot.
   options:
-    - {sub_epoch_s: 2.0, overlap: 0.0}
+    - {theta_alpha: {sub_epoch_s: 2.0, overlap: 0.5}, delta: {sub_epoch_s: 4.0, overlap: 0.5}}
     - {sub_epoch_s: 2.0, overlap: 0.5}
-    - {sub_epoch_s: 1.0, overlap: 0.0}
-  proposed: {sub_epoch_s: 2.0, overlap: 0.0}
+    - {sub_epoch_s: 2.0, overlap: 0.0}
+  proposed: {theta_alpha: {sub_epoch_s: 2.0, overlap: 0.5}, delta: {sub_epoch_s: 4.0, overlap: 0.5}}
+
+clean_subepoch_fraction:
+  stage: 4
+  description: >
+    Pipeline v2: a window is usable for a band if at least K = floor(fraction x n_max) of its
+    sub-epochs pass the artifact checks, and Stage 3 then uses exactly K, so every window of a scale
+    and band has the same estimation noise. 0.85 gives K = 50 of 59 (2 s / 50 % in 60 s) and 24 of
+    29 (4 s / 50 % in 60 s, or 2 s / 50 % in 30 s). Higher keeps fewer windows with less noise.
+  options: [0.75, 0.85, 0.95]
+  proposed: 0.85
 
 suppressed_windows_in_primary_cloud:
   stage: 4
@@ -101,9 +113,12 @@ min_coverage_rule:
 
 landscape_grid:
   stage: 7
-  description: Fixed grid for persistence landscapes / Betti curves (on scale-normalized distances).
+  description: >
+    Fixed grid for persistence landscapes / Betti curves. Pipeline v2: the filtration parameter is
+    edge density (rank filtration, "norm") or 1 - dwPLI^2 (absolute, "raw"), both in [0, 1], so one
+    grid on [0, 1] serves both.
   options: ["free-form: start, stop, n_points"]
-  proposed: null
+  proposed: {start: 0.0, stop: 1.0, n_points: 101}
 
 landscape_n_levels:
   stage: 7
@@ -161,3 +176,20 @@ covariate_set:
     metadata.csv currently provides only sex; add age, rhythm, TTM, site etc. if they exist elsewhere.
   options: ["free-form list"]
   proposed: [sex]
+
+n_windows_per_patient:
+  stage: 6
+  description: >
+    Pipeline v2: exactly this many kept 60 s windows per patient (seeded random subset), so patient
+    summaries have comparable estimation noise whatever the recording length. Patients with fewer
+    are excluded (counted by CPC). Set from the outcome-free count of clean windows.
+  options: [5, 10, 20]
+  proposed: 10
+
+persistent_laplacian_pairs:
+  stage: 7
+  description: >
+    Pipeline v2, exploratory: (a, b) edge-density pairs at which the first persistent Laplacian of
+    the rank filtration is summarised (smallest positive eigenvalue, nullity). Empty list = off.
+  options: ["free-form list of [a, b] with 0 < a <= b <= 1"]
+  proposed: [[0.3, 0.4], [0.4, 0.5]]

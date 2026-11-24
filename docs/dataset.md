@@ -101,3 +101,34 @@ Open decisions this raises (Stage 1/2 are blocked on the first two):
 2. `cloud_size` (300 windows of 30 s needs 2.5 h of clean data): the median patient has 20 min.
    Cloud size has to follow the coverage distribution, or the per-patient clouds are not comparable.
 3. Mains frequency (50 or 60 Hz) is unknown without a site column.
+
+## Day definition and the coverage check (decided 2026-11-24)
+
+- `days_from_arrest` is whole calendar days since arrest; day 0 is the arrest date. Hours since
+  arrest on day *d* therefore run from 24d - a to 24d - a + 24, with *a* = clock hour of the arrest
+  (unknown). The 24-48 h epoch after arrest lies inside day 1 + day 2, so "days 1-2" is the
+  natural superset; day 1 alone cannot stand in for it. Narrower than that needs the arrest time
+  of day, which the metadata does not have.
+- Only recordings with all 19 scalp channels are analysed (no imputation, no common-8 analysis).
+  Stage 1 skips the rest and counts them. Patients without enough full-layout data are excluded
+  by the Stage 6 `min_coverage_rule`, and the exclusions are reported by CPC.
+- `scripts/coverage_counts.py` is a single-file, numpy-only, strictly read-only script for the
+  secure side. It reads `metadata.csv` and the JSON sidecars (never the EDFs) and prints counts
+  only (cells under 5 as `<5`): patients and recorded minutes of full-layout data per day and day
+  span, longest single recording, recordings per patient, layout completeness by day, possible
+  duplicate recordings, and the ratio of the two duration columns to the sidecar duration.
+  Minutes are recorded minutes, an upper bound on usable minutes.
+- Procedure: run it without `--with-cpc`, fix `min_coverage_rule` and `cloud_size` from the
+  outcome-free tables, then run with `--with-cpc` to see who is excluded. The CPC tables are for
+  reporting; the rule is not tuned on them.
+- Long-monitoring section (`--long-min`, default 150): patients with at least that many
+  complete-layout minutes over all days are compared with everyone else on recordings per patient,
+  hours, minutes and longest file per patient, calendar days spanned, share of hours by day,
+  sampling rate (a column per rate class), incomplete-layout recordings, patients "lost" by the
+  full-layout rule (>= 150 min in some layout but fewer in complete ones), and sex. CPC (grouped
+  1-2 / 3 / 4-5) is added only with `--with-cpc`. In this section a lone hidden cell also hides the
+  smallest visible cell of its column (`*`), so it cannot be recovered by subtraction.
+  Why it exists: about 55 patients hold most of the recorded hours (see the coverage results above);
+  whether they differ from the 20-minute majority decides whether results on them can be carried
+  over to the cohort. Recording length is probably outcome-dependent, so read it as a comparability
+  check, not as an effect.

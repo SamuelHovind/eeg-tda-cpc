@@ -25,7 +25,9 @@ _UNIT_TO_UV = {
 
 
 def _key(label: str) -> str:
-    return label.strip().casefold()
+    """Case-insensitive label key; a trailing "-Ref" ('Fp1-Ref', seen in a few EDFs) is dropped."""
+    k = label.strip().casefold()
+    return k[:-4] if k.endswith("-ref") else k
 
 
 def map_channel_names(raw_names: Iterable[str], aliases: Mapping[str, str]) -> dict[str, str]:

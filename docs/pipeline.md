@@ -1,5 +1,7 @@
 # Pipeline map
 
+> Pipeline v2 (docs/pipeline_v2.md) replaces the per-patient clouds; Stages 6 and 8 below are v1 and retired.
+
 `eegtda stages` prints the live registry (`src/eegtda/pipeline.py`). "Blind" = runs inside the
 outcome guard. "Needs" = decisions that must be locked (or proposed, with `--allow-proposed`).
 
@@ -7,12 +9,12 @@ outcome guard. "Needs" = decisions that must be locked (or proposed, with `--all
 |--:|---|---|---|:-:|---|---|---|
 | 0 | Cohort, audit, split | `cohort.stage` | global | no | - | metadata.csv + JSON sidecars | `interim/cohort/{recordings,patients,outcomes,coverage,split,pilot}.parquet` |
 | 1 | Signal harmonisation | `preprocessing.stage` | patient | yes | - | EDFs (all of a patient's recordings) | `interim/harmonized/{recording_id}.npy` (19 x T, float32 uV, 128 Hz) + `.json` |
-| 2 | Windows, QC, background | `windows.stage` | patient | yes | window_length_s, window_overlap, reference | harmonised EEG | `interim/windows/{pid}.parquet` |
+| 2 | Windows (2 scales), sub-epoch QC, background | `windows.stage` | patient | yes | window_length_s, variability_window_s, reference, band, sub_epoch_design, clean_subepoch_fraction | harmonised EEG | `interim/windows/{pid}.parquet` |
 | 3 | Connectivity + window benchmarks | `connectivity.stage` | patient | yes | window_length_s, reference, band, sub_epoch_design | harmonised EEG, windows | `interim/connectivity/{pid}.npz`, windows (+benchmark cols) |
 | 4 | Reliability pilot | `pilot.stage:run_reliability` | global | yes | - | pilot patients, S1-S3 at candidates | `results/pilot/` + proposals |
 | 5 | Metric / projection check | `pilot.stage:run_metric_check` | global | yes | window_length_s, band, sub_epoch_design | pilot Z | `results/pilot/` + proposals |
 | 6 | Sample patient clouds | `sampling.stage` | patient | yes | suppressed_windows_in_primary_cloud, sampling_bins, cloud_size, n_subsamples, min_coverage_rule | windows | `processed/clouds/{pid}.npz` |
-| 7 | Persistent homology | `topology.stage` | patient | yes | use_pca, pca_n_components, landscape_grid, landscape_n_levels | Z, clouds | `processed/topology/{pid}.npz` |
+| 7 | Within-window graph topology (v2, docs/pipeline_v2.md) | `topology.stage` | patient | yes | band, landscape_grid, landscape_n_levels, n_windows_per_patient, persistent_laplacian_pairs | Stage 3 `z_{band}`, halves, usable | `processed/topology/{pid}.npz` (or `.excluded.json`) |
 | 8 | Temporal endpoint | `temporal.stage` | patient | yes | window_length_s, recurrence_* | Z, windows (original order) | `processed/temporal/{pid}.parquet` |
 | 9 | Patient benchmarks | `benchmarks.stage` | patient | yes | window_length_s, band | Z, windows | `processed/benchmarks/{pid}.parquet` |
 | 10 | Pipeline validation | `validation.stage` | global | yes | - | pilot segments | `results/validation/` |
@@ -91,36 +93,35 @@ rate, units, filters and `reference: recording (none applied)`.
   agree for all 2799 files.
 
 
-## Stage 2 as built
+## Stage 2 as built (pipeline v2, 2026-11-24)
 
-**Windows.** Complete windows of `window_length_s`, starting at multiples of the hop
-`length x (1 - window_overlap)`, never across two files. `window_overlap` (new decision, options 0
-and 0.5, proposed 0) is the overlap BETWEEN analysis windows. It is not the sub-epoch overlap
-INSIDE a window (`sub_epoch_design`), which is what the pink-noise simulation showed to halve the
-estimator noise. Overlapping windows share samples, so neighbouring estimates are correlated and
-the number of independent points does not grow with the number of windows. The option buys finer
-time resolution and more lagged pairs for the temporal endpoint. `non_overlapping_subset(table)`
-gives a greedy set of windows that share no samples, for drawing clouds (Stage 6) so every patient's
-points stand on the same footing; `contiguous_runs(table)` gives runs of consecutive valid windows
-for Stage 8 (a lag of k windows is k hops). Compare 0 and 0.5 outcome-blind in the pilot.
+**Windows at two scales.** Non-overlapping windows that never span two files; the tail shorter
+than a window is dropped. `scale = "primary"` uses `window_length_s` (proposed 60 s, Stages 7 and 9);
+`scale = "variability"` uses `variability_window_s` (proposed 30 s, Stage 8). Both scales are in
+one table, primary first, `window_id` running over all rows. v1's between-window overlap
+(`window_overlap`), `overlap_prev`, `non_overlapping_subset` and `contiguous_runs` are removed.
 
-**Time columns.** `days_from_arrest` and `clock_hour` (hour of day from the EDF header start time;
-the header date is never read) are filled. `t_since_rosc_h` and `clock_bin` stay missing until the
-days_from_arrest -> epoch decision exists (docs/dataset.md).
+**Sub-epoch QC.** For each band (`connectivity.bands_hz`) the window is cut into the dwPLI
+sub-epochs of decision `sub_epoch_design` (now per band: proposed 2 s / 50 % for theta-alpha,
+4 s / 50 % for delta). Every sub-epoch is checked with the artifact rules on the re-referenced
+signal, plus the Stage 1 native-rate QC of the 5 s bins it touches. Columns per band:
+`n_subepochs_{band}` (n_max), `k_{band}` = floor(`clean_subepoch_fraction` x n_max) (proposed
+0.85: 50 of 59, 24 of 29, 11 of 14), `n_clean_{band}`, `clean_mask_{band}` ("1"/"0" per sub-epoch,
+in order) and `usable_{band}` (n_clean >= K). `is_valid` = usable in the primary band. Stage 3 uses
+exactly K clean sub-epochs from the mask. `artifact_flags` lists every flag raised by any sub-epoch.
+One bad stretch now costs only the sub-epochs it touches: a 0.2 s artifact removes 2 of 59.
 
-**Artifact flags** (dropped, never interpolated; all thresholds absolute and proposed):
-`flatline` (a channel constant in the native signal for a 5 s bin, or window std under 0.1 uV),
-`extreme_amplitude` (any |x| above 500 uV), `high_frequency` (median over channels of power in
-30-45 Hz over 1-45 Hz above 0.5), `line_noise` (mains-line power share above 0.3). Flat channels and
-mains are measured in Stage 1, on the native signal and before the notch, and saved per 5 s next
-to the harmonized array (`{recording_id}.qc.npz`). `electrode_pop`, `ecg`, `bad_channel` are not
-implemented. The flatline limit is 0.1 uV and not 1 uV on purpose: deeply suppressed EEG has a std
-of about 0.5-3 uV, and suppressed windows are data (decision `suppressed_windows_in_primary_cloud`).
+**Artifact rules** (unchanged, absolute, proposed): `flatline` (a channel constant in the native
+signal for a 5 s bin, or std under 0.1 uV in the sub-epoch), `extreme_amplitude` (|x| > 500 uV),
+`high_frequency` (median over channels of 30-45 Hz / 1-45 Hz power > 0.5), `line_noise` (mains share
+>= 0.3). Deeply suppressed EEG (std about 0.5-3 uV) passes: suppressed windows are data.
 
-**Background class** from absolute microvolt rules on the re-referenced window: suppression is a
-stretch where every channel's peak-to-peak amplitude over 0.25 s is under 10 uV for at least
-0.5 s. Class by suppressed share: >= 0.9 suppressed; >= 0.5 with at least 2 bursts burst_suppression;
->= 0.1 discontinuous; else continuous. Automated and unreviewed, so a descriptive benchmark and not
-a label. The cut-offs are in `windows.background` and depend on the montage, hence on `reference`.
+**Background** of the whole window, absolute microvolt rules, unchanged: suppression = every
+channel's peak-to-peak over 0.25 s under 10 uV for at least 0.5 s; classes suppressed (>= 0.9),
+burst_suppression (>= 0.5 with >= 2 bursts), discontinuous (>= 0.1), continuous. Suppressed windows
+are kept and flagged; excluding them is a sensitivity analysis.
 
-Output: `interim/windows/{pid}.parquet` with `schemas.WINDOW_COLUMNS`.
+**Time columns.** `days_from_arrest` and `clock_hour` (from the EDF header time of day; the date
+is never read) are filled; `t_since_rosc_h` and `clock_bin` stay missing.
+
+Output: `interim/windows/{pid}.parquet` with `schemas.window_columns(bands)`.

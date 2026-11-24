@@ -42,7 +42,9 @@ def landscape_settings(cfg: Config) -> tuple[np.ndarray, np.ndarray | None, int]
     return grid, raw_grid, int(cfg.decisions.get("landscape_n_levels"))
 
 
-def patient_topology(cfg: Config, z: np.ndarray, subsample_indices: np.ndarray) -> dict[str, np.ndarray]:
+def patient_topology(
+    cfg: Config, z: np.ndarray, subsample_indices: np.ndarray
+) -> dict[str, np.ndarray]:
     """For each subsample: Rips diagrams -> H0/H1 landscapes and Betti curves on the scale-normalized
     cloud (and on the raw cloud when a raw scale is locked). Returns subsample-averaged arrays
     (patient = unit of inference):

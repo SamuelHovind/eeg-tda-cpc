@@ -51,6 +51,16 @@ def _num(text: str, what: str) -> float:
         raise EdfError(f"header field {what!r} is not numeric") from exc
 
 
+def _time_of_day_s(text: str) -> float:
+    """Header start time 'hh.mm.ss' -> seconds since midnight; NaN if it is not a plausible time.
+    The start DATE is deliberately never read: dates are shifted per patient in this dataset."""
+    try:
+        h, m, sec = (int(v) for v in text.split("."))
+    except ValueError:
+        return float("nan")
+    return float(h * 3600 + m * 60 + sec) if 0 <= h < 24 and 0 <= m < 60 and 0 <= sec < 60 else float("nan")
+
+
 class EdfFile:
     """Header is parsed on construction; samples are read lazily from a memory map."""
 
@@ -102,6 +112,7 @@ class EdfFile:
         available = (size - self.header_bytes) // (2 * self.record_samples) if self.record_samples else 0
         self.truncated = 0 <= declared > available
         self.n_records = available if declared < 0 else min(declared, available)
+        self.start_time_of_day_s = _time_of_day_s(_field(fixed, 176, 8))
         self._by_label: dict[str, EdfSignal] = {}
         for s in self.signals:
             self._by_label.setdefault(s.label, s)  # first one wins for duplicated labels

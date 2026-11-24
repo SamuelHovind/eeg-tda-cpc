@@ -10,7 +10,7 @@ def test_unlocked_get_raises(cfg: Config):
 
 
 def test_allow_proposed(cfg_pilot: Config):
-    assert cfg_pilot.decisions.get("window_length_s") == 30
+    assert cfg_pilot.decisions.get("window_length_s") == 60  # pipeline v2 proposal
     # decisions without a proposal still cannot be used
     with pytest.raises(DecisionNotLocked):
         cfg_pilot.decisions.get("min_coverage_rule")
