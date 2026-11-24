@@ -86,7 +86,7 @@ def select_pilot_ids(cfg: Config) -> list[str]:
     with outcome_blind():
         split = pd.read_parquet(paths.split_table)
         discovery = set(split.loc[split["subset"] == "discovery", "patient_id"])
-        rec = index_recordings(cfg).sort_values(["patient_id", "edf_sequence"])
+        rec = index_recordings(cfg).sort_values(["patient_id", "file_order"])
         first_layout = rec.groupby("patient_id")["layout_id"].first()
         groups: dict[str, list[str]] = {}
         for pid in sorted(discovery):

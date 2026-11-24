@@ -113,7 +113,7 @@ def test_pilot_is_outcome_blind_discovery_only_and_covers_layouts(dcfg: Config):
     assert len(ids) == 10 and len(set(ids)) == 10
     assert set(ids) <= set(split.load_patient_ids(dcfg, "discovery"))
     rec = metadata.index_recordings(dcfg)
-    first_layout = rec.sort_values("edf_sequence").groupby("patient_id")["layout_id"].first()
+    first_layout = rec.sort_values("file_order").groupby("patient_id")["layout_id"].first()
     assert first_layout.loc[ids].nunique() == 2  # both hardware layouts represented
     assert split.load_patient_ids(dcfg, "pilot") == ids
     with pytest.raises(FileExistsError):

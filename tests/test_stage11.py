@@ -45,7 +45,7 @@ def project(cfg: Config):
     pd.DataFrame({"patient_id": ids, "cpc": d.cpc.astype(float)}).to_parquet(paths.outcomes_table)
     sex = np.where(d.covariates["sex_M"].to_numpy() == 1, "M", "F")
     pd.DataFrame({"patient_id": ids, "sex": sex}).to_parquet(paths.patients_table)
-    pd.DataFrame({"patient_id": ids, "edf_sequence": 0, "layout_id": d.layout}).to_parquet(paths.recordings_table)
+    pd.DataFrame({"patient_id": ids, "edf_sequence": 0, "file_order": 0, "layout_id": d.layout}).to_parquet(paths.recordings_table)
     paths.processed.mkdir(parents=True, exist_ok=True)
     d.benchmarks.rename_axis("patient_id").reset_index().to_parquet(paths.benchmarks_table)
     for i, pid in enumerate(ids):

@@ -47,8 +47,11 @@ cohort:
 preprocessing:
   target_sfreq_hz: 128       # proposed
   bandpass_hz: [0.5, 45.0]
-  mains_hz: 50.0             # set per site if sites differ
-  # reference scheme (average | laplacian) is a locked decision
+  mains_hz: 50.0             # used by the Stage 2 mains-power artifact flag; no site column to set it per site
+  notch_hz: [50.0, 60.0]     # Stage 1 notches both (site unknown); outside the analysis band
+  # The reference scheme (average | laplacian) is a locked decision applied when windows are loaded
+  # (Stages 2-3), NOT in Stage 1: Stage 1 stores the recording-reference signal so the pilot can
+  # still choose the scheme without re-reading and re-resampling every EDF.
 
 windows:
   # window length (30 | 60 s) is a locked decision

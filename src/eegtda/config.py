@@ -67,6 +67,9 @@ class PreprocessingCfg:
     target_sfreq_hz: float
     bandpass_hz: list[float]
     mains_hz: float
+    # Both mains frequencies are notched: metadata.csv has no site column, so 50 vs 60 Hz is unknown.
+    # Neither lies inside the analysis band, so this only removes interference from amplitude measures.
+    notch_hz: list[float] = field(default_factory=lambda: [50.0, 60.0])
 
 
 @dataclass(frozen=True)

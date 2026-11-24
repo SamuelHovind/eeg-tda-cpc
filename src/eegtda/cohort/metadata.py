@@ -48,6 +48,12 @@ CANONICAL_COLUMNS = (
 
 _CPC_PATTERN = r"(?i)^\s*(?:cpc\s*)?([1-5])(?:\.0+)?\s*$"
 
+# Canonical columns metadata.csv may lack (the real file has no EDF-duration column): the value is
+# then derived from the JSON sidecar.
+OPTIONAL_COLUMNS = frozenset({"edf_duration_s"})
+# Sidecars sometimes list the EDF+ annotation channel and sometimes not; it is not a signal.
+ANNOTATION_LABELS = frozenset({"edf annotations"})
+
 
 class MetadataError(ValueError):
     """metadata.csv or a JSON sidecar does not look as expected."""
@@ -79,9 +85,13 @@ def read_metadata(cfg: Config) -> pd.DataFrame:
         raise MetadataError(f"dataset.columns is missing canonical names: {sorted(absent_cfg)}")
 
     raw = pd.read_csv(Path(cfg.dataset.metadata_csv), dtype=str)
-    missing = [h for h in columns.values() if h not in raw.columns]
+    missing = [h for canon, h in columns.items() if h not in raw.columns and canon not in OPTIONAL_COLUMNS]
     if missing:
         raise MetadataError(f"Column header(s) not found in metadata.csv: {missing}")
+    for canon in OPTIONAL_COLUMNS:
+        if columns[canon] not in raw.columns:
+            log.info("metadata.csv has no %r column; %s will come from the JSON sidecars", columns[canon], canon)
+            raw[columns[canon]] = float("nan")
 
     df = raw.rename(columns={actual: canon for canon, actual in columns.items()})[list(CANONICAL_COLUMNS)].copy()
 
@@ -102,13 +112,48 @@ def read_metadata(cfg: Config) -> pd.DataFrame:
     return df
 
 
+def unique_recording_ids(df: pd.DataFrame) -> tuple[pd.DataFrame, dict[str, int]]:
+    """Make `recording_key` usable as a unique recording id.
+
+    The real file has repeated recording_key values and repeated (patient, edf_sequence) pairs, so
+    neither is a key. Rows that are exact duplicates of an earlier row are dropped (counted).
+    Remaining repeated keys get the EDF file stem appended, then a running number if still
+    ambiguous. Returns the table and counts (no identifiers).
+    """
+    n0 = len(df)
+    df = df.drop_duplicates().reset_index(drop=True)
+    n_exact = n0 - len(df)
+    key = df["recording_key"].copy()
+    repeated = key.duplicated(keep=False)
+    n_repeated = int(repeated.sum())
+    if n_repeated:
+        stem = df["edf_file"].map(lambda v: Path(str(v)).stem)
+        key = key.where(~repeated, key + "." + stem)
+        still = key.duplicated(keep=False)
+        if still.any():
+            n = key.groupby(key).cumcount().astype(str)
+            key = key.where(~still, key + "." + n)
+    out = df.assign(recording_key=key)
+    assert not out["recording_key"].duplicated().any()
+    return out, {"n_exact_duplicate_rows_dropped": n_exact, "n_rows_with_repeated_recording_key": n_repeated}
+
+
+def order_recordings(df: pd.DataFrame) -> pd.DataFrame:
+    """Add `file_order` (0-based within patient) and `order_ambiguous`.
+
+    edf_sequence is not unique within a patient in the real data (1526 repeats in 2799 rows), but
+    days_from_arrest agrees with the EDF header dates for 1534 of 1541 consecutive pairs, so the
+    order is (days_from_arrest, edf_sequence, recording_key). Files that tie on the first two keys
+    are flagged: their relative order is arbitrary but deterministic.
+    """
+    df = df.sort_values(["patient_key", "days_from_arrest", "edf_sequence", "recording_key"], kind="stable")
+    df = df.reset_index(drop=True)
+    df["file_order"] = df.groupby("patient_key").cumcount()
+    df["order_ambiguous"] = df.duplicated(["patient_key", "days_from_arrest", "edf_sequence"], keep=False)
+    return df
+
+
 def _validate(df: pd.DataFrame) -> None:
-    dup_rec = int(df["recording_key"].duplicated().sum())
-    if dup_rec:
-        raise MetadataError(f"{dup_rec} duplicated recording_key value(s)")
-    dup_seq = int(df.duplicated(["patient_key", "edf_sequence"]).sum())
-    if dup_seq:
-        raise MetadataError(f"{dup_seq} duplicated (patient_key, edf_sequence) pair(s)")
     if df["edf_sequence"].isna().any():
         raise MetadataError(f"{int(df['edf_sequence'].isna().sum())} row(s) have no numeric edf_sequence")
     for col in ("cpc", "sex"):
@@ -130,7 +175,9 @@ def read_channels(json_path: Path) -> list[dict[str, Any]]:
 
 
 def layout_features(channels: list[dict[str, Any]], aliases: dict[str, str]) -> dict[str, Any]:
-    """Per-recording channel-layout summary (see schemas.RECORDING_COLUMNS)."""
+    """Per-recording channel-layout summary (see schemas.RECORDING_COLUMNS). The EDF+ annotation
+    channel is ignored, so the same hardware gets one layout id whether or not the sidecar lists it."""
+    channels = [c for c in channels if str(c.get("label", "")).strip().casefold() not in ANNOTATION_LABELS]
     labels = [str(c.get("label", "")) for c in channels]
     fs = [float(c.get("sampling_rate_hz", math.nan)) for c in channels]
     counts = [float(c.get("sample_count", math.nan)) for c in channels]
@@ -181,6 +228,13 @@ def build_patient_tables(cfg: Config) -> dict[str, int]:
     """Write recordings / patients / outcomes tables. Returns summary counts (no identifiers)."""
     meta = read_metadata(cfg)
     assert cfg.dataset.metadata_csv is not None  # validated by read_metadata
+    meta, dup_counts = unique_recording_ids(meta)
+    meta = order_recordings(meta)
+    n_dup_seq = int(meta.duplicated(["patient_key", "edf_sequence"]).sum())
+    if n_dup_seq or any(dup_counts.values()):
+        log.warning(
+            "metadata.csv: %d repeated (patient, edf_sequence) pair(s); %s", n_dup_seq, dup_counts
+        )
     resolve = _PathResolver(Path(cfg.dataset.metadata_csv).parent)
 
     rows, unresolved, bad_json = [], 0, 0
@@ -201,6 +255,8 @@ def build_patient_tables(cfg: Config) -> dict[str, int]:
                 "edf_path": str(edf),
                 "json_path": str(js),
                 "edf_sequence": int(cast("float", r.edf_sequence)),
+                "file_order": int(r.file_order),
+                "order_ambiguous": bool(r.order_ambiguous),
                 "days_from_arrest": r.days_from_arrest,
                 "edf_duration_s": r.edf_duration_s,
                 "recording_duration_s": r.recording_duration_s,
@@ -213,9 +269,9 @@ def build_patient_tables(cfg: Config) -> dict[str, int]:
             "check dataset.metadata_csv and the file locations."
         )
 
-    recordings = (
-        pd.DataFrame(rows)[list(RECORDING_COLUMNS)].sort_values(["patient_id", "edf_sequence"]).reset_index(drop=True)
-    )
+    recordings = pd.DataFrame(rows)
+    recordings["edf_duration_s"] = recordings["edf_duration_s"].fillna(recordings["json_duration_s"])
+    recordings = recordings[list(RECORDING_COLUMNS)].sort_values(["patient_id", "file_order"]).reset_index(drop=True)
     g = recordings.groupby("patient_id")
     sex = meta.groupby("patient_key")["sex"].first()
     patients = pd.DataFrame(
@@ -247,6 +303,9 @@ def build_patient_tables(cfg: Config) -> dict[str, int]:
         "n_recordings_eeg_incomplete": int((~recordings["eeg_complete"]).sum()),
         "n_recordings_non_uv_or_unknown_unit": int((recordings["eeg_unit_scale_to_uv"] != 1.0).sum()),
         "n_layouts": int(recordings["layout_id"].nunique()),
+        "n_repeated_edf_sequence": n_dup_seq,
+        "n_order_ambiguous": int(recordings["order_ambiguous"].sum()),
+        **dup_counts,
     }
     log.info("Stage 0 ingestion: %s", summary)
     return summary
