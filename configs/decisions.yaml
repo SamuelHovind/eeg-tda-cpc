@@ -62,6 +62,18 @@ clean_subepoch_fraction:
   options: [0.75, 0.85, 0.95]
   proposed: 0.85
 
+subepoch_count_rule:
+  stage: 4
+  description: >
+    Pipeline v2: which clean sub-epochs of a usable window enter the dwPLI^2 estimate. all_clean:
+    every clean one (at least K by the usability rule), so a 60 s theta-alpha window uses 50-59;
+    noise SD differs by at most about 9 % between windows and n_used is stored for checking.
+    fixed_k: exactly K, a seeded random subset, so every window has the same noise, at the price of
+    discarding up to 15 % of clean data in clean windows. Pilot: compare split-half reliability and
+    whether readouts correlate with n_used.
+  options: [all_clean, fixed_k]
+  proposed: all_clean
+
 suppressed_windows_in_primary_cloud:
   stage: 4
   description: >

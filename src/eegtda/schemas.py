@@ -135,12 +135,21 @@ def window_columns(bands: list[str] | tuple[str, ...]) -> tuple[str, ...]:
     return WINDOW_COLUMNS + tuple(c.format(band=b) for b in bands for c in BAND_WINDOW_COLUMNS)
 
 
-# Appended at Stage 3 (suppression_fraction is already a Stage 2 column)
+# Appended at Stage 3 (suppression_fraction is already a Stage 2 column); per band:
 WINDOW_BENCHMARK_COLUMNS: tuple[str, ...] = (
-    "amplitude_uv",
-    "band_power_abs_delta",
-    "band_power_abs_theta_alpha",
-    "band_power_rel_delta",
-    "band_power_rel_theta_alpha",
-    "mean_dwpli",
+    "amplitude_uv",  # median over channels of the SD over the used sub-epochs (primary band)
+    "frac_edges_above_null",  # share of edges above the pooled surrogate 95th percentile (primary band)
+    "null_gap_ok",  # every channel pair >= 2 sub-epochs apart in every surrogate
 )
+BAND_BENCHMARK_COLUMNS: tuple[str, ...] = (
+    "n_used_{band}",  # sub-epochs that entered the estimate (decision subepoch_count_rule)
+    "mean_dwpli_{band}",
+    "band_power_abs_{band}",  # uV^2, mean over channels
+    "band_power_rel_{band}",  # relative to 1-45 Hz
+)
+
+
+def window_benchmark_columns(bands: list[str] | tuple[str, ...]) -> tuple[str, ...]:
+    return WINDOW_BENCHMARK_COLUMNS + tuple(
+        c.format(band=b) for b in bands for c in BAND_BENCHMARK_COLUMNS
+    )

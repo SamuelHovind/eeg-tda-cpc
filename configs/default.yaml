@@ -79,6 +79,7 @@ connectivity:
     theta_alpha: [4.0, 13.0]
     delta: [1.0, 4.0]
   # which band is primary is a locked decision (plan default: theta_alpha)
+  n_surrogates: 10           # within-window surrogates (primary band, 60 s windows); 0 = off
 
 pilot:
   reliability_ratio_floor: null   # PRE-REGISTER before looking at pilot results

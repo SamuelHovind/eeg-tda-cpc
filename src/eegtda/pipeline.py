@@ -71,9 +71,11 @@ STAGES: tuple[Stage, ...] = (
         "connectivity",
         "phase0_pilot",
         "eegtda.connectivity.stage",
-        "Debiased wPLI edge vectors z_w (171-d) + window-level benchmarks.",
+        "v2: dwPLI^2 edge vectors per band and window from the clean sub-epochs, split halves,"
+        " surrogate null, window benchmarks.",
         per_patient=True,
-        requires=("window_length_s", "reference", "band", "sub_epoch_design"),
+        requires=("reference", "band", "sub_epoch_design", "clean_subepoch_fraction",
+                  "subepoch_count_rule"),
     ),
     Stage(
         4,
