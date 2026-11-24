@@ -100,20 +100,29 @@ RECORDING_COLUMNS: tuple[str, ...] = (
 # --- Window table (one row per window; written by Stage 2, extended by Stage 3) ----------------
 WINDOW_COLUMNS: tuple[str, ...] = (
     "patient_id",
-    "window_id",
-    "start_s",
-    "t_since_rosc_h",
-    "clock_bin",
-    "artifact_flags",
-    "is_valid",
+    "window_id",  # running number over the patient's windows in (file_order, start_s) order
+    "recording_id",  # file boundaries stay visible: windows never span two files
+    "file_order",
+    "window_idx",  # position inside the recording, 0-based
+    "start_sample",  # exact first sample at the harmonized rate (start_s * sfreq)
+    "start_s",  # seconds from the start of the recording
+    "stop_s",
+    "overlap_prev",  # shares samples with the previous window of the recording (window_overlap > 0)
+    "days_from_arrest",
+    "clock_hour",  # hour of day (0-24) from the EDF header start time; NaN if unavailable
+    "t_since_rosc_h",  # NaN until the days_from_arrest -> epoch decision (docs/dataset.md)
+    "clock_bin",  # <NA> for the same reason
+    "artifact_flags",  # ";"-joined schemas.ARTIFACT_FLAGS, "" if none
+    "is_valid",  # no artifact flag
     "background_class",  # one of BACKGROUND_CLASSES (absolute uV rules)
-    "sedation_status",  # if recorded
+    "suppression_fraction",  # share of the window in suppression (<threshold, >= min duration)
+    "n_bursts",
+    "sedation_status",  # "unknown": not in metadata.csv
 )
 
-# Appended at Stage 3
+# Appended at Stage 3 (suppression_fraction is already a Stage 2 column)
 WINDOW_BENCHMARK_COLUMNS: tuple[str, ...] = (
     "amplitude_uv",
-    "suppression_fraction",
     "band_power_abs_delta",
     "band_power_abs_theta_alpha",
     "band_power_rel_delta",

@@ -14,9 +14,31 @@ reference:
 
 window_length_s:
   stage: 4
-  description: Non-overlapping window length, chosen by blinded split-half reliability.
+  description: >
+    Non-overlapping window length, chosen by blinded split-half reliability. Most recordings are
+    one ~15-20 min clip, so 30 s gives about 40 points and 60 s about 20. Toy simulation for a
+    20 min recording (docs/simulations.md): 10 s windows (3x the points, K=5-9 sub-epochs) were
+    clearly worse than 30 s at low signal; 60 s windows (20 points, K=59) were as good or better.
+    Shorter than 30 s is therefore not offered; 60 s trades away states shorter than about a minute.
   options: [30, 60]
   proposed: 30
+
+window_overlap:
+  stage: 4
+  description: >
+    Overlap between consecutive analysis windows (fraction of the window length; hop = length x
+    (1 - overlap)). NOT the sub-epoch overlap inside a window (`sub_epoch_design`). Overlapping
+    windows share samples, so their estimates are correlated and the number of independent points
+    does not grow with the number of windows. The option buys finer time resolution and more lagged
+    pairs for the temporal endpoint; Stage 6 draws clouds from `non_overlapping_subset` so that
+    cloud points stay on the same footing for every patient. Compare by split-half reliability.
+    Toy simulation for a 20 min recording (docs/simulations.md): 50% window overlap did not improve
+    ring-vs-blob detection and was usually slightly worse than the same windows without overlap
+    (e.g. 0.33 vs 0.85 AUC at the lowest signal, 30 s windows); sliding 60 s windows with a 10 s hop
+    gave no gain either. The earlier gains came from sub-epoch overlap (`sub_epoch_design`) and from
+    averaging consecutive windows into longer non-overlapping ones, not from overlapping windows.
+  options: [0.0, 0.5]
+  proposed: 0.0
 
 band:
   stage: 4
@@ -36,7 +58,7 @@ sub_epoch_design:
     - {sub_epoch_s: 2.0, overlap: 0.0}
     - {sub_epoch_s: 2.0, overlap: 0.5}
     - {sub_epoch_s: 1.0, overlap: 0.0}
-  proposed: {sub_epoch_s: 2.0, overlap: 0.0}
+  proposed: {sub_epoch_s: 2.0, overlap: 0.5}  # simulation (docs/simulations.md): K=15 -> 29 raised ring-vs-blob AUC 0.63 -> 0.83 and 0.56 -> 0.85 at the lowest signal
 
 suppressed_windows_in_primary_cloud:
   stage: 4
@@ -89,9 +111,12 @@ min_coverage_rule:
 
 landscape_grid:
   stage: 7
-  description: Fixed grid for persistence landscapes / Betti curves (on scale-normalized distances).
+  description: >
+    Fixed grid for persistence landscapes / Betti curves. Pipeline v2: the filtration parameter is
+    edge density (rank filtration, "norm") or 1 - dwPLI^2 (absolute, "raw"), both in [0, 1], so one
+    grid on [0, 1] serves both.
   options: ["free-form: start, stop, n_points"]
-  proposed: null
+  proposed: {start: 0.0, stop: 1.0, n_points: 101}
 
 landscape_n_levels:
   stage: 7
@@ -149,3 +174,20 @@ covariate_set:
     metadata.csv currently provides only sex; add age, rhythm, TTM, site etc. if they exist elsewhere.
   options: ["free-form list"]
   proposed: [sex]
+
+n_windows_per_patient:
+  stage: 6
+  description: >
+    Pipeline v2: exactly this many kept 60 s windows per patient (seeded random subset), so patient
+    summaries have comparable estimation noise whatever the recording length. Patients with fewer
+    are excluded (counted by CPC). Set from the outcome-free count of clean windows.
+  options: [5, 10, 20]
+  proposed: 10
+
+persistent_laplacian_pairs:
+  stage: 7
+  description: >
+    Pipeline v2, exploratory: (a, b) edge-density pairs at which the first persistent Laplacian of
+    the rank filtration is summarised (smallest positive eigenvalue, nullity). Empty list = off.
+  options: ["free-form list of [a, b] with 0 < a <= b <= 1"]
+  proposed: [[0.3, 0.4], [0.4, 0.5]]

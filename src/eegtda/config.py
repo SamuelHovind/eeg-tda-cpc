@@ -84,6 +84,13 @@ class ArtifactCfg:
 class BackgroundCfg:
     suppression_threshold_uv: float
     suppression_min_duration_s: float
+    # All proposed, automated and unreviewed; fractions refer to the share of a window in suppression.
+    local_window_s: float = 0.25  # span over which peak-to-peak amplitude is measured
+    burst_min_duration_s: float = 0.1  # a non-suppressed stretch shorter than this is not a burst
+    discontinuous_fraction_min: float = 0.1
+    burst_suppression_fraction_min: float = 0.5
+    burst_min_count: int = 2  # bursts needed for "alternating" burst-suppression
+    suppressed_fraction_min: float = 0.9
 
 
 @dataclass(frozen=True)
@@ -111,6 +118,7 @@ class TopologyCfg:
     maxdim: int
     coeff: int
     normalize: str
+    rank_null_orders: int  # random edge orders for the v2 rank-filtration null (computed once)
 
 
 @dataclass(frozen=True)
@@ -147,7 +155,9 @@ class ClassificationCfg:
 class StatsCfg:
     n_permutations: int
     n_bootstrap: int  # resampling of curve means / AUROCs
-    n_bootstrap_models: int  # bootstrap with model REFITS (incremental value): ~1-2 s per ordinal fit at n=2000
+    n_bootstrap_models: (
+        int  # bootstrap with model REFITS (incremental value): ~1-2 s per ordinal fit at n=2000
+    )
     alpha: float
     multiplicity: str
     strata: list[str]  # permutation strata: patient columns (e.g. sex) and/or layout_id

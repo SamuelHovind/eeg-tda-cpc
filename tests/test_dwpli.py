@@ -156,11 +156,12 @@ def test_unknown_half_and_short_window_raise():
 
 
 def test_design_and_band_from_config(cfg_pilot: Config):
-    assert design_for(cfg_pilot) == SubEpochDesign(2.0, 0.0)  # non-overlapping stays the proposal
+    assert design_for(cfg_pilot) == SubEpochDesign(2.0, 0.5)  # 50% overlap is the proposal (docs/simulations.md)
     assert band_for(cfg_pilot) == (4.0, 13.0)
     assert band_for(cfg_pilot, "secondary") == (1.0, 4.0)
     opts = [SubEpochDesign.from_decision(o) for o in cfg_pilot.decisions.options("sub_epoch_design")]
     assert SubEpochDesign(2.0, 0.5) in opts
+    assert SubEpochDesign(2.0, 0.0) in opts
 
 
 def test_overlap_design_can_be_locked(cfg: Config):

@@ -56,13 +56,20 @@ preprocessing:
 windows:
   # window length (30 | 60 s) is a locked decision
   artifact:                  # all proposed; calibrate outcome-blind in the pilot
-    flatline_max_uv: 1.0
+    flatline_max_uv: 0.1       # std over a whole window below this = dead channel. NOT 1 uV: deeply
+                               # suppressed EEG has a std of about 0.5-3 uV and must stay valid
     extreme_amplitude_uv: 500.0
     high_freq_power_ratio: 0.5
     mains_power_ratio: 0.3
   background:                # ACNS-style absolute uV rules (do NOT make patient-relative)
     suppression_threshold_uv: 10.0
     suppression_min_duration_s: 0.5
+    local_window_s: 0.25               # peak-to-peak amplitude is measured over this span
+    burst_min_duration_s: 0.1
+    discontinuous_fraction_min: 0.1    # share of the window in suppression: <0.1 continuous
+    burst_suppression_fraction_min: 0.5
+    burst_min_count: 2
+    suppressed_fraction_min: 0.9
 
 connectivity:
   estimator: dwpli           # debiased wPLI (squared estimate; can be slightly negative)
@@ -80,7 +87,8 @@ pilot:
 topology:
   maxdim: 1
   coeff: 2
-  normalize: median_pairwise_distance
+  normalize: median_pairwise_distance   # v1 clouds only
+  rank_null_orders: 2000                # v2: random edge orders for the rank-filtration null
 
 temporal:
   autocorrelation_comparator: true

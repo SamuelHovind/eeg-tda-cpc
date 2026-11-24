@@ -63,6 +63,9 @@ class Paths:
     def harmonized_meta(self, recording_id: str) -> Path:  # Stage 1: provenance + filter settings
         return self.harmonized(recording_id).with_suffix(".json")
 
+    def harmonized_qc(self, recording_id: str) -> Path:  # Stage 1: per-5 s flat-channel and mains series
+        return self.harmonized(recording_id).with_suffix(".qc.npz")
+
     def windows(self, pid: str) -> Path:  # Stage 2/3: window table (+ benchmark columns)
         return self.interim / "windows" / f"{pid}.parquet"
 
