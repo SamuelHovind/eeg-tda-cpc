@@ -87,7 +87,8 @@ pilot:
 topology:
   maxdim: 1
   coeff: 2
-  normalize: median_pairwise_distance
+  normalize: median_pairwise_distance   # v1 clouds only
+  rank_null_orders: 2000                # v2: random edge orders for the rank-filtration null
 
 temporal:
   autocorrelation_comparator: true

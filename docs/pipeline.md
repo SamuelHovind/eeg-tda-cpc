@@ -1,5 +1,7 @@
 # Pipeline map
 
+> Pipeline v2 (docs/pipeline_v2.md) replaces the per-patient clouds; Stages 6 and 8 below are v1 and retired.
+
 `eegtda stages` prints the live registry (`src/eegtda/pipeline.py`). "Blind" = runs inside the
 outcome guard. "Needs" = decisions that must be locked (or proposed, with `--allow-proposed`).
 
@@ -12,7 +14,7 @@ outcome guard. "Needs" = decisions that must be locked (or proposed, with `--all
 | 4 | Reliability pilot | `pilot.stage:run_reliability` | global | yes | - | pilot patients, S1-S3 at candidates | `results/pilot/` + proposals |
 | 5 | Metric / projection check | `pilot.stage:run_metric_check` | global | yes | window_length_s, band, sub_epoch_design | pilot Z | `results/pilot/` + proposals |
 | 6 | Sample patient clouds | `sampling.stage` | patient | yes | suppressed_windows_in_primary_cloud, sampling_bins, cloud_size, n_subsamples, min_coverage_rule | windows | `processed/clouds/{pid}.npz` |
-| 7 | Persistent homology | `topology.stage` | patient | yes | use_pca, pca_n_components, landscape_grid, landscape_n_levels | Z, clouds | `processed/topology/{pid}.npz` |
+| 7 | Within-window graph topology (v2, docs/pipeline_v2.md) | `topology.stage` | patient | yes | band, landscape_grid, landscape_n_levels, n_windows_per_patient, persistent_laplacian_pairs | Stage 3 `z_{band}`, halves, usable | `processed/topology/{pid}.npz` (or `.excluded.json`) |
 | 8 | Temporal endpoint | `temporal.stage` | patient | yes | window_length_s, recurrence_* | Z, windows (original order) | `processed/temporal/{pid}.parquet` |
 | 9 | Patient benchmarks | `benchmarks.stage` | patient | yes | window_length_s, band | Z, windows | `processed/benchmarks/{pid}.parquet` |
 | 10 | Pipeline validation | `validation.stage` | global | yes | - | pilot segments | `results/validation/` |

@@ -118,6 +118,7 @@ class TopologyCfg:
     maxdim: int
     coeff: int
     normalize: str
+    rank_null_orders: int  # random edge orders for the v2 rank-filtration null (computed once)
 
 
 @dataclass(frozen=True)
@@ -154,7 +155,9 @@ class ClassificationCfg:
 class StatsCfg:
     n_permutations: int
     n_bootstrap: int  # resampling of curve means / AUROCs
-    n_bootstrap_models: int  # bootstrap with model REFITS (incremental value): ~1-2 s per ordinal fit at n=2000
+    n_bootstrap_models: (
+        int  # bootstrap with model REFITS (incremental value): ~1-2 s per ordinal fit at n=2000
+    )
     alpha: float
     multiplicity: str
     strata: list[str]  # permutation strata: patient columns (e.g. sex) and/or layout_id
