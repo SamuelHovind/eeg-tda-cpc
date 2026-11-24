@@ -193,6 +193,16 @@ clean mask, K = floor(0.85 x n_max) and `usable_{band}`; background per window. 
 docs/pipeline.md. Decisions: `window_length_s` (60), `variability_window_s` (30),
 `sub_epoch_design` (per band), `clean_subepoch_fraction` (0.85); `window_overlap` is retired.
 
+## Stage 3 as built (2026-11-24)
+
+dwPLI^2 per window and band from the clean sub-epochs (`subepoch_count_rule`, proposed
+`all_clean`; `fixed_k` as the alternative), odd/even split halves, a within-window surrogate null
+on the primary band (circular shifts of each channel's sub-epoch sequence, at least 2 sub-epochs
+apart, pooled 95th percentile, `frac_edges_above_null`), and window benchmarks (amplitude, band
+power, mean dwPLI^2, n_used). Writes the Stage 7 contract plus `_var` arrays for Stage 8. On
+synthetic data: uncoupled pink noise gives about 5 % of edges above the null; a planted lagged
+alpha source in 6 channels is found in every window. Details in docs/pipeline.md.
+
 ## Stage 7 as built (2026-11-24)
 
 - `topology/graph_topology.py`, numpy only (secure side): rank and absolute edge filtrations,
@@ -208,8 +218,7 @@ docs/pipeline.md. Decisions: `window_length_s` (60), `variability_window_s` (30)
   loops near density 0.27; the null's 95th percentile of the longest H1 bar is about 0.43 in
   density, so "bars above the null" is a strict readout. A planted 4-electrode loop is born at
   density 4/171 and passes it; heavy noise shrinks the excess area toward 0.
-- Not yet: Stage 3 writing this contract (sub-epoch QC, fixed K, halves), Stage 11 pointing its
-  primary test at the `excess` variant.
+- Not yet: Stage 11 pointing its primary test at the `excess` variant.
 
 ## Cost
 

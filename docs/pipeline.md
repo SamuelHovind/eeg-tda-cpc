@@ -10,7 +10,7 @@ outcome guard. "Needs" = decisions that must be locked (or proposed, with `--all
 | 0 | Cohort, audit, split | `cohort.stage` | global | no | - | metadata.csv + JSON sidecars | `interim/cohort/{recordings,patients,outcomes,coverage,split,pilot}.parquet` |
 | 1 | Signal harmonisation | `preprocessing.stage` | patient | yes | - | EDFs (all of a patient's recordings) | `interim/harmonized/{recording_id}.npy` (19 x T, float32 uV, 128 Hz) + `.json` |
 | 2 | Windows (2 scales), sub-epoch QC, background | `windows.stage` | patient | yes | window_length_s, variability_window_s, reference, band, sub_epoch_design, clean_subepoch_fraction | harmonised EEG | `interim/windows/{pid}.parquet` |
-| 3 | Connectivity + window benchmarks | `connectivity.stage` | patient | yes | window_length_s, reference, band, sub_epoch_design | harmonised EEG, windows | `interim/connectivity/{pid}.npz`, windows (+benchmark cols) |
+| 3 | Connectivity per window and band (v2) | `connectivity.stage` | patient | yes | reference, band, sub_epoch_design, clean_subepoch_fraction, subepoch_count_rule | harmonised EEG, window table | `interim/connectivity/{pid}.npz` (z, halves, usable, n_used per band and scale); window table + benchmark columns |
 | 4 | Reliability pilot | `pilot.stage:run_reliability` | global | yes | - | pilot patients, S1-S3 at candidates | `results/pilot/` + proposals |
 | 5 | Metric / projection check | `pilot.stage:run_metric_check` | global | yes | window_length_s, band, sub_epoch_design | pilot Z | `results/pilot/` + proposals |
 | 6 | Sample patient clouds | `sampling.stage` | patient | yes | suppressed_windows_in_primary_cloud, sampling_bins, cloud_size, n_subsamples, min_coverage_rule | windows | `processed/clouds/{pid}.npz` |
@@ -47,7 +47,7 @@ Suggested order:
 - [x] 1. `preprocessing.edf` (memory-mapped EDF reader), `resample`, `harmonize` (see below)
 - [x] 2. `windows.windowing`, `artifacts`, `background`, `stage` (absolute uV rules; see below)
 - [x] 3a. `connectivity.dwpli.dwpli_matrix` (Hann sub-epochs, optional overlap; see docs/dwpli_subepochs.md)
-- [ ] 3b. `connectivity.window_benchmarks`, `connectivity.stage`
+- [x] 3b. `connectivity.window_benchmarks`, `surrogate_null`, `stage` (pipeline v2, see below)
 - [ ] 4-5. `pilot.reliability`, `decision_rules` (pre-register `pilot.reliability_ratio_floor` first), `metric_check`
 - [ ] 10. `validation.simulation` (surrogates and Gaussian null already implemented)
 - [ ] 6. `sampling.clouds`
@@ -125,3 +125,30 @@ are kept and flagged; excluding them is a sensitivity analysis.
 is never read) are filled; `t_since_rosc_h` and `clock_bin` stay missing.
 
 Output: `interim/windows/{pid}.parquet` with `schemas.window_columns(bands)`.
+
+## Stage 3 as built (pipeline v2, 2026-11-24)
+
+For every window of both scales and every band: re-reference as in Stage 2, rebuild the band's
+sub-epoch grid (it must match the window table, otherwise Stage 3 stops and asks for a Stage 2
+rerun), take the clean sub-epochs (decision `subepoch_count_rule`: `all_clean`, proposed, uses
+every clean one, at least K; `fixed_k` uses exactly K, a seeded random subset), and compute:
+
+- **dwPLI^2** from their tapered FFTs (`dwpli.subepoch_spectra` + `dwpli_from_spectra`), the
+  171-edge vector of the window;
+- **split halves** from the odd and the even used sub-epochs (for Stage 7's noise estimate; with
+  50 % overlap the halves share some samples, so the noise estimate is slightly low);
+- **surrogate null**, primary band and 60 s windows only (`connectivity.n_surrogates`, 10): each
+  channel's sub-epoch sequence is circularly shifted by its own offset, slots spread so every
+  channel pair is at least 2 sub-epochs apart (no shared samples at 50 % overlap); the 95th
+  percentile of all surrogate edges pooled is the window's noise threshold, and
+  `frac_edges_above_null` the share of real edges above it (about 0.05 for uncoupled noise).
+  `null_gap_ok` records whether the spacing held (it cannot for delta at K = 29 with 19 channels,
+  which is why the null runs on the primary band);
+- **window benchmarks** from the same sub-epochs: `amplitude_uv`, `band_power_abs_{band}` (uV^2),
+  `band_power_rel_{band}` (of 1-45 Hz), `mean_dwpli_{band}`, `n_used_{band}`.
+
+Output `interim/connectivity/{pid}.npz`, rows aligned with the window table and NaN where a
+window is unusable: `window_id`, `z_{band}`, `z_{band}_halves`, `usable_{band}`, `n_used_{band}` for
+the primary scale (Stage 7 reads these) and the same with `_var` for the variability scale
+(Stage 8). The window table is rewritten with the benchmark columns; rerunning is idempotent.
+Cost about 30-60 ms per 60 s window.

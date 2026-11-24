@@ -104,6 +104,7 @@ class ConnectivityCfg:
     estimator: str
     taper: str
     bands_hz: dict[str, list[float]]
+    n_surrogates: int  # within-window surrogate null per primary-band 60 s window (0 = off)
 
 
 @dataclass(frozen=True)
