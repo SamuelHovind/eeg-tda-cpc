@@ -6,6 +6,8 @@ from pathlib import Path
 
 import numpy as np
 
+from eegtda.utils.compat import zip_strict
+
 
 def _pad(text: str, n: int) -> bytes:
     return text.encode("ascii")[:n].ljust(n)
@@ -62,7 +64,7 @@ def write_edf(
 
     rec = np.zeros((n_rec, sum(n_per)), dtype="<i2")
     off = 0
-    for (label, _, x), n, (pmin, pmax) in zip(sigs, n_per, cal, strict=True):
+    for (label, _, x), n, (pmin, pmax) in zip_strict(sigs, n_per, cal):
         if label != "EDF Annotations":
             dig = np.round((np.asarray(x) - pmin) / (pmax - pmin) * 65535 - 32768).clip(-32768, 32767)
             buf = np.zeros(n_rec * n)

@@ -9,6 +9,7 @@ import pandas as pd
 from joblib import Parallel, delayed
 
 from eegtda.stats.models import FitResult, fit_outcome_model, lr_test
+from eegtda.utils.compat import zip_strict
 
 
 def _zscore(df: pd.DataFrame) -> pd.DataFrame:
@@ -91,7 +92,7 @@ def incremental_value(
 
         done = [d for d in Parallel(n_jobs=n_jobs)(delayed(one)(sd) for sd in seeds) if d is not None]
         if len(done) >= max(10, n_bootstrap // 2):
-            deltas, r2s = zip(*done, strict=True)
+            deltas, r2s = zip_strict(*done)
             q = [alpha / 2, 1 - alpha / 2]
             out["bootstrap"] = {
                 "n_ok": len(done),

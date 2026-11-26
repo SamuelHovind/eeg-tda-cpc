@@ -72,6 +72,18 @@ def characteristic_path_length(w: np.ndarray, d: np.ndarray | None = None) -> fl
     return float(finite.mean()) if finite.size else float("nan")
 
 
+def log_path_length(w: np.ndarray, d: np.ndarray | None = None) -> float:
+    """Natural log of the characteristic path length; NaN if no pair is connected.
+
+    The log is what the comparators use. Path length scales as 1/c when every weight is multiplied
+    by c, so on the log scale the overall coupling level is an additive offset: the across-window
+    SD of the log (Stage 8) does not grow just because coupling is weak, and the right tail from
+    near-zero weights (1/w is large) is compressed.
+    """
+    pl = characteristic_path_length(w, d)
+    return float(np.log(pl)) if np.isfinite(pl) and pl > 0 else float("nan")
+
+
 def global_efficiency(w: np.ndarray, d: np.ndarray | None = None) -> float:
     """Mean over ordered pairs i != j of 1 / shortest path length (0 where there is no path)."""
     off = _off_diagonal(shortest_paths(w) if d is None else d)
@@ -84,5 +96,6 @@ def window_graph_measures(z: np.ndarray, n_channels: int = 19) -> dict[str, floa
     return {
         "clustering": clustering_coefficient(w),
         "path_length": characteristic_path_length(w, d),
+        "log_path_length": log_path_length(w, d),
         "efficiency": global_efficiency(w, d),
     }

@@ -25,6 +25,7 @@ from eegtda.stats.inputs import StatsData
 from eegtda.topology.landscapes import betti_curve, persistence_landscape
 from eegtda.topology.normalize import scale_normalize
 from eegtda.topology.persistence import rips_diagrams
+from eegtda.utils.compat import zip_strict
 
 GRID = np.linspace(0.0, 1.6, 80)
 N_LEVELS = 3
@@ -97,6 +98,6 @@ def make_cohort(
         curves=curves,
         benchmarks=pd.DataFrame(bench, index=ids),
         covariates=pd.DataFrame({"sex_M": sex}, index=ids),
-        strata=np.array([f"{int(s)}|{lab}" for s, lab in zip(sex, layout, strict=True)], dtype=object),
+        strata=np.array([f"{int(s)}|{lab}" for s, lab in zip_strict(sex, layout)], dtype=object),
         layout=layout.astype(object),
     )

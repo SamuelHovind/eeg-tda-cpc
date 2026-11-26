@@ -84,7 +84,7 @@ def make_dataset(root: Path) -> Path:
                     "edf_sequence": s,
                     "sex": "M" if i % 2 else "F",
                     "cpc_discharge": cpc_text,
-                    "days_from_arrest": s,
+                    "days_from_arrest": s + 1,  # days 1-3: day 3 files are outside the analysis days
                     "adf_duration_seconds": seconds,
                     "recording_duration_seconds": seconds + 30,
                 }

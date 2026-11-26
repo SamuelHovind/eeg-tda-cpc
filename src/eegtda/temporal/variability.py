@@ -4,8 +4,11 @@ For each selected variability window (decision `variability_window_s`) two reado
 on the full estimate and on its odd / even split halves (Stage 3):
 
   auc_excess_h1   area under the excess Betti-1 curve of the rank filtration (Stage 7 readout)
-  path_length     characteristic path length, edge length 1 / dwPLI^2 (Stage 9 comparator; its
-                  variance over time is the Kustermann et al. 2020 measure)
+  log_path_length log of the characteristic path length, edge length 1 / dwPLI^2 (Stage 9
+                  comparator). Kustermann et al. 2020 use the variance of the path length itself;
+                  on the raw scale that variance grows as 1/coupling^2, so weakly coupled
+                  patients look more variable for that reason alone. The SD of the log is a
+                  relative (scale-free) variability, about the coefficient of variation.
 
 The spread across windows mixes real fluctuation with estimation noise, and the noise depends on
 signal quality, so a noisy or suppressed recording would look "more variable" by itself. Per
@@ -25,10 +28,10 @@ from __future__ import annotations
 
 import numpy as np
 
-from eegtda.benchmarks.graph_measures import characteristic_path_length, weights
+from eegtda.benchmarks.graph_measures import log_path_length, weights
 from eegtda.topology.graph_topology import RankNull, window_readouts
 
-READOUTS: tuple[str, ...] = ("auc_excess_h1", "path_length")
+READOUTS: tuple[str, ...] = ("auc_excess_h1", "log_path_length")
 
 
 def window_values(
@@ -37,7 +40,7 @@ def window_values(
     """The two readouts of one window's edge vector."""
     return {
         "auc_excess_h1": float(window_readouts(z, grid, n_levels, null)["auc_excess_h1"]),
-        "path_length": characteristic_path_length(weights(z)),
+        "log_path_length": log_path_length(weights(z)),
     }
 
 

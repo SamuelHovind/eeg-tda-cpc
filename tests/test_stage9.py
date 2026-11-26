@@ -21,7 +21,9 @@ from .test_stage3 import _cfg, _dataset
 def through_stage7(cfg_pilot, tmp_path, monkeypatch):
     """6 min recording (one artifact window), Stages 1-3, then Stage 7 with 4 windows per patient."""
     monkeypatch.setattr(
-        stage7, "_null", lambda *x: gt.rank_null(19, np.array(x[1]), x[2], n_orders=100, seed=1)
+        stage7,
+        "_null",
+        lambda *x: gt.rank_null(19, np.array(x[1]), x[2], n_orders=100, seed=1, ranking=x[5]),
     )
     c = _cfg(_dataset(tmp_path, cfg_pilot), analysis_minutes=4)
     stage3.run(c, "P1")
@@ -192,9 +194,11 @@ def test_stage9_graph_benchmarks_on_the_stage7_windows(through_stage7):
         z = cn["z_theta_alpha"][rows]
     per = [gm.window_graph_measures(row) for row in z]
     assert r["bm_clustering"] == pytest.approx(np.mean([p["clustering"] for p in per]))
-    assert r["bm_path_length"] == pytest.approx(np.mean([p["path_length"] for p in per]))
+    assert r["bm_log_path_length"] == pytest.approx(
+        np.mean([np.log(p["path_length"]) for p in per])
+    )
     assert r["bm_efficiency"] == pytest.approx(np.mean([p["efficiency"] for p in per]))
-    assert 0 < r["bm_clustering"] < 1 and r["bm_path_length"] > 1 and 0 < r["bm_efficiency"] < 1
+    assert 0 < r["bm_clustering"] < 1 and r["bm_log_path_length"] > 0 and 0 < r["bm_efficiency"] < 1
     # mean dwPLI^2 as estimated (unclipped) = Stage 3's per-window mean over the same windows
     t = pd.read_parquet(paths.windows("P1")).set_index("window_id")
     with np.load(paths.topology("P1")) as topo:
@@ -257,3 +261,16 @@ def test_stage9_refuses_stale_stage3_output(through_stage7):
     t.drop(columns="spectral_entropy").to_parquet(paths.windows("P1"), index=False)
     with pytest.raises(ValueError, match="rerun Stage 3"):
         stage9.run(c, "P1")
+
+
+def test_log_path_length_turns_coupling_level_into_an_offset():
+    rng = np.random.default_rng(3)
+    w = rng.uniform(0.05, 0.6, (19, 19))
+    w = (w + w.T) / 2
+    np.fill_diagonal(w, 0)
+    base = gm.log_path_length(w)
+    assert base == pytest.approx(np.log(gm.characteristic_path_length(w)))
+    for c in (0.1, 0.5, 3.0):  # 1/w lengths: L(c w) = L(w) / c
+        assert gm.log_path_length(c * w) == pytest.approx(base - np.log(c))
+    assert np.isnan(gm.log_path_length(np.zeros((19, 19))))
+    assert "log_path_length" in gm.window_graph_measures(w[np.triu_indices(19, 1)])

@@ -17,12 +17,29 @@ edge order is dominated by estimation noise: noise attenuates them instead of cr
 
 H0 of a complete filtration is the minimum spanning tree (deaths = MST values), so it is a
 classical measure; it is still returned so Stage 11 can use H0/H1 blocks.
+
+Edge ranking (decision `edge_ranking`, the input of the rank filtration):
+  * "raw": rank the edge values themselves.
+  * "node_residual": convert the edges to normal scores (rank-based, so heavy-tailed or skewed
+    dwPLI^2 noise does not matter), remove the best fit of s_ij = a_i + a_j (one level per
+    electrode), and rank the residuals.
+Why: if some electrodes have all their couplings raised (a noisy or strong electrode, regional
+power, the reference), ranking by a_i + a_j builds threshold-like graphs, which have almost no
+loops, so the raw-ranking Betti-1 excess turns negative from electrode strength alone (about -0.7
+for electrode levels explaining 20 % of edge variance; -2.3 when they dominate). Residuals carry
+no electrode levels, so loops then mean arrangement beyond electrode strength. Residuals are not
+exchangeable (each electrode's residuals sum to 0), so the node_residual null is built the same
+way from random edge orders: normal scores of a random permutation, residualised. Both nulls are
+exact for any continuous noise distribution and computed once. Diagnostics on the raw values:
+`node_r2` (share of edge variance explained by electrode levels; about (n-1)/(E-1) = 0.106 for
+19 electrodes by chance) and `node_sd` (SD of the electrode levels, dwPLI^2 units).
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 from functools import lru_cache
+from statistics import NormalDist
 from typing import Literal
 
 import numpy as np
@@ -30,6 +47,10 @@ import numpy as np
 from eegtda.topology.landscapes import betti_curve, persistence_landscape
 
 Filtration = Literal["norm", "raw"]
+EdgeRanking = Literal["raw", "node_residual"]
+EDGE_RANKINGS: tuple[str, ...] = ("raw", "node_residual")
+# suffix of the readouts computed with the ranking that is NOT the decision (pilot comparison)
+RANKING_TAG = {"raw": "rawrank", "node_residual": "noderes"}
 _TRAPEZOID_NAME = "trapezoid" if hasattr(np, "trapezoid") else "trapz"  # numpy < 2 has only trapz
 _trapezoid = getattr(np, _TRAPEZOID_NAME)
 
@@ -69,6 +90,53 @@ def _n_vertices(n_edges: int) -> int:
     if n * (n - 1) // 2 != n_edges:
         raise ValueError(f"{n_edges} is not the edge count of a complete graph")
     return n
+
+
+# ---- electrode (node) levels ---------------------------------------------------------------------
+@lru_cache(maxsize=8)
+def _node_design(n: int) -> tuple[np.ndarray, np.ndarray]:
+    """Design X (E, n) of s_ij = a_i + a_j over the upper-triangle edges, and its pseudo-inverse.
+    X'X = (n - 2) I + J is invertible for n >= 3, so the fit is unique (no intercept needed)."""
+    cx = flag_complex(n)
+    x = np.zeros((cx.n_edges, n))
+    x[np.arange(cx.n_edges), cx.edges[:, 0]] = 1.0
+    x[np.arange(cx.n_edges), cx.edges[:, 1]] = 1.0
+    return x, np.linalg.pinv(x)
+
+
+@lru_cache(maxsize=8)
+def _normal_scores(n_edges: int) -> np.ndarray:
+    nd = NormalDist()
+    return np.array([nd.inv_cdf((k + 1) / (n_edges + 1)) for k in range(n_edges)])
+
+
+def node_r2_chance(n: int) -> float:
+    """Expected node_r2 for exchangeable edges: (n - 1) / (E - 1), the n electrode levels minus the
+    mean they contain (each row of the design sums to 2), over E - 1 degrees of freedom."""
+    return (n - 1) / (n * (n - 1) // 2 - 1)
+
+
+def node_fit(z: np.ndarray) -> tuple[np.ndarray, np.ndarray, float]:
+    """(levels a (n,), residual z - (a_i + a_j) (E,), R^2 against the mean) of one edge vector."""
+    z = np.asarray(z, dtype=float)
+    x, pinv = _node_design(_n_vertices(z.size))
+    a = pinv @ z
+    resid = z - x @ a
+    ss = float(np.sum((z - z.mean()) ** 2))
+    r2 = 1.0 - float(np.sum(resid**2)) / ss if ss > 0 else float("nan")
+    return a, resid, r2
+
+
+def ranking_input(z: np.ndarray, ranking: str = "raw") -> np.ndarray:
+    """What the rank filtration ranks: z itself, or the electrode-level residual of its normal scores."""
+    z = np.asarray(z, dtype=float)
+    if ranking == "raw":
+        return z
+    if ranking == "node_residual":
+        s = np.empty(z.size)
+        s[np.argsort(z, kind="stable")] = _normal_scores(z.size)
+        return node_fit(s)[1]
+    raise ValueError(f"unknown edge_ranking {ranking!r}; options {EDGE_RANKINGS}")
 
 
 # ---- filtrations -------------------------------------------------------------------------------
@@ -225,18 +293,28 @@ class RankNull:
     curves: dict[str, np.ndarray]  # mean curve per key of `window_curves`
     max_pers_h1_q95: float
     n_orders: int
+    ranking: str = "raw"  # the edge ranking this null belongs to (and readouts against it use)
 
 
 def rank_null(
-    n: int, grid: np.ndarray, n_levels: int, n_orders: int = 2000, seed: int = 20261124
+    n: int,
+    grid: np.ndarray,
+    n_levels: int,
+    n_orders: int = 2000,
+    seed: int = 20261124,
+    ranking: str = "raw",
 ) -> RankNull:
-    """Mean curves and the 95th percentile of the longest H1 bar over random edge orders."""
+    """Mean curves and the 95th percentile of the longest H1 bar over random edge orders, passed
+    through the same edge ranking as the data (`ranking_input`)."""
+    if ranking not in EDGE_RANKINGS:
+        raise ValueError(f"unknown edge_ranking {ranking!r}; options {EDGE_RANKINGS}")
     rng = np.random.default_rng(seed)
     n_edges = n * (n - 1) // 2
     acc: dict[str, np.ndarray] = {}
     longest = np.empty(n_orders)
     for r in range(n_orders):
-        c = window_curves(rng.permutation(n_edges).astype(float), grid, n_levels, "norm")
+        order = rng.permutation(n_edges).astype(float)
+        c = window_curves(ranking_input(order, ranking), grid, n_levels, "norm")
         longest[r] = max_persistence(c.pop("_h1"))
         for k, v in c.items():
             acc[k] = acc.get(k, 0.0) + v
@@ -245,6 +323,7 @@ def rank_null(
         {k: v / n_orders for k, v in acc.items()},
         float(np.quantile(longest, 0.95)),
         n_orders,
+        ranking,
     )
 
 
@@ -254,8 +333,14 @@ def window_readouts(
     n_levels: int,
     null: RankNull,
     pl_pairs: tuple[tuple[float, float], ...] = (),
+    check_null: RankNull | None = None,
 ) -> dict[str, np.ndarray]:
     """All Stage 7 readouts of one window's edge vector z.
+
+    The rank filtration ranks `ranking_input(z, null.ranking)`; the absolute ("raw") filtration
+    and mean_w always use z. node_r2 / node_sd: electrode-level diagnostics of z. With
+    `check_null` (the other ranking's null) the H1 Betti curve, its excess and the three H1
+    scalars are also computed under that ranking, suffixed `_rawrank` or `_noderes`.
 
     Curves: `{betti|landscape}_h{0|1}_{norm|raw}` and `..._norm_excess` (minus the null mean).
     Scalars (0-d arrays): mean_w, auc_excess_h1 (area under the excess Betti-1 curve, rank
@@ -267,7 +352,8 @@ def window_readouts(
     if not np.array_equal(grid, null.grid):
         raise ValueError("null was computed on a different grid")
     out: dict[str, np.ndarray] = {}
-    norm = window_curves(z, grid, n_levels, "norm")
+    ranked = ranking_input(z, null.ranking)
+    norm = window_curves(ranked, grid, n_levels, "norm")
     h1 = norm.pop("_h1")
     raw = window_curves(z, grid, n_levels, "raw")
     h1_raw = raw.pop("_h1")
@@ -282,8 +368,25 @@ def window_readouts(
     out["max_pers_h1"] = np.array(float(pers.max()) if pers.size else 0.0)
     out["n_bars_above_null"] = np.array(float((pers > null.max_pers_h1_q95).sum()))
     out["max_pers_h1_raw"] = np.array(max_persistence(h1_raw))
+    levels, _, r2 = node_fit(z)
+    out["node_r2"] = np.array(r2)
+    out["node_sd"] = np.array(float(np.std(levels)))
+    if check_null is not None:
+        if check_null.ranking == null.ranking or not np.array_equal(check_null.grid, grid):
+            raise ValueError("check_null must use the other edge ranking on the same grid")
+        tag = RANKING_TAG[check_null.ranking]
+        _, h1c = flag_persistence(edge_filtration(ranking_input(z, check_null.ranking), "norm"))
+        b1 = betti_curve(h1c, grid)[None, :]
+        out[f"betti_h1_norm_{tag}"] = b1
+        out[f"betti_h1_norm_excess_{tag}"] = b1 - check_null.curves["betti_h1"]
+        pc = (h1c[:, 1] - h1c[:, 0]) if h1c.size else np.zeros(0)
+        out[f"auc_excess_h1_{tag}"] = np.array(
+            float(_trapezoid(out[f"betti_h1_norm_excess_{tag}"][0], grid))
+        )
+        out[f"max_pers_h1_{tag}"] = np.array(float(pc.max()) if pc.size else 0.0)
+        out[f"n_bars_above_null_{tag}"] = np.array(float((pc > check_null.max_pers_h1_q95).sum()))
     if pl_pairs:
-        f = edge_filtration(z, "norm")
+        f = edge_filtration(ranked, "norm")
         for a, b in pl_pairs:
             lam, nul = pl_summary(f, a, b)
             tag = f"{a:g}_{b:g}"
@@ -312,8 +415,12 @@ def patient_graph_topology(
     null: RankNull,
     pl_pairs: tuple[tuple[float, float], ...] = (),
     halves: np.ndarray | None = None,
+    check_null: RankNull | None = None,
 ) -> dict[str, np.ndarray]:
     """Patient readouts from the selected windows' edge vectors z (n_windows, E).
+
+    `null` fixes the edge ranking (decision `edge_ranking`); `check_null`, if given, adds the
+    other ranking's H1 readouts (see `window_readouts`) for the pilot comparison.
 
     * curves: mean over windows, keys as in `window_readouts` (Stage 11 contract).
     * static: curves of the patient's mean matrix, variant `static` (and `static_excess`).
@@ -326,7 +433,7 @@ def patient_graph_topology(
     z = np.atleast_2d(np.asarray(z, dtype=float))
     if z.shape[0] < 1:
         raise ValueError("no windows")
-    per = [window_readouts(row, grid, n_levels, null, pl_pairs) for row in z]
+    per = [window_readouts(row, grid, n_levels, null, pl_pairs, check_null) for row in z]
     out: dict[str, np.ndarray] = {}
     for k in per[0]:
         stack = np.stack([p[k] for p in per])

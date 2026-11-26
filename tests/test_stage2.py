@@ -212,7 +212,7 @@ def _dataset(tmp_path, cfg, sections):
         {"label": s.label, "physical_dimension": "uV", "sample_count": ed.n_samples(s.label),
          "sampling_rate_hz": 256.0} for s in ed.signals]}))  # fmt: skip
     pd.DataFrame([{"edf_file": "R0.edf", "json_file": "R0.json", "recording_key": "R0", "patient_key": "P1",
-                   "edf_sequence": 1, "sex": "male", "cpc_discharge": 2, "days_from_arrest": 3,
+                   "edf_sequence": 1, "sex": "male", "cpc_discharge": 2, "days_from_arrest": 2,
                    "recording_duration_seconds": 100}]).to_csv(root / "metadata.csv", index=False)  # fmt: skip
     dcfg = dataclasses.replace(
         cfg, dataset=dataclasses.replace(cfg.dataset, metadata_csv=str(root / "metadata.csv"))
@@ -249,7 +249,7 @@ def test_stage2_end_to_end(cfg_pilot, tmp_path):
     )
     # suppressed EEG is data: every window is usable in both bands
     assert t["is_valid"].all() and t["usable_theta_alpha"].all() and t["usable_delta"].all()
-    assert (t["artifact_flags"] == "").all() and (t["days_from_arrest"] == 3).all()
+    assert (t["artifact_flags"] == "").all() and (t["days_from_arrest"] == 2).all()
     assert p["n_subepochs_theta_alpha"].tolist() == [59, 59] and p["k_theta_alpha"].tolist() == [
         50,
         50,

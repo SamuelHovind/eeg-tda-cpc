@@ -23,6 +23,7 @@ import numpy as np
 from scipy.ndimage import maximum_filter1d, minimum_filter1d
 
 from eegtda.config import BackgroundCfg
+from eegtda.utils.compat import zip_strict
 
 
 def _runs(mask: np.ndarray) -> list[tuple[int, int]]:
@@ -30,7 +31,7 @@ def _runs(mask: np.ndarray) -> list[tuple[int, int]]:
     if mask.size == 0:
         return []
     d = np.diff(np.concatenate([[0], mask.astype(np.int8), [0]]))
-    return list(zip(np.flatnonzero(d == 1).tolist(), np.flatnonzero(d == -1).tolist(), strict=True))
+    return list(zip_strict(np.flatnonzero(d == 1).tolist(), np.flatnonzero(d == -1).tolist()))
 
 
 def suppression_segments(window: np.ndarray, sfreq: float, cfg: BackgroundCfg) -> list[tuple[int, int]]:

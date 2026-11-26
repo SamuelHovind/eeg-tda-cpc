@@ -12,8 +12,9 @@ Deliberately NOT done here:
     Stage 1 therefore stores the signal in the recording's own reference and never has to be
     re-run when that decision is made.
 
-Recordings without all 19 scalp channels (`eeg_complete` False in recordings.parquet) are not
-written; the count is logged and they are absent downstream (reported by CPC in Stage 0/6).
+Only recordings in the Stage 0 analysis set (`analysed` in recordings.parquet: days 1-2, all 19
+scalp channels, not a duplicate copy) are written; the others are counted by reason in the log,
+are absent downstream, and appear by CPC group in the Stage 0 flow table.
 Dataset notes (see docs/dataset.md): a patient has several EDF files, ordered by `file_order`;
 time between files is only known at day resolution, so each file is harmonized on its own and
 file boundaries are gaps downstream.
@@ -36,6 +37,7 @@ from eegtda.preprocessing.channels import map_channel_names, missing_channels, u
 from eegtda.preprocessing.edf import EdfError, EdfFile
 from eegtda.preprocessing.resample import ResampleError, resample_channel
 from eegtda.schemas import CHANNELS_1020, NEIGHBOURS_1020
+from eegtda.utils.compat import zip_strict
 from eegtda.utils.logging import get_logger
 
 log = get_logger("preprocessing.harmonize")
@@ -154,7 +156,7 @@ def harmonize_recording(cfg: Config, edf_path: str | Path, out_path: Path, meta_
     n_bins = -(-data.shape[1] // int(round(QC_BIN_S * target)))
     flat = np.zeros((len(flat_rows), n_bins))  # a bin that could not be assessed counts as not flat
     mains = np.full((len(mains_rows), n_bins), np.nan)
-    for i, (f, m) in enumerate(zip(flat_rows, mains_rows, strict=True)):
+    for i, (f, m) in enumerate(zip_strict(flat_rows, mains_rows)):
         flat[i, : min(f.size, n_bins)] = f[:n_bins]
         mains[i, : min(m.size, n_bins)] = m[:n_bins]
 
@@ -204,8 +206,13 @@ def harmonize_patient(cfg: Config, patient_id: str) -> list[Path]:
     written: list[Path] = []
     skipped: dict[str, int] = {}
     for r in rec.itertuples(index=False):
-        if not r.eeg_complete:
-            skipped["incomplete_layout"] = skipped.get("incomplete_layout", 0) + 1
+        if not r.analysed:
+            reason = (
+                "outside_analysis_days" if not r.in_analysis_days
+                else "incomplete_layout" if not r.eeg_complete
+                else "duplicate"
+            )  # fmt: skip
+            skipped[reason] = skipped.get(reason, 0) + 1
             continue
         out = paths.harmonized(str(r.recording_id))
         try:

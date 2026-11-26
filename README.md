@@ -20,11 +20,27 @@ docstrings that carry the agreed spec.
 
 ## Install
 
+Needs a **64-bit Python 3.9 or newer** (the secure environment has 3.9) (a 32-bit Python is limited to about 2 GB of memory). Check
+any machine first; this needs no packages and also runs on older Pythons:
+
 ```bash
-pip install -e ".[dev]"      # mne, mne-connectivity, ripser, gudhi, kmapper, statsmodels, ...
+python scripts/env_check.py      # versions, then "OK for the pipeline" or "NOT SUITABLE: ..."
+```
+
+Then install into a virtual environment in the repository folder (`.venv/` is git-ignored).
+Windows, Git Bash (`py -0p` lists the installed Pythons; pick a 64-bit 3.9+ one, e.g. 3.12):
+
+```bash
+py -3.12 -m venv .venv
+source .venv/Scripts/activate        # cmd: .venv\Scripts\activate.bat   PowerShell: .venv\Scripts\Activate.ps1
+python -m pip install -e ".[dev]"
+python scripts/env_check.py
 pytest
 eegtda stages
 ```
+
+Linux / macOS: `python3 -m venv .venv && source .venv/bin/activate`, then the same `pip install`.
+Activate the venv in every new terminal before running `eegtda`.
 
 Heavy libraries are imported lazily inside functions, so the plumbing and tests run without them.
 

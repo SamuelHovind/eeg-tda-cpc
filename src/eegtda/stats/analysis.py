@@ -37,6 +37,7 @@ from eegtda.stats.incremental import incremental_value
 from eegtda.stats.inputs import StatsData, curve_key
 from eegtda.stats.outcome import encode_outcome
 from eegtda.stats.primary import joint_landscape_test, ordinal_landscape_model
+from eegtda.utils.compat import zip_strict
 
 PRIMARY_FAMILY = ("joint_landscape", "incremental_value")
 GROUPS = {
@@ -173,7 +174,7 @@ def run_analysis(
     results: dict[str, Any] = {
         "outcome_scheme": settings.outcome_scheme,
         "n_patients": int(d.n),
-        "cpc_counts": {int(k): int(v) for k, v in zip(*np.unique(d.cpc, return_counts=True), strict=True)},
+        "cpc_counts": {int(k): int(v) for k, v in zip_strict(*np.unique(d.cpc, return_counts=True))},
         "variant": variant or "primary",
         "scale": scale,
     }

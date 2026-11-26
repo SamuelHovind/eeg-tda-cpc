@@ -177,6 +177,7 @@ def load_stats_data(cfg: Config, subset: Subset) -> StatsData:
     grid = make_grid(cfg.decisions.get("landscape_grid"))
 
     rec = index_recordings(cfg).sort_values(["patient_id", "file_order"])
+    rec = rec[rec["analysed"]]  # the layout of the data actually analysed
     layout = rec.groupby("patient_id")["layout_id"].first().reindex(ids)
     strata_src = pd.DataFrame(index=pd.Index(ids))
     for col in cfg.stats.strata:

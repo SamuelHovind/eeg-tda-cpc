@@ -25,7 +25,7 @@ def stage9_project(cfg: Config):
     sex = np.where(d.covariates["sex_M"].to_numpy() == 1, "M", "F")
     pd.DataFrame({"patient_id": ids, "sex": sex}).to_parquet(paths.patients_table)
     pd.DataFrame(
-        {"patient_id": ids, "edf_sequence": 0, "file_order": 0, "layout_id": d.layout}
+        {"patient_id": ids, "edf_sequence": 0, "file_order": 0, "layout_id": d.layout, "analysed": True}
     ).to_parquet(paths.recordings_table)
     rng = np.random.default_rng(0)
     for i, pid in enumerate(ids):

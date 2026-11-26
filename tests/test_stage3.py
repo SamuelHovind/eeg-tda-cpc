@@ -266,7 +266,9 @@ def test_stage7_runs_on_stage3_output(run3, monkeypatch):
     c, paths, a, _ = run3
     c = _cfg(c, analysis_minutes=4)
     monkeypatch.setattr(
-        stage7, "_null", lambda *x: gt.rank_null(19, np.array(x[1]), x[2], n_orders=100, seed=1)
+        stage7,
+        "_null",
+        lambda *x: gt.rank_null(19, np.array(x[1]), x[2], n_orders=100, seed=1, ranking=x[5]),
     )
     stage7.run(c, "P1")
     with np.load(paths.topology("P1")) as npz:
