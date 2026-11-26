@@ -33,6 +33,17 @@ def window_lengths(cfg: Config) -> dict[str, float]:
     return out
 
 
+def windows_for_minutes(cfg: Config, window_s: float) -> int:
+    """Windows of `window_s` seconds in decision `analysis_minutes` (it must divide evenly)."""
+    minutes = float(cfg.decisions.get("analysis_minutes"))
+    n = minutes * 60.0 / float(window_s)
+    if minutes <= 0 or abs(n - round(n)) > 1e-9:
+        raise ValueError(
+            f"analysis_minutes={minutes:g} is not a whole number of {window_s:g} s windows"
+        )
+    return int(round(n))
+
+
 def make_window_table(
     recording_id: str,
     n_samples: int,

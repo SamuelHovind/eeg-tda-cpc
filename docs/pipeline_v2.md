@@ -133,10 +133,14 @@ dissimilarities directly.
 
 ## Stage 8: window-to-window variability (secondary)
 
-- 30 s windows (K = 29 at 2 s / 50 %), all kept windows on days 1-2.
-- SD across windows of area under delta_beta1 and of characteristic path length (the Kustermann
-  benchmark), corrected for estimation noise: true variance ~ observed variance - mean noise
-  variance, with noise variance of a full-window feature ~ Var(half1 - half2) / 4.
+- Variability windows of `variability_window_s` (30 s proposed, 60 s the alternative; piloted),
+  analysis_minutes x 60 / variability_window_s of them per patient (seeded random subset of the
+  usable ones).
+- Per window, on the full estimate and its split halves: area under the excess Betti-1 curve
+  (Stage 7 readout) and characteristic path length (Stage 9 comparator; the Kustermann measure).
+- Per readout, the noise-corrected SD: sqrt(max(observed variance - mean (half1 - half2)^2 / 4, 0)).
+  The raw SD and the noise variance are kept for the pilot checks and as a sensitivity.
+- No time ordering (lags, autocorrelation): most recordings are too short for it.
 
 ## Stage 9: classical benchmarks (same windows) - kept deliberately short
 
@@ -197,7 +201,7 @@ The per-patient point-cloud design is abandoned, including the descriptive run o
 long-monitoring patients. v1 Stages 6 (patient clouds) and 8 (recurrence endpoint) and their
 decisions (`sampling_bins`, `cloud_size`, `n_subsamples`, `use_pca`, recurrence_*) are retired; the
 code stays until Stage 8 (variability) and the registry are rewired. Window selection, the v2 Stage
-6 step, is done inside Stage 7 (`n_windows_per_patient`).
+6 step, is done inside Stage 7 (decision `analysis_minutes`, converted to windows).
 
 ## Stage 2 as built (2026-11-24)
 
@@ -228,13 +232,25 @@ now reads the table: `bm_` columns are comparators, `nu_` columns adjust only wh
 `covariate_set` (proposed: sex + the four nuisance covariates), incomplete rows are dropped and
 counted.
 
+## Stage 8 as built (2026-11-26)
+
+`temporal/variability.py` and `temporal/stage.py`: the readouts above on the Stage 3 `_var` arrays,
+output `processed/temporal/{pid}.parquet` (`sd_`, `sd_raw_`, `noise_var_` per readout, n_windows,
+window_s) or an `.excluded.json`. Stage 8 refuses variability windows cut at another length than
+`variability_window_s` (rerun Stages 2 and 3). New decision `analysis_minutes` (8 proposed = the
+10-minute group, 16 = the 20-minute group) replaces `n_windows_per_patient`: Stages 7 and 8 both
+convert it to windows, so they cover the same number of usable minutes. In a synthetic check the
+correction recovers the true spread (raw variance overstates it by the noise variance). Stage 11
+still expects the v1 recurrence columns for its secondary endpoint and reports it unavailable;
+switching it to these readouts is the next step there.
+
 ## Stage 7 as built (2026-11-24)
 
 - `topology/graph_topology.py`, numpy only (secure side): rank and absolute edge filtrations,
   flag-complex H0 (union-find) and H1 (mod-2 reduction with bitset columns), identical to ripser in
   tests, about 1.6 ms per window; random-order null (`rank_null`, 2000 orders, computed once per
   run, `topology.rank_null_orders`); excess curves; scalars; persistent Laplacian; split-half
-  noise variance; seeded selection of exactly `n_windows_per_patient` usable windows.
+  noise variance; seeded selection of exactly analysis_minutes x 60 / window_length_s usable windows.
 - `topology/stage.py` reads the Stage 3 contract (`z_{band}`, `z_{band}_halves`, `usable_{band}`,
   `window_id`) and writes curves named for Stage 11 (`{betti|landscape}_h{0|1}_{norm|raw}[_variant]`,
   variants `excess`, `static`, `static_excess`, `..._altband`), plus `scalar_*`, `window_*`,

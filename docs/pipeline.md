@@ -1,6 +1,6 @@
 # Pipeline map
 
-> Pipeline v2 (docs/pipeline_v2.md) replaces the per-patient clouds; Stages 6 and 8 below are v1 and retired.
+> Pipeline v2 (docs/pipeline_v2.md) replaces the per-patient clouds; Stage 6 below is v1 and retired.
 
 `eegtda stages` prints the live registry (`src/eegtda/pipeline.py`). "Blind" = runs inside the
 outcome guard. "Needs" = decisions that must be locked (or proposed, with `--allow-proposed`).
@@ -14,8 +14,8 @@ outcome guard. "Needs" = decisions that must be locked (or proposed, with `--all
 | 4 | Reliability pilot | `pilot.stage:run_reliability` | global | yes | - | pilot patients, S1-S3 at candidates | `results/pilot/` + proposals |
 | 5 | Metric / projection check | `pilot.stage:run_metric_check` | global | yes | window_length_s, band, sub_epoch_design | pilot Z | `results/pilot/` + proposals |
 | 6 | Sample patient clouds | `sampling.stage` | patient | yes | suppressed_windows_in_primary_cloud, sampling_bins, cloud_size, n_subsamples, min_coverage_rule | windows | `processed/clouds/{pid}.npz` |
-| 7 | Within-window graph topology (v2, docs/pipeline_v2.md) | `topology.stage` | patient | yes | band, landscape_grid, landscape_n_levels, n_windows_per_patient, persistent_laplacian_pairs | Stage 3 `z_{band}`, halves, usable | `processed/topology/{pid}.npz` (or `.excluded.json`) |
-| 8 | Temporal endpoint | `temporal.stage` | patient | yes | window_length_s, recurrence_* | Z, windows (original order) | `processed/temporal/{pid}.parquet` |
+| 7 | Within-window graph topology (v2, docs/pipeline_v2.md) | `topology.stage` | patient | yes | band, landscape_grid, landscape_n_levels, analysis_minutes, window_length_s, persistent_laplacian_pairs | Stage 3 `z_{band}`, halves, usable | `processed/topology/{pid}.npz` (or `.excluded.json`) |
+| 8 | Window-to-window variability (v2) | `temporal.stage` | patient | yes | band, variability_window_s, analysis_minutes, landscape_grid, landscape_n_levels | Stage 3 `_var` arrays, window table | `processed/temporal/{pid}.parquet` (or `.excluded.json`) |
 | 9 | Benchmarks and nuisance covariates (v2) | `benchmarks.stage` | patient | yes | band | Stage 7 selected windows, Stage 2/3 window table and arrays, Stage 0 recordings | `processed/benchmarks/{pid}.parquet` (or `.excluded.json`); `collect` -> `processed/benchmarks.parquet` |
 | 10 | Pipeline validation | `validation.stage` | global | yes | - | pilot segments | `results/validation/` |
 | 11 | Statistics (group curves, joint test, incremental value, held-out classification) | `stats.stage:run_discovery` / `run_confirmation` | global | no | outcome_coding, covariate_set, h0_h1_weighting, landscape_n_components (+ all, for confirmation) | topology + benchmarks + temporal tables, outcomes | `results/stats/{discovery,confirmation}/` (see docs/stage11.md) |
@@ -203,3 +203,14 @@ covariates; unnamed ones are listed in `meta["nuisance_unused"]`. Patients witho
 with a missing value are dropped and counted (`n_without_benchmarks`, `n_incomplete_benchmarks`).
 Constant columns are already dropped by the models. Still to do outside Stage 9: the day 1-2
 selection in Stage 0.
+
+## Stage 8 as built (pipeline v2, 2026-11-26)
+
+Window-to-window variability on the variability-scale windows (decision `variability_window_s`,
+30 s proposed, 60 s alternative): analysis_minutes x 60 / variability_window_s usable windows per
+patient, seeded; fewer gives an `.excluded.json`. Per window, on the full estimate and both split
+halves, the area under the excess Betti-1 curve and the characteristic path length (1/w). Per
+readout: `sd_raw_` (SD across windows), `noise_var_` (mean (half1 - half2)^2 / 4) and `sd_`
+= sqrt(max(sd_raw^2 - noise_var, 0)), the noise-corrected SD. Decision `analysis_minutes`
+(8 or 16) replaces `n_windows_per_patient` in Stage 7 too, so both stages cover the same number
+of usable minutes. Stage 11's secondary endpoint still expects the v1 recurrence columns.

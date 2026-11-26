@@ -26,9 +26,11 @@ variability_window_s:
   stage: 4
   description: >
     Pipeline v2: length of the non-overlapping windows for window-to-window variability (Stage 8).
-    Shorter than the primary windows so a 20 min recording gives enough windows for an SD
-    (about 40 at 30 s); the estimation-noise part is subtracted using split halves.
-  options: [20, 30]
+    30 s gives twice the windows of 60 s (a better SD: 16 vs 8 windows from 8 minutes) and catches
+    faster fluctuations; 60 s halves the estimation noise per window, so the noise correction
+    subtracts less. Piloted outcome-blind (split-half reliability of the corrected SD, its
+    dependence on the noise level). With 60 s the variability windows equal the primary windows.
+  options: [30, 60]
   proposed: 30
 
 band:
@@ -191,14 +193,19 @@ covariate_set:
   options: ["free-form list"]
   proposed: [sex, nu_recorded_min, nu_frac_unusable, nu_edge_noise_sd, nu_day]
 
-n_windows_per_patient:
-  stage: 6
+analysis_minutes:
+  stage: 4
   description: >
-    Pipeline v2: exactly this many kept 60 s windows per patient (seeded random subset), so patient
-    summaries have comparable estimation noise whatever the recording length. Patients with fewer
-    are excluded (counted by CPC). Set from the outcome-free count of clean windows.
-  options: [5, 10, 20]
-  proposed: 10
+    Pipeline v2: usable minutes every patient contributes, the same for all patients so their
+    summaries have comparable noise. Each stage converts it to windows at its own length: Stage 7
+    uses analysis_minutes x 60 / window_length_s primary windows, Stage 8 analysis_minutes x 60 /
+    variability_window_s variability windows (a seeded random subset of the usable ones; patients
+    with fewer are excluded and counted). 8 = the 10-minute group (about 515 patients with >= 10
+    recorded minutes on days 1-2), 16 = the 20-minute group (about half of them). Chosen
+    outcome-blind in the pilot from split-half reliability and the number of patients kept; the
+    other group is a sensitivity analysis.
+  options: [8, 16]
+  proposed: 8
 
 persistent_laplacian_pairs:
   stage: 7

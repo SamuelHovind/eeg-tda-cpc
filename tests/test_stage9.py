@@ -23,7 +23,7 @@ def through_stage7(cfg_pilot, tmp_path, monkeypatch):
     monkeypatch.setattr(
         stage7, "_null", lambda *x: gt.rank_null(19, np.array(x[1]), x[2], n_orders=100, seed=1)
     )
-    c = _cfg(_dataset(tmp_path, cfg_pilot), n_windows_per_patient=4)
+    c = _cfg(_dataset(tmp_path, cfg_pilot), analysis_minutes=4)
     stage3.run(c, "P1")
     stage7.run(c, "P1")
     return c, Paths.from_config(c)
@@ -79,7 +79,7 @@ def test_stage9_nuisance_covariates_on_the_stage7_windows(through_stage7):
 
 def test_stage9_follows_a_stage7_exclusion(through_stage7, monkeypatch):
     c, paths = through_stage7
-    c = _cfg(c, n_windows_per_patient=6)  # only 5 usable windows: Stage 7 excludes the patient
+    c = _cfg(c, analysis_minutes=6)  # only 5 usable windows: Stage 7 excludes the patient
     stage7.run(c, "P1")
     stage9.run(c, "P1")
     assert not paths.patient_benchmarks("P1").exists()
