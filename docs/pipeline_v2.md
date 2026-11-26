@@ -144,10 +144,11 @@ TDA is the main analysis; the benchmarks are the standard measures of comparable
 studies, computed on exactly the windows Stage 7 used (`selected_window_id`), and nothing more:
 
 - quantitative EEG: amplitude, suppression fraction, relative delta and theta-alpha power;
-- connectivity level: mean dwPLI^2 (primary band);
+- connectivity level: mean dwPLI^2 (primary band, as estimated, not clipped);
 - graph measures (weighted, Brain Connectivity Toolbox conventions): clustering coefficient
   (Onnela) and characteristic path length with edge length 1 / dwPLI^2 (the measures of
-  Kustermann et al. 2020; its window-to-window variance is Stage 8). Edge length 1 - dwPLI^2 was
+  Kustermann et al. 2020; its window-to-window variance is Stage 8), and global efficiency with the
+  same edge length (Carrasco-Gomez et al. 2021; added 2026-11-26). Edge length 1 - dwPLI^2 was
   dropped (2026-11-26): at realistic dwPLI^2 every shortest path is then the direct edge and the
   path length is exactly 1 - mean dwPLI^2.
 
@@ -218,9 +219,9 @@ alpha source in 6 channels is found in every window. Details in docs/pipeline.md
 
 Nuisance covariates on the Stage 7 windows (`nu_recorded_min`, `nu_frac_unusable`,
 `nu_edge_noise_sd`, `nu_day`), exclusion markers that follow Stage 7, and the `collect` step
-writing the cohort table. Comparators so far: `bm_clustering` and `bm_path_length`
-(benchmarks/graph_measures.py, numpy only, identical to networkx in tests); the rest follow one
-at a time.
+writing the cohort table. Comparators so far: `bm_mean_dwpli`, `bm_clustering`,
+`bm_path_length`, `bm_efficiency` (benchmarks/graph_measures.py, numpy only, clustering and path
+length identical to networkx in tests); the quantitative EEG measures follow.
 
 ## Stage 7 as built (2026-11-24)
 

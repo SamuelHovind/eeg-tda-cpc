@@ -127,11 +127,16 @@ def test_graph_measures_on_known_graphs():
     ring = _ring()
     assert gm.clustering_coefficient(ring) == 0.0
     assert gm.characteristic_path_length(ring) == pytest.approx(5.0)  # distances 1..9, twice each
+    assert gm.global_efficiency(full) == pytest.approx(0.3)
+    assert gm.global_efficiency(ring) == pytest.approx(2 * sum(1 / k for k in range(1, 10)) / 18)
+    assert gm.global_efficiency(np.zeros((19, 19))) == 0.0
     assert gm.clustering_coefficient(np.zeros((19, 19))) == 0.0
     assert np.isnan(gm.characteristic_path_length(np.zeros((19, 19))))
     iso = full.copy()
     iso[0, :] = iso[:, 0] = 0.0  # an isolated electrode: its pairs are left out, as in BCT
     assert gm.characteristic_path_length(iso) == pytest.approx(1 / 0.3)
+    # efficiency counts the isolated electrode's 36 ordered pairs as 0 instead of leaving them out
+    assert gm.global_efficiency(iso) == pytest.approx(0.3 * (342 - 36) / 342)
 
 
 def test_graph_measures_scale_and_relays():
@@ -143,6 +148,7 @@ def test_graph_measures_scale_and_relays():
     assert gm.characteristic_path_length(0.5 * w) == pytest.approx(
         2 * gm.characteristic_path_length(w)
     )
+    assert gm.global_efficiency(0.5 * w) == pytest.approx(0.5 * gm.global_efficiency(w))
     # with length 1/w some shortest paths go through relays, so path length is not just 1/mean(w)
     d = gm.shortest_paths(w)
     off = ~np.eye(19, dtype=bool)
@@ -186,4 +192,11 @@ def test_stage9_graph_benchmarks_on_the_stage7_windows(through_stage7):
     per = [gm.window_graph_measures(row) for row in z]
     assert r["bm_clustering"] == pytest.approx(np.mean([p["clustering"] for p in per]))
     assert r["bm_path_length"] == pytest.approx(np.mean([p["path_length"] for p in per]))
-    assert 0 < r["bm_clustering"] < 1 and r["bm_path_length"] > 1
+    assert r["bm_efficiency"] == pytest.approx(np.mean([p["efficiency"] for p in per]))
+    assert 0 < r["bm_clustering"] < 1 and r["bm_path_length"] > 1 and 0 < r["bm_efficiency"] < 1
+    # mean dwPLI^2 as estimated (unclipped) = Stage 3's per-window mean over the same windows
+    t = pd.read_parquet(paths.windows("P1")).set_index("window_id")
+    with np.load(paths.topology("P1")) as topo:
+        sel = topo["selected_window_id"]
+    assert r["bm_mean_dwpli"] == pytest.approx(z.mean())
+    assert r["bm_mean_dwpli"] == pytest.approx(t.loc[sel, "mean_dwpli_theta_alpha"].mean())

@@ -177,6 +177,11 @@ or below 0 have no edge:
   path (Floyd-Warshall). Length 1 - w was rejected: it makes every shortest path the direct edge,
   so the path length would equal 1 - mean dwPLI^2 exactly.
 
-Next, one at a time: amplitude, suppression fraction, relative delta and theta-alpha power, mean
-dwPLI^2 (and, if agreed, spectral entropy and global efficiency). Stage 11 does not yet separate
-`nu_` from `bm_` columns.
+- `bm_efficiency`: global efficiency (Latora & Marchiori; BCT efficiency_wei), mean of 1 / shortest
+  path length over ordered pairs, a pair without a path adding 0;
+- `bm_mean_dwpli`: mean dwPLI^2 over the 171 edges as estimated (not clipped, since clipping the
+  debiased estimator would push the mean up), equal to Stage 3's `mean_dwpli_{band}` averaged
+  over the selected windows.
+
+Next: amplitude, suppression fraction, relative delta and theta-alpha power (from the window
+table). Spectral entropy is still undecided. Stage 11 does not yet separate `nu_` from `bm_`.

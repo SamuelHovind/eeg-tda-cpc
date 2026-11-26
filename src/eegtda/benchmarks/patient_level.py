@@ -24,8 +24,11 @@ Nuisance covariates (all outcome-blind):
 
 Classical comparators built so far (primary band, mean over the selected windows; definitions in
 benchmarks/graph_measures.py):
+    bm_mean_dwpli      mean dwPLI^2 over the 171 edges, as estimated (not clipped: the debiased
+                       estimator is unbiased around 0, clipping would push the mean up)
     bm_clustering      weighted clustering coefficient (Onnela, BCT convention)
     bm_path_length     characteristic path length, edge length 1 / dwPLI^2
+    bm_efficiency      global efficiency, edge length 1 / dwPLI^2
 """
 
 from __future__ import annotations
@@ -46,7 +49,12 @@ NUISANCE_COLUMNS: tuple[str, ...] = (
     "nu_edge_noise_sd",
     "nu_day",
 )
-BENCHMARK_COLUMNS: tuple[str, ...] = ("bm_clustering", "bm_path_length")
+BENCHMARK_COLUMNS: tuple[str, ...] = (
+    "bm_mean_dwpli",
+    "bm_clustering",
+    "bm_path_length",
+    "bm_efficiency",
+)
 
 
 @dataclass(frozen=True)
@@ -127,12 +135,14 @@ def nuisance_covariates(inp: PatientInputs) -> dict[str, float]:
 
 
 def graph_benchmarks(inp: PatientInputs) -> dict[str, float]:
-    """Mean over the selected windows of the window graph measures (primary band)."""
+    """Mean over the selected windows of mean dwPLI^2 and the window graph measures (primary band)."""
     z = inp.connectivity[f"z_{inp.primary_band}"][_selected_rows(inp)]
     per = [window_graph_measures(row) for row in z]
     return {
+        "bm_mean_dwpli": float(z.mean()),
         "bm_clustering": float(np.mean([p["clustering"] for p in per])),
         "bm_path_length": float(np.nanmean([p["path_length"] for p in per])),
+        "bm_efficiency": float(np.mean([p["efficiency"] for p in per])),
     }
 
 

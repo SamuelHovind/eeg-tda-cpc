@@ -13,6 +13,10 @@ used in post-arrest connectivity studies (Kustermann et al. 2020; Carrasco-Gomez
   then the mean over all pairs with a finite path (BCT charpath, infinite distances excluded).
   Length 1 - w was rejected: at realistic dwPLI^2 every shortest path is then the direct edge and
   the path length equals 1 - mean(w) exactly (checked on synthetic matrices, r = -1.00).
+* global efficiency (Latora & Marchiori 2001, BCT efficiency_wei): mean over ordered pairs i != j
+  of 1 / shortest path length, with the same edge length 1 / w; a pair without a path adds 0. It is
+  the harmonic counterpart of the path length and stays finite when an electrode is isolated.
+  Weights are used as they are (already in [0, 1]), not normalized.
 """
 
 from __future__ import annotations
@@ -57,14 +61,28 @@ def shortest_paths(w: np.ndarray) -> np.ndarray:
     return d
 
 
-def characteristic_path_length(w: np.ndarray) -> float:
+def _off_diagonal(d: np.ndarray) -> np.ndarray:
+    return d[~np.eye(d.shape[0], dtype=bool)]
+
+
+def characteristic_path_length(w: np.ndarray, d: np.ndarray | None = None) -> float:
     """Mean finite shortest path length over ordered pairs i != j; NaN if no pair is connected."""
-    d = shortest_paths(w)
-    off = ~np.eye(d.shape[0], dtype=bool)
-    finite = d[off][np.isfinite(d[off])]
+    off = _off_diagonal(shortest_paths(w) if d is None else d)
+    finite = off[np.isfinite(off)]
     return float(finite.mean()) if finite.size else float("nan")
+
+
+def global_efficiency(w: np.ndarray, d: np.ndarray | None = None) -> float:
+    """Mean over ordered pairs i != j of 1 / shortest path length (0 where there is no path)."""
+    off = _off_diagonal(shortest_paths(w) if d is None else d)
+    return float(np.mean(np.where(np.isfinite(off), 1.0 / off, 0.0)))
 
 
 def window_graph_measures(z: np.ndarray, n_channels: int = 19) -> dict[str, float]:
     w = weights(z, n_channels)
-    return {"clustering": clustering_coefficient(w), "path_length": characteristic_path_length(w)}
+    d = shortest_paths(w)
+    return {
+        "clustering": clustering_coefficient(w),
+        "path_length": characteristic_path_length(w, d),
+        "efficiency": global_efficiency(w, d),
+    }
