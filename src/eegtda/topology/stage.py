@@ -10,7 +10,11 @@ outputs carry the variant suffix `_altband` (Stage 11 contract).
 
 Output (`Paths.topology(pid)`, .npz): curves `{betti|landscape}_h{0|1}_{norm|raw}[_variant]`
 (variants: excess, static, static_excess, and `_altband` versions), `scalar_*`, `window_*`,
-`noise_var_*` (with halves), `n_windows`, `selected_window_id`. A patient with fewer than
+`noise_var_*` (with halves), `n_windows`, `selected_window_id`, `edge_ranking`. The rank
+filtration uses decision `edge_ranking`; the other ranking's H1 readouts are stored too, suffixed
+`_rawrank` or `_noderes` (Betti-1 curve and excess, auc_excess_h1, max_pers_h1,
+n_bars_above_null), with the electrode-level diagnostics `node_r2` / `node_sd`, so the pilot can
+compare the two without rerunning. A patient with fewer than
 analysis_minutes x 60 / window_length_s usable windows in the primary band gets no topology file, only
 `<file>.excluded.json` with counts; Stage 11 then counts it as "without topology".
 """
@@ -25,6 +29,7 @@ import numpy as np
 from eegtda.config import Config
 from eegtda.paths import Paths
 from eegtda.topology.graph_topology import (
+    EDGE_RANKINGS,
     RankNull,
     patient_graph_topology,
     rank_null,
@@ -38,9 +43,18 @@ from eegtda.windows.windowing import windows_for_minutes
 log = get_logger("topology.stage")
 
 
-@lru_cache(maxsize=4)
-def _null(n: int, grid: tuple[float, ...], n_levels: int, n_orders: int, seed: int) -> RankNull:
-    return rank_null(n, np.array(grid), n_levels, n_orders=n_orders, seed=seed)
+@lru_cache(maxsize=8)
+def _null(
+    n: int, grid: tuple[float, ...], n_levels: int, n_orders: int, seed: int, ranking: str = "raw"
+) -> RankNull:
+    return rank_null(n, np.array(grid), n_levels, n_orders=n_orders, seed=seed, ranking=ranking)
+
+
+def edge_ranking(cfg: Config) -> str:
+    ranking = str(cfg.decisions.get("edge_ranking"))
+    if ranking not in EDGE_RANKINGS:
+        raise ValueError(f"edge_ranking {ranking!r} not in {EDGE_RANKINGS}")
+    return ranking
 
 
 def settings(cfg: Config) -> dict:
@@ -55,6 +69,7 @@ def settings(cfg: Config) -> dict:
         "n_levels": int(cfg.decisions.get("landscape_n_levels")),
         "n_windows": windows_for_minutes(cfg, float(cfg.decisions.get("window_length_s"))),
         "pl_pairs": pairs,
+        "edge_ranking": edge_ranking(cfg),
     }
 
 
@@ -86,17 +101,21 @@ def topology_for_patient(
         idx = avail[pick]
         halves = conn.get(f"z_{band}_halves")
         n = int(round((1 + np.sqrt(1 + 8 * z.shape[1])) / 2))
-        null = _null(
-            n, tuple(s["grid"]), s["n_levels"], cfg.topology.rank_null_orders, cfg.project.seed
-        )
+        nulls = {
+            r: _null(n, tuple(s["grid"]), s["n_levels"], cfg.topology.rank_null_orders, cfg.project.seed, r)
+            for r in EDGE_RANKINGS
+        }  # fmt: skip
+        other = next(r for r in EDGE_RANKINGS if r != s["edge_ranking"])
         res = patient_graph_topology(
-            z[idx], s["grid"], s["n_levels"], null, s["pl_pairs"],
+            z[idx], s["grid"], s["n_levels"], nulls[s["edge_ranking"]], s["pl_pairs"],
             halves=None if halves is None else np.asarray(halves, dtype=float)[idx],
+            check_null=nulls[other],
         )  # fmt: skip
         wid = np.asarray(conn.get("window_id", np.arange(len(z))))[idx]
         res["selected_window_id"] = wid
         suffix = "" if band == s["band"] else "_altband"
         out.update({k + suffix: v for k, v in res.items()})
+    out["edge_ranking"] = np.array(s["edge_ranking"])
     return out
 
 

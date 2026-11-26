@@ -49,7 +49,17 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _warn_if_32bit() -> None:
+    """A 32-bit Python can address about 2 GB: too little for Stages 1-3 on long recordings."""
+    if sys.maxsize <= 2**32:
+        print(
+            "WARNING: this is a 32-bit Python; use a 64-bit Python 3.9+ (see README, Install).",
+            file=sys.stderr,
+        )
+
+
 def main(argv: Sequence[str] | None = None) -> int:
+    _warn_if_32bit()
     args = build_parser().parse_args(argv)
 
     if args.cmd == "stages":

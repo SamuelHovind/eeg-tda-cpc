@@ -69,6 +69,24 @@ Per-patient artifacts are keyed by `patient_id` so every per-patient stage fans 
 or `results/` is committed; `configs/decisions.locked.yaml` is.
 
 
+## Stage 0 analysis set as built (2026-11-26)
+
+Stage 0 marks every recording (recordings.parquet): `header_start_s` (EDF header time of day; the
+date is never read), `in_analysis_days` (days_from_arrest in `cohort.analysis_days`, [1, 2]),
+`duplicate_of` (same patient, day, layout, length and header start time as an earlier file; the
+earlier one is kept), `possible_duplicate` (same but no readable start time; kept and counted),
+`gap_from_previous_s` (start minus the end of the previous analysed file of the same day: 0 =
+contiguous) and `analysed` = on an analysis day, all 19 channels, not a copy. Stages 1-3 only use
+analysed recordings (Stage 1 counts the rest by reason). Patients get `n_analysed_recordings`,
+`analysed_h` and `eligible` (at least one analysed recording); the split labels ineligible patients
+`ineligible` and stratifies only the eligible ones, `--subset all` means every eligible patient, and
+the pilot and the Stage 11 layout strata use analysed recordings only. A split made before this
+rule is refused (eligibility differs); delete split.parquet and pilot.parquet and rerun Stage 0 if
+no outcome-linked analysis has used it yet. `results/cohort_flow.csv`: patients and recordings at
+each step by CPC group (1-2 / 3 / 4-5 / missing), cells 1-4 shown as "<5" (and one more cell
+starred if only one is hidden in a row); rerun Stage 0 after Stage 7 to add the "enough usable
+windows" step.
+
 ## Stage 1 as built
 
 Per recording and channel: EDF read at the channel's own rate -> unit to uV -> polyphase resample
@@ -218,3 +236,22 @@ readout: `sd_raw_` (SD across windows), `noise_var_` (mean (half1 - half2)^2 / 4
 = sqrt(max(sd_raw^2 - noise_var, 0)), the noise-corrected SD. Decision `analysis_minutes`
 (8 or 16) replaces `n_windows_per_patient` in Stage 7 too, so both stages cover the same number
 of usable minutes. Stage 11's secondary endpoint still expects the v1 recurrence columns.
+
+## Stage 7 edge ranking (decision `edge_ranking`, 2026-11-26)
+
+What the rank filtration ranks. `raw`: the dwPLI^2 values. `node_residual` (proposed): their
+normal scores minus the best fit of a_i + a_j (one level per electrode), each against its own
+random-order null passed through the same transform, so both nulls are exact for any noise
+distribution (dwPLI^2 noise is skewed: residual skewness about 1, excess kurtosis about 2.4 on
+coupling-free test windows). Reason: uneven electrode strength alone makes the raw-ranking Betti-1
+excess negative, because graphs ordered by a_i + a_j are threshold-like and have almost no loops
+(toy: -0.7 when electrode levels explain 20 % of edge variance, -2.3 when they dominate;
+node_residual about 0 in both). Planted 4-electrode loops: bars above the null 0.16 per window
+with node_residual vs 0.07 raw, and 0.31 vs 0.01 when electrode effects are added. Residuals of the
+raw values (no normal scores) found more (0.41) but their Gaussian null is biased for skewed noise.
+Stage 7 writes the chosen ranking unsuffixed and the other one's H1 readouts suffixed
+`_rawrank` / `_noderes` (Betti-1 curve and excess, auc_excess_h1, max_pers_h1,
+n_bars_above_null), plus `node_r2` (chance 0.106) and `node_sd` per window and patient, and
+`edge_ranking`. Stage 8 uses the same ranking. Pilot gate: `python -m eegtda.pilot.electrode_strength
+--config ... --subset pilot` writes results/pilot/electrode_strength.json (node_r2 against chance,
+Spearman of node_sd with each ranking's excess, agreement of the two rankings).

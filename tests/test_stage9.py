@@ -21,7 +21,9 @@ from .test_stage3 import _cfg, _dataset
 def through_stage7(cfg_pilot, tmp_path, monkeypatch):
     """6 min recording (one artifact window), Stages 1-3, then Stage 7 with 4 windows per patient."""
     monkeypatch.setattr(
-        stage7, "_null", lambda *x: gt.rank_null(19, np.array(x[1]), x[2], n_orders=100, seed=1)
+        stage7,
+        "_null",
+        lambda *x: gt.rank_null(19, np.array(x[1]), x[2], n_orders=100, seed=1, ranking=x[5]),
     )
     c = _cfg(_dataset(tmp_path, cfg_pilot), analysis_minutes=4)
     stage3.run(c, "P1")

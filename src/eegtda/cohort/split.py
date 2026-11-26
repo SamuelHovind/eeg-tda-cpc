@@ -27,9 +27,10 @@ Subset = Literal["all", "pilot", "discovery", "confirmation"]
 def make_split(cfg: Config) -> pd.DataFrame:
     """Create and persist split.parquet (patient_id, subset).
 
-    subset is 'discovery' | 'confirmation' for patients with a CPC, and 'no_outcome' otherwise.
-    Stratified by CPC (1-5) with cfg.cohort.split.discovery_fraction going to discovery
-    (rounded up per stratum). Outcome-linked, so it runs in Stage 0 before any features exist.
+    subset is 'ineligible' for patients without an analysed recording (Stage 0 analysis set:
+    days 1-2, 19 channels), else 'discovery' | 'confirmation' for patients with a CPC and
+    'no_outcome' otherwise. Stratified by CPC (1-5) among eligible patients, with
+    cfg.cohort.split.discovery_fraction going to discovery (rounded up per stratum). Outcome-linked, so it runs in Stage 0 before any features exist.
     Refuses to overwrite an existing split: the split is part of the locked design.
     """
     paths = Paths.from_config(cfg)
@@ -42,9 +43,12 @@ def make_split(cfg: Config) -> pd.DataFrame:
         raise ValueError(f"Unknown split strategy {strategy!r}")
 
     outcomes = load_outcomes(cfg)
+    eligible = set(load_patients(cfg).query("eligible")["patient_id"])
     rng = make_rng(cfg.project.seed, "split")
     subset = pd.Series("no_outcome", index=outcomes["patient_id"].to_numpy(), dtype="object")
-    for _cpc, ids in outcomes.dropna(subset=["cpc"]).groupby("cpc")["patient_id"]:
+    subset[~subset.index.isin(list(eligible))] = "ineligible"
+    stratify = outcomes[outcomes["patient_id"].isin(list(eligible))].dropna(subset=["cpc"])
+    for _cpc, ids in stratify.groupby("cpc")["patient_id"]:
         shuffled = sorted(ids)
         rng.shuffle(shuffled)
         n_disc = int(np.ceil(cfg.cohort.split.discovery_fraction * len(shuffled)))
@@ -87,6 +91,7 @@ def select_pilot_ids(cfg: Config) -> list[str]:
         split = pd.read_parquet(paths.split_table)
         discovery = set(split.loc[split["subset"] == "discovery", "patient_id"])
         rec = index_recordings(cfg).sort_values(["patient_id", "file_order"])
+        rec = rec[rec["analysed"]]
         first_layout = rec.groupby("patient_id")["layout_id"].first()
         groups: dict[str, list[str]] = {}
         for pid in sorted(discovery):
@@ -99,8 +104,9 @@ def select_pilot_ids(cfg: Config) -> list[str]:
 
 def load_patient_ids(cfg: Config, subset: Subset = "all") -> list[str]:
     paths = Paths.from_config(cfg)
-    if subset == "all":
-        return sorted(load_patients(cfg)["patient_id"])
+    if subset == "all":  # every eligible patient (an analysed recording); never the ineligible ones
+        patients = load_patients(cfg)
+        return sorted(patients.loc[patients["eligible"].astype(bool), "patient_id"])
     if subset == "pilot":
         if not paths.pilot_table.exists():
             raise FileNotFoundError("pilot.parquet not found; run Stage 0 first.")

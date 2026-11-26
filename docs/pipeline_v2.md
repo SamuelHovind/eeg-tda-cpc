@@ -246,6 +246,22 @@ correction recovers the true spread (raw variance overstates it by the noise var
 still expects the v1 recurrence columns for its secondary endpoint and reports it unavailable;
 switching it to these readouts is the next step there.
 
+## Stage 0 analysis set as built (2026-11-26)
+
+Days 1-2 (`cohort.analysis_days`), 19 channels, duplicate copies removed from EDF header start
+times (`possible_duplicate` kept when the start time is unreadable), contiguity recorded; only
+`analysed` recordings reach Stages 1-3, ineligible patients get split subset `ineligible`, and
+`results/cohort_flow.csv` counts every step by CPC group with cells under 5 masked. Details in
+docs/pipeline.md.
+
+## Stage 7 edge ranking (2026-11-26)
+
+Decision `edge_ranking` (`raw` | `node_residual`, proposed node_residual): the raw-ranking Betti-1
+excess is lowered by uneven electrode strength alone; node_residual ranks the electrode-level
+residuals of the edges' normal scores, against a matching null. Both rankings are stored so the
+pilot can choose outcome-blind (pilot/electrode_strength.py). Details and numbers in
+docs/pipeline.md and decisions.yaml.
+
 ## Stage 7 as built (2026-11-24)
 
 - `topology/graph_topology.py`, numpy only (secure side): rank and absolute edge filtrations,

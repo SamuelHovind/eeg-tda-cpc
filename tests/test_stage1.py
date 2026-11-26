@@ -154,7 +154,7 @@ def test_patient_stage_skips_and_counts(cfg: Config, tmp_path, caplog):
             {"label": s.label, "physical_dimension": s.dim, "sample_count": ed.n_samples(s.label),
              "sampling_rate_hz": ed.sampling_rate(s.label)} for s in ed.signals if not s.is_annotation]}))  # fmt: skip
         rows.append({"edf_file": f"{rec}.edf", "json_file": f"{rec}.json", "recording_key": rec, "patient_key": "P1",
-                     "edf_sequence": 1, "sex": "male", "cpc_discharge": 3, "days_from_arrest": i,
+                     "edf_sequence": 1, "sex": "male", "cpc_discharge": 3, "days_from_arrest": 1 + i % 2,
                      "recording_duration_seconds": 40})  # fmt: skip
     pd.DataFrame(rows).to_csv(root / "metadata.csv", index=False)
     dcfg = dataclasses.replace(cfg, dataset=dataclasses.replace(cfg.dataset, metadata_csv=str(root / "metadata.csv")))

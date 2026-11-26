@@ -54,6 +54,9 @@ PATIENT_COLUMNS: tuple[str, ...] = (
     "patient_id",  # = patient_key
     "sex",
     "n_recordings",  # number of EDF files
+    "n_analysed_recordings",  # recordings with `analysed` True (analysis days, 19 channels, not a copy)
+    "analysed_h",  # EDF hours of those recordings
+    "eligible",  # at least one analysed recording; ineligible patients get subset "ineligible"
     "first_day_from_arrest",
     "last_day_from_arrest",
     "total_edf_h",
@@ -95,6 +98,12 @@ RECORDING_COLUMNS: tuple[str, ...] = (
     "eeg_unit",  # physical dimension of the EEG channels (e.g. uV)
     "eeg_unit_scale_to_uv",  # multiplier to microvolts, NaN if the unit is unknown or mixed
     "layout_issue",  # "" or a short code, e.g. duplicate_channel_mapping
+    "header_start_s",  # EDF header start time of day (s since midnight); NaN if unreadable
+    "in_analysis_days",  # days_from_arrest in cohort.analysis_days (days 1-2)
+    "duplicate_of",  # "" or the recording_id this one copies (same patient, day, layout, length, start)
+    "possible_duplicate",  # same patient, day, layout and length as another file, start time unknown (kept)
+    "gap_from_previous_s",  # start minus end of the previous analysed file of the same day; NaN otherwise
+    "analysed",  # in_analysis_days and eeg_complete and not a duplicate: the only rows Stages 1-3 use
 )
 
 # --- Window table (one row per window; written by Stage 2, extended by Stage 3) ----------------

@@ -129,6 +129,7 @@ STAGES: tuple[Stage, ...] = (
             "analysis_minutes",
             "window_length_s",
             "persistent_laplacian_pairs",
+            "edge_ranking",
         ),
     ),
     Stage(
@@ -144,6 +145,7 @@ STAGES: tuple[Stage, ...] = (
             "analysis_minutes",
             "landscape_grid",
             "landscape_n_levels",
+            "edge_ranking",
         ),
     ),
     Stage(

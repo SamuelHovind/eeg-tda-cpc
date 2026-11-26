@@ -22,7 +22,10 @@ GRID = np.linspace(0.0, 1.0, 101)
 @pytest.fixture
 def through_stage3(cfg_pilot, tmp_path, monkeypatch):
     """6 min recording with one artifact (11 of 12 usable 30 s windows), Stages 1-3."""
-    small_null = lambda *x: gt.rank_null(19, np.array(x[1]), x[2], n_orders=100, seed=1)  # noqa: E731
+
+    def small_null(*x):
+        return gt.rank_null(19, np.array(x[1]), x[2], n_orders=100, seed=1, ranking=x[5])
+
     monkeypatch.setattr(stage7, "_null", small_null)
     monkeypatch.setattr(stage8, "_null", small_null)
     c = _cfg(_dataset(tmp_path, cfg_pilot), analysis_minutes=4)

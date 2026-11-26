@@ -214,3 +214,22 @@ persistent_laplacian_pairs:
     the rank filtration is summarised (smallest positive eigenvalue, nullity). Empty list = off.
   options: ["free-form list of [a, b] with 0 < a <= b <= 1"]
   proposed: [[0.3, 0.4], [0.4, 0.5]]
+
+edge_ranking:
+  stage: 4
+  description: >
+    Pipeline v2: what the rank (edge-density) filtration ranks in Stages 7-8. raw = the dwPLI^2
+    values; node_residual = their normal scores minus the best fit of a_i + a_j (one level per
+    electrode), each against its own random-order null (exact for any noise distribution).
+    Uneven electrode strength alone makes the raw-ranking Betti-1 excess negative (threshold-like
+    graphs have few loops): -0.7 when electrode levels explain 20 % of edge variance, -2.3 when
+    they dominate; node_residual stays at 0 (toy, 200 windows per case). On planted 4-electrode
+    loops node_residual also found more bars above the null (0.16 vs 0.07 per window; 0.31 vs
+    0.01 with electrode effects). Cost: the normal-score step compresses strong edges, so small
+    loops are found less often than by residuals of the raw values (0.41), whose null is wrong for
+    skewed dwPLI^2 noise. Stage 7 stores both rankings (`_rawrank` / `_noderes` readouts) and
+    `node_r2` / `node_sd`, so the pilot decides outcome-blind from pilot/electrode_strength.py:
+    node_r2 against its chance level (0.106 for 19 electrodes) and how strongly the raw-ranking
+    excess tracks node_sd. Stage 10 should confirm the sensitivity on planted structure.
+  options: [raw, node_residual]
+  proposed: node_residual

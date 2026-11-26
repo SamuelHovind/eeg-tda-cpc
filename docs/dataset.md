@@ -168,11 +168,17 @@ What a first run on 6 patients (30 min each) showed:
   under 1 % of edges exceed the surrogate null. The data exercise the code but carry no coupling
   structure, so they cannot show whether the topology readouts work; that is Stage 10's job
   (planted structure).
-- Finding that matters for the real data: Betti-1 excess is negative on this coupling-free data
-  (mean auc_excess_h1 about -0.75). The edge noise has node-additive structure (z_ij ~ a_i + a_j
-  explains a median 20 % of edge variance against 10 % by chance). In a toy check, node effects of
-  that size alone give -0.73. The cause is that ordering edges by a_i + a_j builds threshold-like
-  graphs, which have almost no loops. So the random-edge-order null confounds Betti-1 excess with
-  node-strength heterogeneity (one noisy or strong electrode, regional amplitude differences).
-  That heterogeneity can differ by CPC. Open decision: add a strength-preserving null, or remove
-  the node-additive part before ranking, as primary or as sensitivity.
+- A property of the method that this data exposed: the raw-ranking Betti-1 excess is negative on
+  this coupling-free data (mean auc_excess_h1 about -0.79 over 27 checked patients, all
+  negative). The edge noise has electrode-level structure (z_ij ~ a_i + a_j explains a median
+  20 % of edge variance against 10 % by chance), and in a toy check electrode levels of that size
+  alone give -0.73: ordering edges by a_i + a_j builds threshold-like graphs, which have almost no
+  loops. How large this effect is in the real recordings is unknown (the synthetic generator may
+  have made it); it is plausible there (a bad electrode, regional power, the reference) and could
+  differ by CPC. Response: decision `edge_ranking` (docs/pipeline.md), with both rankings stored
+  and an outcome-blind pilot gate that measures the electrode effect on real data.
+- Also on this data: dwPLI^2 noise is skewed (residual skewness about 1), and the surrogate null
+  flagged about 0.4 % of edges, not the nominal 5 % (possibly the strong zero-lag shared signal);
+  check `frac_edges_above_null` against 5 % on real pilot data before interpreting it.
+- The test set has patients on days 0 and 3 on purpose; since 2026-11-26 Stage 0 excludes them
+  (flow table), so they now test the day filter.

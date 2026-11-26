@@ -6,6 +6,13 @@ Input (see docs/dataset.md):
   <json_file>   {"channels": [{label, physical_dimension, physical_min/max, digital_min/max,
                 sample_count, samples_per_data_record, sampling_rate_hz}, ...]}
 
+Analysis set (decided 2026-11-24): a recording is `analysed` if its days_from_arrest is in
+cohort.analysis_days (days 1-2), it has all 19 scalp channels, and it is not a copy of another file.
+A copy has the same patient, day, layout, length and EDF header start time as an earlier file
+(by file_order); only the header's time of day is read, never the date. Files that match on
+everything but have no readable start time are flagged `possible_duplicate` and kept. A patient is
+`eligible` with at least one analysed recording; Stages 1-3 only ever see analysed recordings.
+
 Output (outcome-linked data is kept in its own table, readable only outside outcome-blind stages):
   recordings.parquet  one row per EDF (schemas.RECORDING_COLUMNS)           outcome-blind
   patients.parquet    one row per patient (schemas.PATIENT_COLUMNS)         outcome-blind
@@ -27,7 +34,9 @@ import pandas as pd
 from eegtda.config import Config
 from eegtda.paths import Paths
 from eegtda.preprocessing.channels import map_channel_names, missing_channels, unit_scale_to_uv
+from eegtda.preprocessing.edf import EdfError, EdfFile
 from eegtda.schemas import OUTCOME_COLUMNS, PATIENT_COLUMNS, RECORDING_COLUMNS
+from eegtda.utils.compat import zip_strict
 from eegtda.utils.logging import get_logger
 from eegtda.utils.outcome_guard import assert_outcome_access_allowed
 
@@ -181,7 +190,7 @@ def layout_features(channels: list[dict[str, Any]], aliases: dict[str, str]) -> 
     labels = [str(c.get("label", "")) for c in channels]
     fs = [float(c.get("sampling_rate_hz", math.nan)) for c in channels]
     counts = [float(c.get("sample_count", math.nan)) for c in channels]
-    durations = [n / f for n, f in zip(counts, fs, strict=True) if f and f > 0 and n == n]
+    durations = [n / f for n, f in zip_strict(counts, fs) if f and f > 0 and n == n]
 
     issue = ""
     try:
@@ -191,7 +200,7 @@ def layout_features(channels: list[dict[str, Any]], aliases: dict[str, str]) -> 
     eeg = [i for i, lab in enumerate(labels) if lab in mapping]
     eeg_fs = {fs[i] for i in eeg}
     units = {str(channels[i].get("physical_dimension", "")).strip() for i in eeg}
-    signature = "|".join(f"{lab}@{f:g}" for lab, f in zip(labels, fs, strict=True))
+    signature = "|".join(f"{lab}@{f:g}" for lab, f in zip_strict(labels, fs))
     return {
         "json_duration_s": max(durations) if durations else math.nan,
         "n_channels": len(channels),
@@ -219,6 +228,70 @@ class _PathResolver:
         if self._index is None:
             self._index = {f.name: f for f in self.root.rglob("*") if f.is_file()}
         return self._index.get(p.name)
+
+
+# --------------------------------------------------------------------------------------------
+# Analysis set: days, duplicates, contiguity
+# --------------------------------------------------------------------------------------------
+def header_start_s(edf_path: str | Path) -> float:
+    """EDF header start time of day in seconds; NaN if the header cannot be read."""
+    try:
+        return float(EdfFile(edf_path).start_time_of_day_s)
+    except (EdfError, OSError, ValueError):
+        return math.nan
+
+
+def mark_analysis_set(
+    rec: pd.DataFrame, analysis_days: list[int]
+) -> tuple[pd.DataFrame, dict[str, int]]:
+    """Add in_analysis_days, duplicate_of, possible_duplicate, gap_from_previous_s and analysed.
+
+    `rec` needs header_start_s, json_duration_s, layout_id, eeg_complete, days_from_arrest and
+    file_order. Duplicates are only looked for among complete-layout files on analysis days (the
+    others are not analysed anyway). Returns the table and counts (no identifiers).
+    """
+    rec = rec.sort_values(["patient_id", "file_order"]).reset_index(drop=True).copy()
+    days = {int(d) for d in analysis_days}
+    rec["in_analysis_days"] = (
+        rec["days_from_arrest"].map(lambda d: d == d and int(d) in days).astype(bool)
+    )
+    candidate = rec["in_analysis_days"] & rec["eeg_complete"].astype(bool)
+    length = rec["json_duration_s"].round(3)
+    key = ["patient_id", "days_from_arrest", "layout_id", "_length"]
+    work = rec.assign(_length=length)
+
+    rec["duplicate_of"] = ""
+    known = candidate & rec["header_start_s"].notna()
+    for _, grp in work[known].groupby(key + ["header_start_s"], sort=False):
+        if len(grp) > 1:
+            first = str(grp["recording_id"].iloc[0])  # rows are in file_order
+            rec.loc[grp.index[1:], "duplicate_of"] = first
+    same = work[candidate].groupby(key)["recording_id"].transform("size") > 1
+    unknown_start = rec.loc[candidate, "header_start_s"].isna()
+    rec["possible_duplicate"] = False
+    rec.loc[same[same & unknown_start].index, "possible_duplicate"] = True
+
+    rec["analysed"] = candidate & (rec["duplicate_of"] == "")
+    rec["gap_from_previous_s"] = math.nan
+    an = rec[rec["analysed"]]
+    for _, grp in an.groupby("patient_id", sort=False):
+        prev = None
+        for idx, row in grp.iterrows():
+            if prev is not None and row["days_from_arrest"] == prev["days_from_arrest"]:
+                end = prev["header_start_s"] + prev["edf_duration_s"]
+                rec.loc[idx, "gap_from_previous_s"] = row["header_start_s"] - end
+            prev = row
+    counts = {
+        "n_recordings_outside_analysis_days": int((~rec["in_analysis_days"]).sum()),
+        "n_recordings_incomplete_on_analysis_days": int(
+            (rec["in_analysis_days"] & ~rec["eeg_complete"].astype(bool)).sum()
+        ),
+        "n_duplicate_copies_dropped": int((rec["duplicate_of"] != "").sum()),
+        "n_possible_duplicates_kept": int(rec["possible_duplicate"].sum()),
+        "n_recordings_without_header_time": int(rec["header_start_s"].isna().sum()),
+        "n_recordings_analysed": int(rec["analysed"].sum()),
+    }
+    return rec, counts
 
 
 # --------------------------------------------------------------------------------------------
@@ -260,6 +333,7 @@ def build_patient_tables(cfg: Config) -> dict[str, int]:
                 "days_from_arrest": r.days_from_arrest,
                 "edf_duration_s": r.edf_duration_s,
                 "recording_duration_s": r.recording_duration_s,
+                "header_start_s": header_start_s(edf),
                 **feats,
             }
         )
@@ -271,13 +345,17 @@ def build_patient_tables(cfg: Config) -> dict[str, int]:
 
     recordings = pd.DataFrame(rows)
     recordings["edf_duration_s"] = recordings["edf_duration_s"].fillna(recordings["json_duration_s"])
+    recordings, set_counts = mark_analysis_set(recordings, cfg.cohort.analysis_days)
     recordings = recordings[list(RECORDING_COLUMNS)].sort_values(["patient_id", "file_order"]).reset_index(drop=True)
     g = recordings.groupby("patient_id")
+    analysed = recordings[recordings["analysed"]].groupby("patient_id")
     sex = meta.groupby("patient_key")["sex"].first()
     patients = pd.DataFrame(
         {
             "sex": sex,
             "n_recordings": g.size(),
+            "n_analysed_recordings": analysed.size(),
+            "analysed_h": analysed["edf_duration_s"].sum() / 3600.0,
             "first_day_from_arrest": g["days_from_arrest"].min(),
             "last_day_from_arrest": g["days_from_arrest"].max(),
             "total_edf_h": g["edf_duration_s"].sum() / 3600.0,
@@ -285,6 +363,9 @@ def build_patient_tables(cfg: Config) -> dict[str, int]:
         }
     )
     patients.index.name = "patient_id"
+    patients["n_analysed_recordings"] = patients["n_analysed_recordings"].fillna(0).astype(int)
+    patients["analysed_h"] = patients["analysed_h"].fillna(0.0)
+    patients["eligible"] = patients["n_analysed_recordings"] > 0
     patients = patients.reset_index()[list(PATIENT_COLUMNS)]
     outcomes = (
         meta.groupby("patient_key")["cpc"].first().rename_axis("patient_id").reset_index()[list(OUTCOME_COLUMNS)]
@@ -306,6 +387,8 @@ def build_patient_tables(cfg: Config) -> dict[str, int]:
         "n_repeated_edf_sequence": n_dup_seq,
         "n_order_ambiguous": int(recordings["order_ambiguous"].sum()),
         **dup_counts,
+        **set_counts,
+        "n_patients_eligible": int(patients["eligible"].sum()),
     }
     log.info("Stage 0 ingestion: %s", summary)
     return summary

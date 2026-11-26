@@ -35,6 +35,9 @@ dataset:
   non_eeg_labels: [ekg, emg1, emg2, emg3, a1, a2, mk]
 
 cohort:
+  analysis_days: [1, 2]      # days_from_arrest analysed (day 0 = arrest date; days 1-2 hold the
+                             # 24-48 h epoch; decided 2026-11-24, docs/dataset.md). Stage 0 marks
+                             # the rest, Stage 1 skips them, the flow table counts them by CPC.
   comatose_at_h: 24          # inclusion: comatose at 24 h post-ROSC
   epoch_start_h: 24          # primary epoch (hours since ROSC). NOTE: metadata.csv only has
   epoch_end_h: 48            # days_from_arrest (day resolution); see docs/dataset.md

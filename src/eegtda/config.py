@@ -7,7 +7,7 @@ import typing
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, TypeVar
+from typing import Any, Optional, TypeVar
 
 import yaml
 
@@ -36,7 +36,7 @@ class PathsCfg:
 
 @dataclass(frozen=True)
 class DatasetCfg:
-    metadata_csv: str | None
+    metadata_csv: Optional[str]  # noqa: UP045 (_build evaluates hints; "X | None" fails on 3.9)
     columns: dict[str, str]
     channel_aliases: dict[str, str]
     non_eeg_labels: list[str]
@@ -55,6 +55,7 @@ class PilotSelectionCfg:
 
 @dataclass(frozen=True)
 class CohortCfg:
+    analysis_days: list[int]  # days_from_arrest values that are analysed (decided: days 1-2)
     comatose_at_h: float
     epoch_start_h: float
     epoch_end_h: float
@@ -109,7 +110,7 @@ class ConnectivityCfg:
 
 @dataclass(frozen=True)
 class PilotCfg:
-    reliability_ratio_floor: float | None
+    reliability_ratio_floor: Optional[float]  # noqa: UP045
     candidate_window_lengths_s: list[int]
     candidate_references: list[str]
 

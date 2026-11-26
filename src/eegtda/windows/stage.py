@@ -102,7 +102,7 @@ def run(cfg: Config, patient_id: str | None = None) -> None:
     paths = Paths.from_config(cfg)
     columns = list(window_columns(_bands(cfg)))
     rec = index_recordings(cfg)
-    rec = rec[rec["patient_id"] == patient_id].sort_values("file_order")
+    rec = rec[(rec["patient_id"] == patient_id) & rec["analysed"]].sort_values("file_order")
     tables, missing = [], 0
     for row in rec.itertuples(index=False):
         if not paths.harmonized(str(row.recording_id)).exists():

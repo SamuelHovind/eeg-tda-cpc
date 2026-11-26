@@ -151,6 +151,7 @@ def test_module_is_numpy_only():
         "__future__",
         "dataclasses",
         "functools",
+        "statistics",
         "typing",
         "numpy",
         "eegtda.topology.landscapes",
@@ -175,7 +176,9 @@ def _write_conn(cfg_pilot, pid, n_windows, n_usable, rng):
 
 def test_stage7_writes_topology_with_altband_and_noise(cfg_pilot, monkeypatch):
     monkeypatch.setattr(
-        stage7, "_null", lambda *a: gt.rank_null(19, np.array(a[1]), a[2], n_orders=200, seed=1)
+        stage7,
+        "_null",
+        lambda *a: gt.rank_null(19, np.array(a[1]), a[2], n_orders=200, seed=1, ranking=a[5]),
     )
     paths = _write_conn(cfg_pilot, "P1", 14, 12, np.random.default_rng(2))
     stage7.run(cfg_pilot, "P1")
@@ -197,7 +200,9 @@ def test_stage7_writes_topology_with_altband_and_noise(cfg_pilot, monkeypatch):
 
 def test_stage7_excludes_patients_with_too_few_windows(cfg_pilot, monkeypatch):
     monkeypatch.setattr(
-        stage7, "_null", lambda *a: gt.rank_null(19, np.array(a[1]), a[2], n_orders=50, seed=1)
+        stage7,
+        "_null",
+        lambda *a: gt.rank_null(19, np.array(a[1]), a[2], n_orders=50, seed=1, ranking=a[5]),
     )
     paths = _write_conn(cfg_pilot, "P2", 14, 7, np.random.default_rng(3))
     stage7.run(cfg_pilot, "P2")

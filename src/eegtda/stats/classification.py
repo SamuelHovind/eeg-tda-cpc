@@ -51,6 +51,7 @@ from sklearn.preprocessing import StandardScaler
 from sklearn.svm import SVC, LinearSVC
 
 from eegtda.config import ClassificationCfg
+from eegtda.utils.compat import zip_strict
 
 FEATURE_SETS = ("benchmarks", "topology", "combined")
 MODELS = ("logistic", "linear_svm", "rbf_svm")
@@ -361,7 +362,7 @@ def leave_one_layout_out(
             for i, (tr, te) in enumerate(folds)
         )
         pooled_y, pooled_s = [], []
-        for (test, score), (_, te) in zip(done, folds, strict=True):
+        for (test, score), (_, te) in zip_strict(done, folds):
             pooled_y.append(y[test])
             pooled_s.append(score)
             res["per_layout"].setdefault(str(groups[te[0]]), {})[w] = float(roc_auc_score(y[test], score))
