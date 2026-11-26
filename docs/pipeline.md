@@ -173,9 +173,13 @@ selected windows, Brain Connectivity Toolbox conventions; weights = clip(dwPLI^2
 or below 0 have no edge:
 - `bm_clustering`: weighted clustering coefficient (Onnela et al. 2005), weights normalised by the
   window's largest weight, mean over electrodes;
-- `bm_path_length`: characteristic path length, edge length 1/w, mean over pairs with a finite
-  path (Floyd-Warshall). Length 1 - w was rejected: it makes every shortest path the direct edge,
-  so the path length would equal 1 - mean dwPLI^2 exactly.
+- `bm_log_path_length`: log of the characteristic path length, edge length 1/w, mean over pairs
+  with a finite path (Floyd-Warshall), averaged over windows. Length 1 - w was rejected: it makes
+  every shortest path the direct edge, so the path length would equal 1 - mean dwPLI^2 exactly.
+  On the log scale (2026-11-26): path length scales as 1/coupling, so its raw values and their
+  window-to-window SD grow mechanically as coupling weakens, and near-zero weights give a long
+  right tail (66-196 across patients on the coupling-free npz test data). The log makes the
+  coupling level an additive offset and its SD a relative, scale-free variability.
 
 - `bm_efficiency`: global efficiency (Latora & Marchiori; BCT efficiency_wei), mean of 1 / shortest
   path length over ordered pairs, a pair without a path adding 0;
@@ -209,7 +213,7 @@ selection in Stage 0.
 Window-to-window variability on the variability-scale windows (decision `variability_window_s`,
 30 s proposed, 60 s alternative): analysis_minutes x 60 / variability_window_s usable windows per
 patient, seeded; fewer gives an `.excluded.json`. Per window, on the full estimate and both split
-halves, the area under the excess Betti-1 curve and the characteristic path length (1/w). Per
+halves, the area under the excess Betti-1 curve and the log characteristic path length (1/w). Per
 readout: `sd_raw_` (SD across windows), `noise_var_` (mean (half1 - half2)^2 / 4) and `sd_`
 = sqrt(max(sd_raw^2 - noise_var, 0)), the noise-corrected SD. Decision `analysis_minutes`
 (8 or 16) replaces `n_windows_per_patient` in Stage 7 too, so both stages cover the same number

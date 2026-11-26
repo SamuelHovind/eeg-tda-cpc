@@ -35,7 +35,7 @@ from eegtda.utils.logging import get_logger
 from eegtda.utils.seeds import make_rng
 from eegtda.windows.windowing import windows_for_minutes
 
-log = get_logger(__name__)
+log = get_logger("topology.stage")
 
 
 @lru_cache(maxsize=4)

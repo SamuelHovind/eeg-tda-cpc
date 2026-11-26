@@ -7,7 +7,7 @@ taken (seeded random subset, independent of Stage 7's choice); a patient with fe
 only `<file>.excluded.json` with counts. Readouts and the noise correction: temporal/variability.py.
 
 Output `Paths.temporal(pid)` (.parquet), one row: patient_id, n_windows, window_s, and per readout
-(auc_excess_h1, path_length) `sd_`, `sd_raw_`, `noise_var_`. The v1 recurrence and
+(auc_excess_h1, log_path_length) `sd_`, `sd_raw_`, `noise_var_`. The v1 recurrence and
 autocorrelation stubs (temporal/recurrence.py, temporal/autocorrelation.py) are retired.
 """
 

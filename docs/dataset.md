@@ -132,3 +132,47 @@ Open decisions this raises (Stage 1/2 are blocked on the first two):
   whether they differ from the 20-minute majority decides whether results on them can be carried
   over to the cohort. Recording length is probably outcome-dependent, so read it as a comparability
   check, not as an effect.
+
+## Development test data (npz, not the study data)
+
+`EEG-250Hz_v1.0` (from an earlier project, kept outside the repo) is used only to build and debug
+the pipeline end to end. It is converted to the VIKING layout, so nothing in `src/` reads npz:
+
+```bash
+python scripts/npz_to_viking_layout.py <...>/EEG-250Hz_train/train <...>/EEG-250Hz_valid/valid \
+    --out <folder outside the repo> --max-minutes 30 --write-config configs/local_npz.yaml
+eegtda run 0 --config configs/local_npz.yaml
+eegtda run 1 --config configs/local_npz.yaml --allow-proposed      # then 2, 3, 7, 8, 9
+```
+
+- Source: 225 recordings (200 train, 25 valid), 30-84 min each, 250 Hz, 38 channels in volts
+  (19 scalp + Oz referential, 18 bipolar), sex and age, seizure events.
+- Written: 19 scalp channels + Oz (an extra the pipeline must ignore), uV, 16-bit EDF, 1 s records,
+  sidecar JSON from the written header, `metadata.csv` with the real headers (no
+  `adf_duration_seconds`, as in the real file) plus `dev_*` columns the pipeline ignores. About
+  30 % of patients get T7/T8/P7/P8 labels so the alias mapping is exercised;
+  `--files-per-patient 2` cuts recordings into consecutive EDFs.
+- Synthetic, seeded, independent of the signal: `cpc_discharge` (a post-arrest-like mix, ~2 %
+  blank), `days_from_arrest` (mostly 1-2, a few 0 or 3), header start time. CPC differences on this
+  data are false positives by construction; it can serve as a null check for Stage 11, never as a
+  result.
+- `configs/local_npz.yaml` (git-ignored) sends all outputs to `*/npz_test/` folders, so they never
+  mix with real-data runs and the Stage 0 split lock is separate.
+
+What a first run on 6 patients (30 min each) showed:
+
+- Stages 0-3 and 7-9 run unchanged; 250 Hz resamples to 128 Hz by the 64/125 polyphase filter.
+- The signals are low-amplitude (about 5 uV) and continuous: every window is "continuous", no
+  suppression.
+- There is essentially no lagged phase coupling: mean dwPLI^2 is about 0.001 in theta-alpha, and
+  under 1 % of edges exceed the surrogate null. The data exercise the code but carry no coupling
+  structure, so they cannot show whether the topology readouts work; that is Stage 10's job
+  (planted structure).
+- Finding that matters for the real data: Betti-1 excess is negative on this coupling-free data
+  (mean auc_excess_h1 about -0.75). The edge noise has node-additive structure (z_ij ~ a_i + a_j
+  explains a median 20 % of edge variance against 10 % by chance). In a toy check, node effects of
+  that size alone give -0.73. The cause is that ordering edges by a_i + a_j builds threshold-like
+  graphs, which have almost no loops. So the random-edge-order null confounds Betti-1 excess with
+  node-strength heterogeneity (one noisy or strong electrode, regional amplitude differences).
+  That heterogeneity can differ by CPC. Open decision: add a strength-preserving null, or remove
+  the node-additive part before ranking, as primary or as sensitivity.

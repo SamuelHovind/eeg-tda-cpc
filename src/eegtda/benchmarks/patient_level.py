@@ -37,7 +37,9 @@ Connectivity comparators (primary band; definitions in benchmarks/graph_measures
     bm_mean_dwpli      mean dwPLI^2 over the 171 edges, as estimated (not clipped: the debiased
                        estimator is unbiased around 0, clipping would push the mean up)
     bm_clustering      weighted clustering coefficient (Onnela, BCT convention)
-    bm_path_length     characteristic path length, edge length 1 / dwPLI^2
+    bm_log_path_length mean over windows of log(characteristic path length), edge length
+                       1 / dwPLI^2 (log: path length scales as 1/coupling and is right-skewed
+                       when weights are near 0; see graph_measures.log_path_length)
     bm_efficiency      global efficiency, edge length 1 / dwPLI^2
 """
 
@@ -63,7 +65,7 @@ NUISANCE_COLUMNS: tuple[str, ...] = (
 GRAPH_COLUMNS: tuple[str, ...] = (
     "bm_mean_dwpli",
     "bm_clustering",
-    "bm_path_length",
+    "bm_log_path_length",
     "bm_efficiency",
 )
 
@@ -179,6 +181,11 @@ def window_table_benchmarks(
     return out
 
 
+def _nanmean(values: list[float]) -> float:
+    v = np.asarray(values, dtype=float)
+    return float(np.nanmean(v)) if np.isfinite(v).any() else float("nan")
+
+
 def graph_benchmarks(inp: PatientInputs) -> dict[str, float]:
     """Mean over the selected windows of mean dwPLI^2 and the window graph measures (primary band)."""
     z = inp.connectivity[f"z_{inp.primary_band}"][_selected_rows(inp)]
@@ -186,7 +193,7 @@ def graph_benchmarks(inp: PatientInputs) -> dict[str, float]:
     return {
         "bm_mean_dwpli": float(z.mean()),
         "bm_clustering": float(np.mean([p["clustering"] for p in per])),
-        "bm_path_length": float(np.nanmean([p["path_length"] for p in per])),
+        "bm_log_path_length": _nanmean([p["log_path_length"] for p in per]),
         "bm_efficiency": float(np.mean([p["efficiency"] for p in per])),
     }
 

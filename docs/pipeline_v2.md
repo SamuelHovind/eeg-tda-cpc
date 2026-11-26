@@ -137,7 +137,9 @@ dissimilarities directly.
   analysis_minutes x 60 / variability_window_s of them per patient (seeded random subset of the
   usable ones).
 - Per window, on the full estimate and its split halves: area under the excess Betti-1 curve
-  (Stage 7 readout) and characteristic path length (Stage 9 comparator; the Kustermann measure).
+  (Stage 7 readout) and log characteristic path length (Stage 9 comparator; Kustermann et al.
+  use the variance of the raw path length, which grows as 1/coupling^2, so the log is used:
+  its SD is a relative variability that does not depend on the coupling level).
 - Per readout, the noise-corrected SD: sqrt(max(observed variance - mean (half1 - half2)^2 / 4, 0)).
   The raw SD and the noise variance are kept for the pilot checks and as a sensitivity.
 - No time ordering (lags, autocorrelation): most recordings are too short for it.
@@ -151,7 +153,7 @@ studies, computed on exactly the windows Stage 7 used (`selected_window_id`), an
   spectral entropy;
 - connectivity level: mean dwPLI^2 (primary band, as estimated, not clipped);
 - graph measures (weighted, Brain Connectivity Toolbox conventions): clustering coefficient
-  (Onnela) and characteristic path length with edge length 1 / dwPLI^2 (the measures of
+  (Onnela) and log characteristic path length with edge length 1 / dwPLI^2 (the measures of
   Kustermann et al. 2020; its window-to-window variance is Stage 8), and global efficiency with the
   same edge length (Carrasco-Gomez et al. 2021; added 2026-11-26). Edge length 1 - dwPLI^2 was
   dropped (2026-11-26): at realistic dwPLI^2 every shortest path is then the direct edge and the
@@ -226,7 +228,7 @@ Nuisance covariates on the Stage 7 windows (`nu_recorded_min`, `nu_frac_unusable
 `nu_edge_noise_sd`, `nu_day`), exclusion markers that follow Stage 7, and the `collect` step
 writing the cohort table. Comparators, all built: `bm_amplitude`, `bm_suppression`,
 `bm_rel_theta_alpha`, `bm_rel_delta` (window table), `bm_mean_dwpli`, `bm_clustering`,
-`bm_path_length`, `bm_efficiency` (benchmarks/graph_measures.py, numpy only, clustering and path
+`bm_log_path_length` (log scale since 2026-11-26), `bm_efficiency` (benchmarks/graph_measures.py, numpy only, clustering and path
 length identical to networkx in tests), `bm_spectral_entropy` (Stage 3, added 2026-11-26). Stage 11
 now reads the table: `bm_` columns are comparators, `nu_` columns adjust only when named in
 `covariate_set` (proposed: sex + the four nuisance covariates), incomplete rows are dropped and

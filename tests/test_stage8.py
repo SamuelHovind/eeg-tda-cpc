@@ -111,3 +111,23 @@ def test_stage7_and_stage8_share_the_minutes(through_stage3):
         n7 = int(t["n_windows"])
     n8 = int(pd.read_parquet(paths.temporal("P1"))["n_windows"].iloc[0])
     assert n7 * 60 == n8 * 30 == 4 * 60  # both cover 4 usable minutes
+
+
+def test_log_path_length_variability_does_not_depend_on_the_coupling_level():
+    """Same window-to-window pattern at two coupling levels: on the raw scale the SD of the path
+    length grows as 1/c, on the log scale it is identical (the reason for using the log)."""
+    from eegtda.benchmarks import graph_measures as gm
+
+    rng = np.random.default_rng(5)
+    iu = np.triu_indices(19, 1)
+    base = rng.uniform(0.1, 0.5, iu[0].size)
+    windows = [base * rng.uniform(0.7, 1.3) * rng.uniform(0.9, 1.1, base.size) for _ in range(16)]
+    sds = {}
+    for c in (1.0, 0.05):
+        vals = np.array([gm.window_graph_measures(c * z) for z in windows], dtype=object)
+        raw = np.array([v["path_length"] for v in vals])
+        log = np.array([v["log_path_length"] for v in vals])
+        sds[c] = (np.std(raw, ddof=1), np.std(log, ddof=1))
+    assert sds[0.05][0] == pytest.approx(sds[1.0][0] / 0.05)
+    assert sds[0.05][1] == pytest.approx(sds[1.0][1])
+    assert "log_path_length" in tv.READOUTS and "path_length" not in tv.READOUTS
