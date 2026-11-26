@@ -138,13 +138,21 @@ dissimilarities directly.
   benchmark), corrected for estimation noise: true variance ~ observed variance - mean noise
   variance, with noise variance of a full-window feature ~ Var(half1 - half2) / 4.
 
-## Stage 9: classical benchmarks (same windows)
+## Stage 9: classical benchmarks (same windows) - kept deliberately short
 
-Mean dwPLI^2; node strength mean/SD; weighted clustering; characteristic path length and its
-variance; global efficiency; modularity; MST weights; Fiedler value; band powers and relative
-power; alpha/delta ratio; spectral entropy; amplitude; suppression fraction; burst-suppression ratio.
-Nuisance covariates: day (1 or 2), recording minutes, artifact fraction, sampling-rate class, sex,
-estimated noise level.
+TDA is the main analysis; the benchmarks are the standard measures of comparable post-arrest EEG
+studies, computed on exactly the windows Stage 7 used (`selected_window_id`), and nothing more:
+
+- quantitative EEG: amplitude, suppression fraction, relative delta and theta-alpha power;
+- connectivity level: mean dwPLI^2 (primary band);
+- graph measures (weighted, distance 1 - dwPLI^2): clustering coefficient and characteristic
+  path length (the measures of Kustermann et al. 2020; its window-to-window variance is Stage 8).
+
+Nuisance covariates, for adjustment and the pilot checks only: recorded minutes, share of unusable
+windows, edge noise from the split halves, day (1 or 2). The background class from Stage 2 is used
+only for the continuous-background sensitivity. Not included (decided 2026-11-26): density-
+normalised graph measures, modularity, Fiedler value, MST, spectral entropy, a benchmark-set
+decision; the short fixed list is itself the pre-registration.
 
 ## Stages 4-5: outcome-blind pilot gates (lock before outcome)
 
@@ -202,6 +210,12 @@ apart, pooled 95th percentile, `frac_edges_above_null`), and window benchmarks (
 power, mean dwPLI^2, n_used). Writes the Stage 7 contract plus `_var` arrays for Stage 8. On
 synthetic data: uncoupled pink noise gives about 5 % of edges above the null; a planted lagged
 alpha source in 6 channels is found in every window. Details in docs/pipeline.md.
+
+## Stage 9 as built so far (2026-11-26)
+
+Nuisance covariates on the Stage 7 windows (`nu_recorded_min`, `nu_frac_unusable`,
+`nu_edge_noise_sd`, `nu_day`), exclusion markers that follow Stage 7, and the `collect` step
+writing the cohort table. The classical comparators (`bm_`) follow one at a time.
 
 ## Stage 7 as built (2026-11-24)
 

@@ -144,9 +144,9 @@ STAGES: tuple[Stage, ...] = (
         "patient_benchmarks",
         "phase1_discovery",
         "eegtda.benchmarks.stage",
-        "Background fractions, suppression, band power, mean dwPLI, spread, effective dimension, reliability.",
+        "v2: nuisance covariates and classical benchmarks on the windows Stage 7 used.",
         per_patient=True,
-        requires=("window_length_s", "band"),
+        requires=("band",),
     ),
     Stage(
         10,

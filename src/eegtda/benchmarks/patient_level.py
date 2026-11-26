@@ -1,41 +1,130 @@
-"""Patient-level benchmarks. Location and spread are NOT topology and are measured explicitly:
-VR is translation-invariant (mean connectivity invisible) and H0 is largely predictable from
-spread and effective dimension (R^2 ~ 0.97 in simulation)."""
+"""Stage 9 (pipeline v2): one row per patient of classical benchmarks and nuisance covariates.
+
+Everything is computed on exactly the windows Stage 7 used (`selected_window_id` in the topology
+file), so topology and benchmarks describe the same data. A patient Stage 7 excluded (too few
+usable windows) is excluded here too. The list is deliberately short (docs/pipeline_v2.md):
+TDA is the main analysis, the benchmarks are the standard comparators of similar studies.
+
+Column prefixes:
+    nu_  nuisance covariates: ways the data can mislead (recording length, artifacts, estimation
+         noise, timing). They adjust the models and feed the pilot checks; they are not
+         comparators.
+    bm_  classical comparators (added one at a time; not yet implemented).
+
+Nuisance covariates (all outcome-blind):
+    nu_recorded_min    recorded minutes of the patient's windowed recordings (sidecar sample
+                       counts / rate; the EDF header duration if the sidecar has none)
+    nu_frac_unusable   share of the patient's primary-scale windows NOT usable in the primary band
+                       (artifact burden; recordings that Stage 1 did not harmonize are not counted)
+    nu_edge_noise_sd   estimation noise of one edge in one selected window, in dwPLI^2 units:
+                       sqrt(mean over selected windows and edges of (half1 - half2)^2 / 4)
+                       (each half has half the sub-epochs; approximate, and slightly low because
+                       the halves share samples at 50 % sub-epoch overlap)
+    nu_day             mean days_from_arrest of the selected windows
+"""
 
 from __future__ import annotations
+
+import json
+from dataclasses import dataclass
 
 import numpy as np
 import pandas as pd
 
 from eegtda.config import Config
+from eegtda.paths import Paths
+
+NUISANCE_COLUMNS: tuple[str, ...] = (
+    "nu_recorded_min",
+    "nu_frac_unusable",
+    "nu_edge_noise_sd",
+    "nu_day",
+)
 
 
-def background_time_fractions(window_table: pd.DataFrame) -> dict[str, float]:
-    """Fraction of valid time per background class (continuous/discontinuous/burst-suppression/suppressed)."""
-    raise NotImplementedError("Stage 9")
+@dataclass(frozen=True)
+class PatientInputs:
+    patient_id: str
+    primary_band: str
+    windows: pd.DataFrame  # the full Stage 2/3 window table of the patient
+    selected: pd.DataFrame  # the rows Stage 7 used, in window_id order
+    connectivity: dict[str, np.ndarray]  # Stage 3 arrays
+    recordings: pd.DataFrame  # the patient's rows of the Stage 0 recordings table
 
 
-def spread_trace(z: np.ndarray) -> float:
-    """trace of the covariance."""
-    raise NotImplementedError("Stage 9")
+def load_inputs(cfg: Config, patient_id: str) -> PatientInputs | None:
+    """Inputs for one patient, or None if Stage 7 excluded the patient."""
+    paths = Paths.from_config(cfg)
+    topo = paths.topology(patient_id)
+    if not topo.exists():
+        if topo.with_suffix(".excluded.json").exists():
+            return None
+        raise FileNotFoundError(
+            f"Stage 7 output missing for {patient_id}: run Stage 7 first ({topo})"
+        )
+    with np.load(topo) as npz:
+        selected_ids = np.asarray(npz["selected_window_id"], dtype=np.int64)
+    windows = pd.read_parquet(paths.windows(patient_id))
+    with np.load(paths.connectivity(patient_id)) as npz:
+        conn = {k: npz[k] for k in npz.files}
+    sel = windows[windows["window_id"].isin(selected_ids)].sort_values("window_id")
+    if len(sel) != selected_ids.size or not (sel["scale"] == "primary").all():
+        raise ValueError(
+            f"{patient_id}: Stage 7 selected windows that are not primary windows of the table"
+        )
+    rec = pd.read_parquet(paths.recordings_table)
+    rec = rec[rec["patient_id"] == patient_id]
+    band = str(cfg.decisions.get("band"))
+    return PatientInputs(patient_id, band, windows, sel.reset_index(drop=True), conn, rec)
 
 
-def participation_ratio(z: np.ndarray) -> float:
-    """Effective dimension: (sum lambda)^2 / sum lambda^2 over covariance eigenvalues."""
-    raise NotImplementedError("Stage 9")
+def _selected_rows(inp: PatientInputs) -> np.ndarray:
+    """Positions of the selected windows in the Stage 3 primary-scale arrays."""
+    ids = inp.connectivity["window_id"]
+    pos = {int(w): i for i, w in enumerate(ids)}
+    return np.array([pos[int(w)] for w in inp.selected["window_id"]], dtype=np.int64)
 
 
-def mean_nn_distance(z: np.ndarray) -> float:
-    raise NotImplementedError("Stage 9")
+def edge_noise_sd(halves: np.ndarray) -> float:
+    """sqrt(mean of (half1 - half2)^2 / 4) over windows and edges; halves (n_windows, 2, n_edges)."""
+    h = np.asarray(halves, dtype=float)
+    if h.ndim != 3 or h.shape[1] != 2:
+        raise ValueError(f"halves must be (n_windows, 2, n_edges), got {h.shape}")
+    if not np.isfinite(h).all():
+        raise ValueError("halves of the selected windows must be finite")
+    return float(np.sqrt(np.mean((h[:, 0] - h[:, 1]) ** 2) / 4.0))
 
 
-def raw_h0_summary(z: np.ndarray) -> float:
-    """Total H0 persistence = MST weight on the raw cloud."""
-    raise NotImplementedError("Stage 9")
+def recorded_minutes(recordings: pd.DataFrame, recording_ids: set[str]) -> float:
+    rec = recordings[recordings["recording_id"].astype(str).isin(recording_ids)]
+    dur = (
+        rec["json_duration_s"]
+        .astype(float)
+        .where(rec["json_duration_s"].notna(), rec["edf_duration_s"])
+    )
+    return float(dur.astype(float).sum() / 60.0)
 
 
-def build_patient_benchmarks(cfg: Config, patient_id: str) -> pd.DataFrame:
-    """One row: time fractions per background class, suppression ratio, band power, mean dwPLI,
-    spread, participation ratio, mean NN distance, raw H0 summary, reliability index,
-    autocorrelation time."""
-    raise NotImplementedError("Stage 9")
+def nuisance_covariates(inp: PatientInputs) -> dict[str, float]:
+    prim = inp.windows[inp.windows["scale"] == "primary"]
+    usable = prim[f"usable_{inp.primary_band}"].astype(bool)
+    halves = inp.connectivity[f"z_{inp.primary_band}_halves"][_selected_rows(inp)]
+    return {
+        "nu_recorded_min": recorded_minutes(
+            inp.recordings, set(inp.windows["recording_id"].astype(str))
+        ),
+        "nu_frac_unusable": float(1.0 - usable.mean()) if len(prim) else float("nan"),
+        "nu_edge_noise_sd": edge_noise_sd(halves),
+        "nu_day": float(inp.selected["days_from_arrest"].astype(float).mean()),
+    }
+
+
+def build_patient_benchmarks(cfg: Config, patient_id: str) -> pd.DataFrame | dict:
+    """One-row frame (patient_id + nu_* [+ bm_*]), or {'excluded': ...} if Stage 7 excluded the patient."""
+    inp = load_inputs(cfg, patient_id)
+    if inp is None:
+        marker = Paths.from_config(cfg).topology(patient_id).with_suffix(".excluded.json")
+        return {"excluded": json.loads(marker.read_text(encoding="utf-8"))}
+    row: dict[str, float | str] = {"patient_id": patient_id}
+    row.update(nuisance_covariates(inp))
+    return pd.DataFrame([row])
