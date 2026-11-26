@@ -9,7 +9,7 @@ Column prefixes:
     nu_  nuisance covariates: ways the data can mislead (recording length, artifacts, estimation
          noise, timing). They adjust the models and feed the pilot checks; they are not
          comparators.
-    bm_  classical comparators (added one at a time; not yet implemented).
+    bm_  classical comparators (added one at a time).
 
 Nuisance covariates (all outcome-blind):
     nu_recorded_min    recorded minutes of the patient's windowed recordings (sidecar sample
@@ -21,6 +21,11 @@ Nuisance covariates (all outcome-blind):
                        (each half has half the sub-epochs; approximate, and slightly low because
                        the halves share samples at 50 % sub-epoch overlap)
     nu_day             mean days_from_arrest of the selected windows
+
+Classical comparators built so far (primary band, mean over the selected windows; definitions in
+benchmarks/graph_measures.py):
+    bm_clustering      weighted clustering coefficient (Onnela, BCT convention)
+    bm_path_length     characteristic path length, edge length 1 / dwPLI^2
 """
 
 from __future__ import annotations
@@ -31,6 +36,7 @@ from dataclasses import dataclass
 import numpy as np
 import pandas as pd
 
+from eegtda.benchmarks.graph_measures import window_graph_measures
 from eegtda.config import Config
 from eegtda.paths import Paths
 
@@ -40,6 +46,7 @@ NUISANCE_COLUMNS: tuple[str, ...] = (
     "nu_edge_noise_sd",
     "nu_day",
 )
+BENCHMARK_COLUMNS: tuple[str, ...] = ("bm_clustering", "bm_path_length")
 
 
 @dataclass(frozen=True)
@@ -119,6 +126,16 @@ def nuisance_covariates(inp: PatientInputs) -> dict[str, float]:
     }
 
 
+def graph_benchmarks(inp: PatientInputs) -> dict[str, float]:
+    """Mean over the selected windows of the window graph measures (primary band)."""
+    z = inp.connectivity[f"z_{inp.primary_band}"][_selected_rows(inp)]
+    per = [window_graph_measures(row) for row in z]
+    return {
+        "bm_clustering": float(np.mean([p["clustering"] for p in per])),
+        "bm_path_length": float(np.nanmean([p["path_length"] for p in per])),
+    }
+
+
 def build_patient_benchmarks(cfg: Config, patient_id: str) -> pd.DataFrame | dict:
     """One-row frame (patient_id + nu_* [+ bm_*]), or {'excluded': ...} if Stage 7 excluded the patient."""
     inp = load_inputs(cfg, patient_id)
@@ -127,4 +144,5 @@ def build_patient_benchmarks(cfg: Config, patient_id: str) -> pd.DataFrame | dic
         return {"excluded": json.loads(marker.read_text(encoding="utf-8"))}
     row: dict[str, float | str] = {"patient_id": patient_id}
     row.update(nuisance_covariates(inp))
+    row.update(graph_benchmarks(inp))
     return pd.DataFrame([row])

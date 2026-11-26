@@ -145,8 +145,11 @@ studies, computed on exactly the windows Stage 7 used (`selected_window_id`), an
 
 - quantitative EEG: amplitude, suppression fraction, relative delta and theta-alpha power;
 - connectivity level: mean dwPLI^2 (primary band);
-- graph measures (weighted, distance 1 - dwPLI^2): clustering coefficient and characteristic
-  path length (the measures of Kustermann et al. 2020; its window-to-window variance is Stage 8).
+- graph measures (weighted, Brain Connectivity Toolbox conventions): clustering coefficient
+  (Onnela) and characteristic path length with edge length 1 / dwPLI^2 (the measures of
+  Kustermann et al. 2020; its window-to-window variance is Stage 8). Edge length 1 - dwPLI^2 was
+  dropped (2026-11-26): at realistic dwPLI^2 every shortest path is then the direct edge and the
+  path length is exactly 1 - mean dwPLI^2.
 
 Nuisance covariates, for adjustment and the pilot checks only: recorded minutes, share of unusable
 windows, edge noise from the split halves, day (1 or 2). The background class from Stage 2 is used
@@ -215,7 +218,9 @@ alpha source in 6 channels is found in every window. Details in docs/pipeline.md
 
 Nuisance covariates on the Stage 7 windows (`nu_recorded_min`, `nu_frac_unusable`,
 `nu_edge_noise_sd`, `nu_day`), exclusion markers that follow Stage 7, and the `collect` step
-writing the cohort table. The classical comparators (`bm_`) follow one at a time.
+writing the cohort table. Comparators so far: `bm_clustering` and `bm_path_length`
+(benchmarks/graph_measures.py, numpy only, identical to networkx in tests); the rest follow one
+at a time.
 
 ## Stage 7 as built (2026-11-24)
 

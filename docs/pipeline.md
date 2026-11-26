@@ -168,6 +168,15 @@ Built: the nuisance covariates
   halves, sqrt(mean (half1 - half2)^2 / 4) (slightly low: the halves share samples);
 - `nu_day`: mean days since arrest of the selected windows.
 
+Built: graph comparators (`benchmarks/graph_measures.py`, numpy only), primary band, mean over the
+selected windows, Brain Connectivity Toolbox conventions; weights = clip(dwPLI^2, 0, 1), pairs at
+or below 0 have no edge:
+- `bm_clustering`: weighted clustering coefficient (Onnela et al. 2005), weights normalised by the
+  window's largest weight, mean over electrodes;
+- `bm_path_length`: characteristic path length, edge length 1/w, mean over pairs with a finite
+  path (Floyd-Warshall). Length 1 - w was rejected: it makes every shortest path the direct edge,
+  so the path length would equal 1 - mean dwPLI^2 exactly.
+
 Next, one at a time: amplitude, suppression fraction, relative delta and theta-alpha power, mean
-dwPLI^2, clustering coefficient, characteristic path length (and, if agreed, spectral entropy and
-global efficiency). Stage 11 does not yet separate `nu_` from `bm_` columns.
+dwPLI^2 (and, if agreed, spectral entropy and global efficiency). Stage 11 does not yet separate
+`nu_` from `bm_` columns.
