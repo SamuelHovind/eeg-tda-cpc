@@ -16,7 +16,7 @@ outcome guard. "Needs" = decisions that must be locked (or proposed, with `--all
 | 6 | Sample patient clouds | `sampling.stage` | patient | yes | suppressed_windows_in_primary_cloud, sampling_bins, cloud_size, n_subsamples, min_coverage_rule | windows | `processed/clouds/{pid}.npz` |
 | 7 | Within-window graph topology (v2, docs/pipeline_v2.md) | `topology.stage` | patient | yes | band, landscape_grid, landscape_n_levels, n_windows_per_patient, persistent_laplacian_pairs | Stage 3 `z_{band}`, halves, usable | `processed/topology/{pid}.npz` (or `.excluded.json`) |
 | 8 | Temporal endpoint | `temporal.stage` | patient | yes | window_length_s, recurrence_* | Z, windows (original order) | `processed/temporal/{pid}.parquet` |
-| 9 | Patient benchmarks | `benchmarks.stage` | patient | yes | window_length_s, band | Z, windows | `processed/benchmarks/{pid}.parquet` |
+| 9 | Benchmarks and nuisance covariates (v2) | `benchmarks.stage` | patient | yes | band | Stage 7 selected windows, Stage 2/3 window table and arrays, Stage 0 recordings | `processed/benchmarks/{pid}.parquet` (or `.excluded.json`); `collect` -> `processed/benchmarks.parquet` |
 | 10 | Pipeline validation | `validation.stage` | global | yes | - | pilot segments | `results/validation/` |
 | 11 | Statistics (group curves, joint test, incremental value, held-out classification) | `stats.stage:run_discovery` / `run_confirmation` | global | no | outcome_coding, covariate_set, h0_h1_weighting, landscape_n_components (+ all, for confirmation) | topology + benchmarks + temporal tables, outcomes | `results/stats/{discovery,confirmation}/` (see docs/stage11.md) |
 | 12 | Interpretation (quantitative, no human review) | `interpretation.stage` | global | no (Mapper atlas is blind) | - | all | `results/interpretation/` |
@@ -152,3 +152,54 @@ window is unusable: `window_id`, `z_{band}`, `z_{band}_halves`, `usable_{band}`,
 the primary scale (Stage 7 reads these) and the same with `_var` for the variability scale
 (Stage 8). The window table is rewritten with the benchmark columns; rerunning is idempotent.
 Cost about 30-60 ms per 60 s window.
+
+## Stage 9 as built so far (pipeline v2, 2026-11-26)
+
+One row per patient on exactly the windows Stage 7 used (`selected_window_id`); a patient Stage 7
+excluded gets an `.excluded.json` marker instead. `benchmarks.stage.collect` stacks the rows into
+the cohort table `processed/benchmarks.parquet` that Stage 11 reads. Columns are prefixed `nu_`
+(nuisance covariates: adjust models, feed the pilot checks) or `bm_` (classical comparators).
+
+Built: the nuisance covariates
+- `nu_recorded_min`: recorded minutes of the windowed recordings (sidecar sample counts, EDF header
+  duration as fallback);
+- `nu_frac_unusable`: share of the 60 s windows not usable in the primary band;
+- `nu_edge_noise_sd`: estimation noise of one edge in one selected window, from the Stage 3 split
+  halves, sqrt(mean (half1 - half2)^2 / 4) (slightly low: the halves share samples);
+- `nu_day`: mean days since arrest of the selected windows.
+
+Built: graph comparators (`benchmarks/graph_measures.py`, numpy only), primary band, mean over the
+selected windows, Brain Connectivity Toolbox conventions; weights = clip(dwPLI^2, 0, 1), pairs at
+or below 0 have no edge:
+- `bm_clustering`: weighted clustering coefficient (Onnela et al. 2005), weights normalised by the
+  window's largest weight, mean over electrodes;
+- `bm_path_length`: characteristic path length, edge length 1/w, mean over pairs with a finite
+  path (Floyd-Warshall). Length 1 - w was rejected: it makes every shortest path the direct edge,
+  so the path length would equal 1 - mean dwPLI^2 exactly.
+
+- `bm_efficiency`: global efficiency (Latora & Marchiori; BCT efficiency_wei), mean of 1 / shortest
+  path length over ordered pairs, a pair without a path adding 0;
+- `bm_mean_dwpli`: mean dwPLI^2 over the 171 edges as estimated (not clipped, since clipping the
+  debiased estimator would push the mean up), equal to Stage 3's `mean_dwpli_{band}` averaged
+  over the selected windows.
+
+Built: quantitative EEG comparators, from the window table rows of the selected windows:
+- `bm_amplitude`: Stage 3 `amplitude_uv` (median over channels of the SD over the used sub-epochs);
+- `bm_suppression`: Stage 2 `suppression_fraction` (the complement of the background continuity
+  index: under 10 uV for at least 0.5 s);
+- `bm_rel_{band}`: Stage 3 relative band power (of 1-45 Hz), one column per band; a selected window
+  unusable for a secondary band is skipped for that column only.
+
+- `bm_spectral_entropy`: Stage 3 `spectral_entropy`, the normalized Shannon entropy of the 1-45 Hz
+  Hann periodogram of the primary band's used sub-epochs, mean over channels (1 = flat spectrum).
+
+Stage 9 refuses a window table without the Stage 3 benchmark columns (stale Stage 3 output) and
+asks for a Stage 3 rerun.
+
+**Stage 11 reads Stage 9 (2026-11-26).** `load_stats_data` rebuilds the cohort table from the patient
+rows when they exist. `bm_` (and unprefixed) columns are the comparators. `nu_` columns enter only
+when named in the decision `covariate_set`, which now proposes sex plus the four nuisance
+covariates; unnamed ones are listed in `meta["nuisance_unused"]`. Patients without a Stage 9 row or
+with a missing value are dropped and counted (`n_without_benchmarks`, `n_incomplete_benchmarks`).
+Constant columns are already dropped by the models. Still to do outside Stage 9: the day 1-2
+selection in Stage 0.

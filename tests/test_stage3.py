@@ -277,3 +277,18 @@ def test_stage7_runs_on_stage3_output(run3, monkeypatch):
         assert np.isfinite(npz["noise_var_auc_excess_h1"]) and npz[
             "betti_h1_norm_excess"
         ].shape == (1, 101)
+
+
+def test_spectral_entropy_flat_versus_peaked():
+    from eegtda.connectivity.window_benchmarks import spectral_entropy
+
+    rng = np.random.default_rng(6)
+    d = SubEpochDesign(2.0, 0.5)
+    white = rng.normal(0, 10, (19, 60 * FS))
+    t = np.arange(60 * FS) / FS
+    sine = np.tile(20 * np.sin(2 * np.pi * 10 * t), (19, 1)) + rng.normal(0, 0.01, (19, 60 * FS))
+    h_white = spectral_entropy(white, FS, d, np.arange(59))
+    h_sine = spectral_entropy(sine, FS, d, np.arange(59))
+    h_pink = spectral_entropy(10 * _pink(rng, 19, 60 * FS, FS), FS, d, np.arange(59))
+    assert h_white > 0.97 and h_sine < 0.25 and h_sine < h_pink < h_white
+    assert np.isnan(spectral_entropy(np.zeros((19, 60 * FS)), FS, d, np.arange(59)))
