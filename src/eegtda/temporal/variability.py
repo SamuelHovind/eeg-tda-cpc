@@ -1,0 +1,83 @@
+"""Window-to-window variability with the estimation noise removed (Stage 8, pipeline v2). Numpy only.
+
+For each selected variability window (decision `variability_window_s`) two readouts are computed,
+on the full estimate and on its odd / even split halves (Stage 3):
+
+  auc_excess_h1   area under the excess Betti-1 curve of the rank filtration (Stage 7 readout)
+  path_length     characteristic path length, edge length 1 / dwPLI^2 (Stage 9 comparator; its
+                  variance over time is the Kustermann et al. 2020 measure)
+
+The spread across windows mixes real fluctuation with estimation noise, and the noise depends on
+signal quality, so a noisy or suppressed recording would look "more variable" by itself. Per
+readout:
+
+  sd_raw     sample SD across windows
+  noise_var  mean over windows of (half1 - half2)^2 / 4, the estimation-noise variance of one
+             full-window value (each half has half the sub-epochs; approximate for these
+             nonlinear readouts, and slightly low because the halves share samples)
+  sd         sqrt(max(sd_raw^2 - noise_var, 0)), the noise-corrected SD (the readout used)
+
+Windows where a readout is undefined (no connected pair for the path length) are left out of
+that readout only.
+"""
+
+from __future__ import annotations
+
+import numpy as np
+
+from eegtda.benchmarks.graph_measures import characteristic_path_length, weights
+from eegtda.topology.graph_topology import RankNull, window_readouts
+
+READOUTS: tuple[str, ...] = ("auc_excess_h1", "path_length")
+
+
+def window_values(
+    z: np.ndarray, grid: np.ndarray, n_levels: int, null: RankNull
+) -> dict[str, float]:
+    """The two readouts of one window's edge vector."""
+    return {
+        "auc_excess_h1": float(window_readouts(z, grid, n_levels, null)["auc_excess_h1"]),
+        "path_length": characteristic_path_length(weights(z)),
+    }
+
+
+def corrected_sd(values: np.ndarray, halves: np.ndarray) -> dict[str, float]:
+    """sd_raw, noise_var and the noise-corrected sd; values (n,), halves (n, 2)."""
+    v = np.asarray(values, dtype=float)
+    h = np.asarray(halves, dtype=float)
+    if h.shape != (v.size, 2):
+        raise ValueError(f"halves must be ({v.size}, 2), got {h.shape}")
+    ok = np.isfinite(v) & np.isfinite(h).all(axis=1)
+    if ok.sum() < 2:
+        return {"sd_raw": float("nan"), "noise_var": float("nan"), "sd": float("nan")}
+    obs = float(np.var(v[ok], ddof=1))
+    noise = float(np.mean((h[ok, 0] - h[ok, 1]) ** 2) / 4.0)
+    return {
+        "sd_raw": float(np.sqrt(obs)),
+        "noise_var": noise,
+        "sd": float(np.sqrt(max(obs - noise, 0.0))),
+    }
+
+
+def patient_variability(
+    z: np.ndarray, halves: np.ndarray, grid: np.ndarray, n_levels: int, null: RankNull
+) -> dict[str, float]:
+    """Per readout: sd (noise-corrected), sd_raw, noise_var; z (n, E), halves (n, 2, E)."""
+    z = np.asarray(z, dtype=float)
+    halves = np.asarray(halves, dtype=float)
+    if halves.shape != (z.shape[0], 2, z.shape[1]):
+        raise ValueError(
+            f"halves must have shape {(z.shape[0], 2, z.shape[1])}, got {halves.shape}"
+        )
+    full = [window_values(row, grid, n_levels, null) for row in z]
+    h1 = [window_values(h[0], grid, n_levels, null) for h in halves]
+    h2 = [window_values(h[1], grid, n_levels, null) for h in halves]
+    out: dict[str, float] = {}
+    for name in READOUTS:
+        res = corrected_sd(
+            np.array([f[name] for f in full]),
+            np.column_stack([[a[name] for a in h1], [b[name] for b in h2]]),
+        )
+        for k, val in res.items():
+            out[f"{k}_{name}"] = val
+    return out

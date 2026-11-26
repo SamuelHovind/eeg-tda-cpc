@@ -185,9 +185,9 @@ def test_stage7_writes_topology_with_altband_and_noise(cfg_pilot, monkeypatch):
             curve_key("landscape", h, "norm", v) for h in (0, 1) for v in ("", "excess")
         } <= keys
         assert curve_key("betti", 1, "norm", "excess_altband") in keys
-        assert int(npz["n_windows"]) == 10  # proposed n_windows_per_patient
+        assert int(npz["n_windows"]) == 8  # proposed analysis_minutes 8 at 60 s
         sel = npz["selected_window_id"]
-        assert sel.size == 10 and sel.max() < 112  # only usable windows (ids 100-111)
+        assert sel.size == 8 and sel.max() < 112  # only usable windows (ids 100-111)
         assert "noise_var_auc_excess_h1" in keys and "noise_var_mean_w_altband" in keys
     # same seed -> same windows
     first = np.load(paths.topology("P1"))["selected_window_id"].copy()
@@ -203,7 +203,7 @@ def test_stage7_excludes_patients_with_too_few_windows(cfg_pilot, monkeypatch):
     stage7.run(cfg_pilot, "P2")
     assert not paths.topology("P2").exists()
     marker = json.loads(paths.topology("P2").with_suffix(".excluded.json").read_text())
-    assert marker == {"usable_windows": 7, "required": 10}
+    assert marker == {"usable_windows": 7, "required": 8}
     with pytest.raises(FileNotFoundError):
         stage7.run(cfg_pilot, "nobody")
 

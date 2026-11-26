@@ -11,7 +11,7 @@ outputs carry the variant suffix `_altband` (Stage 11 contract).
 Output (`Paths.topology(pid)`, .npz): curves `{betti|landscape}_h{0|1}_{norm|raw}[_variant]`
 (variants: excess, static, static_excess, and `_altband` versions), `scalar_*`, `window_*`,
 `noise_var_*` (with halves), `n_windows`, `selected_window_id`. A patient with fewer than
-`n_windows_per_patient` usable windows in the primary band gets no topology file, only
+analysis_minutes x 60 / window_length_s usable windows in the primary band gets no topology file, only
 `<file>.excluded.json` with counts; Stage 11 then counts it as "without topology".
 """
 
@@ -33,6 +33,7 @@ from eegtda.topology.graph_topology import (
 from eegtda.topology.landscapes import make_grid
 from eegtda.utils.logging import get_logger
 from eegtda.utils.seeds import make_rng
+from eegtda.windows.windowing import windows_for_minutes
 
 log = get_logger(__name__)
 
@@ -52,7 +53,7 @@ def settings(cfg: Config) -> dict:
         "band": str(cfg.decisions.get("band")),
         "grid": make_grid(cfg.decisions.get("landscape_grid")),
         "n_levels": int(cfg.decisions.get("landscape_n_levels")),
-        "n_windows": int(cfg.decisions.get("n_windows_per_patient")),
+        "n_windows": windows_for_minutes(cfg, float(cfg.decisions.get("window_length_s"))),
         "pl_pairs": pairs,
     }
 

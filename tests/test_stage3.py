@@ -264,7 +264,7 @@ def test_stage3_refuses_a_grid_that_differs_from_stage2(cfg_pilot, tmp_path):
 
 def test_stage7_runs_on_stage3_output(run3, monkeypatch):
     c, paths, a, _ = run3
-    c = _cfg(c, n_windows_per_patient=4)
+    c = _cfg(c, analysis_minutes=4)
     monkeypatch.setattr(
         stage7, "_null", lambda *x: gt.rank_null(19, np.array(x[1]), x[2], n_orders=100, seed=1)
     )
