@@ -183,5 +183,14 @@ or below 0 have no edge:
   debiased estimator would push the mean up), equal to Stage 3's `mean_dwpli_{band}` averaged
   over the selected windows.
 
-Next: amplitude, suppression fraction, relative delta and theta-alpha power (from the window
-table). Spectral entropy is still undecided. Stage 11 does not yet separate `nu_` from `bm_`.
+Built: quantitative EEG comparators, from the window table rows of the selected windows:
+- `bm_amplitude`: Stage 3 `amplitude_uv` (median over channels of the SD over the used sub-epochs);
+- `bm_suppression`: Stage 2 `suppression_fraction` (the complement of the background continuity
+  index: under 10 uV for at least 0.5 s);
+- `bm_rel_{band}`: Stage 3 relative band power (of 1-45 Hz), one column per band; a selected window
+  unusable for a secondary band is skipped for that column only.
+
+Stage 9 comparators are complete: amplitude, suppression, relative delta and theta-alpha power,
+mean dwPLI^2, clustering, path length, efficiency. Spectral entropy is on hold. Still to do
+outside Stage 9: Stage 11 separating `nu_` (adjustment) from `bm_` (comparators), and the day 1-2
+selection in Stage 0.

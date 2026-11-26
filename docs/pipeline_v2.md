@@ -215,13 +215,14 @@ power, mean dwPLI^2, n_used). Writes the Stage 7 contract plus `_var` arrays for
 synthetic data: uncoupled pink noise gives about 5 % of edges above the null; a planted lagged
 alpha source in 6 channels is found in every window. Details in docs/pipeline.md.
 
-## Stage 9 as built so far (2026-11-26)
+## Stage 9 as built (2026-11-26)
 
 Nuisance covariates on the Stage 7 windows (`nu_recorded_min`, `nu_frac_unusable`,
 `nu_edge_noise_sd`, `nu_day`), exclusion markers that follow Stage 7, and the `collect` step
-writing the cohort table. Comparators so far: `bm_mean_dwpli`, `bm_clustering`,
+writing the cohort table. Comparators, all built: `bm_amplitude`, `bm_suppression`,
+`bm_rel_theta_alpha`, `bm_rel_delta` (window table), `bm_mean_dwpli`, `bm_clustering`,
 `bm_path_length`, `bm_efficiency` (benchmarks/graph_measures.py, numpy only, clustering and path
-length identical to networkx in tests); the quantitative EEG measures follow.
+length identical to networkx in tests). Spectral entropy on hold.
 
 ## Stage 7 as built (2026-11-24)
 

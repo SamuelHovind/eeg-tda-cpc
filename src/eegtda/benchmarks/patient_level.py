@@ -22,8 +22,16 @@ Nuisance covariates (all outcome-blind):
                        the halves share samples at 50 % sub-epoch overlap)
     nu_day             mean days_from_arrest of the selected windows
 
-Classical comparators built so far (primary band, mean over the selected windows; definitions in
-benchmarks/graph_measures.py):
+Classical comparators (mean over the selected windows):
+    bm_amplitude       Stage 3 amplitude_uv: median over channels of the SD over the used
+                       sub-epochs (primary band), in uV
+    bm_suppression     Stage 2 suppression_fraction: share of the window in suppression (every
+                       channel under 10 uV peak-to-peak over 0.25 s, for at least 0.5 s); the
+                       complement of the background continuity index
+    bm_rel_{band}      Stage 3 band_power_rel_{band}: power in the band relative to 1-45 Hz, mean
+                       over channels; a selected window that is unusable for that band (possible
+                       for a secondary band) is skipped for that column only
+Connectivity comparators (primary band; definitions in benchmarks/graph_measures.py):
     bm_mean_dwpli      mean dwPLI^2 over the 171 edges, as estimated (not clipped: the debiased
                        estimator is unbiased around 0, clipping would push the mean up)
     bm_clustering      weighted clustering coefficient (Onnela, BCT convention)
@@ -49,7 +57,7 @@ NUISANCE_COLUMNS: tuple[str, ...] = (
     "nu_edge_noise_sd",
     "nu_day",
 )
-BENCHMARK_COLUMNS: tuple[str, ...] = (
+GRAPH_COLUMNS: tuple[str, ...] = (
     "bm_mean_dwpli",
     "bm_clustering",
     "bm_path_length",
@@ -57,10 +65,16 @@ BENCHMARK_COLUMNS: tuple[str, ...] = (
 )
 
 
+def benchmark_columns(bands: list[str] | tuple[str, ...]) -> tuple[str, ...]:
+    """All bm_ columns in order: quantitative EEG (one relative power per band), then connectivity."""
+    return ("bm_amplitude", "bm_suppression", *(f"bm_rel_{b}" for b in bands), *GRAPH_COLUMNS)
+
+
 @dataclass(frozen=True)
 class PatientInputs:
     patient_id: str
     primary_band: str
+    bands: tuple[str, ...]  # connectivity.bands_hz, primary first
     windows: pd.DataFrame  # the full Stage 2/3 window table of the patient
     selected: pd.DataFrame  # the rows Stage 7 used, in window_id order
     connectivity: dict[str, np.ndarray]  # Stage 3 arrays
@@ -90,7 +104,8 @@ def load_inputs(cfg: Config, patient_id: str) -> PatientInputs | None:
     rec = pd.read_parquet(paths.recordings_table)
     rec = rec[rec["patient_id"] == patient_id]
     band = str(cfg.decisions.get("band"))
-    return PatientInputs(patient_id, band, windows, sel.reset_index(drop=True), conn, rec)
+    bands = (band, *(b for b in cfg.connectivity.bands_hz if b != band))
+    return PatientInputs(patient_id, band, bands, windows, sel.reset_index(drop=True), conn, rec)
 
 
 def _selected_rows(inp: PatientInputs) -> np.ndarray:
@@ -134,6 +149,21 @@ def nuisance_covariates(inp: PatientInputs) -> dict[str, float]:
     }
 
 
+def window_table_benchmarks(
+    selected: pd.DataFrame, bands: list[str] | tuple[str, ...]
+) -> dict[str, float]:
+    """Quantitative EEG comparators from the window table rows of the selected windows."""
+
+    def mean(col: str) -> float:
+        v = selected[col].astype(float).to_numpy()
+        return float(np.nanmean(v)) if np.isfinite(v).any() else float("nan")
+
+    out = {"bm_amplitude": mean("amplitude_uv"), "bm_suppression": mean("suppression_fraction")}
+    for b in bands:
+        out[f"bm_rel_{b}"] = mean(f"band_power_rel_{b}")
+    return out
+
+
 def graph_benchmarks(inp: PatientInputs) -> dict[str, float]:
     """Mean over the selected windows of mean dwPLI^2 and the window graph measures (primary band)."""
     z = inp.connectivity[f"z_{inp.primary_band}"][_selected_rows(inp)]
@@ -154,5 +184,6 @@ def build_patient_benchmarks(cfg: Config, patient_id: str) -> pd.DataFrame | dic
         return {"excluded": json.loads(marker.read_text(encoding="utf-8"))}
     row: dict[str, float | str] = {"patient_id": patient_id}
     row.update(nuisance_covariates(inp))
+    row.update(window_table_benchmarks(inp.selected, inp.bands))
     row.update(graph_benchmarks(inp))
     return pd.DataFrame([row])

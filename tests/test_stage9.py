@@ -59,7 +59,8 @@ def test_stage9_nuisance_covariates_on_the_stage7_windows(through_stage7):
     stage9.run(c, "P1")
     row = pd.read_parquet(paths.patient_benchmarks("P1"))
     assert (
-        list(row.columns) == ["patient_id", *pl.NUISANCE_COLUMNS, *pl.BENCHMARK_COLUMNS]
+        list(row.columns)
+        == ["patient_id", *pl.NUISANCE_COLUMNS, *pl.benchmark_columns(["theta_alpha", "delta"])]
         and len(row) == 1
     )
     r = row.iloc[0]
@@ -200,3 +201,47 @@ def test_stage9_graph_benchmarks_on_the_stage7_windows(through_stage7):
         sel = topo["selected_window_id"]
     assert r["bm_mean_dwpli"] == pytest.approx(z.mean())
     assert r["bm_mean_dwpli"] == pytest.approx(t.loc[sel, "mean_dwpli_theta_alpha"].mean())
+
+
+# ---- quantitative EEG comparators ---------------------------------------------------------------------
+def test_window_table_benchmarks_skip_a_band_only_where_it_is_missing():
+    sel = pd.DataFrame(
+        {
+            "amplitude_uv": [10.0, 20.0, 30.0],
+            "suppression_fraction": [0.0, 0.5, 0.1],
+            "band_power_rel_theta_alpha": [0.6, 0.5, 0.4],
+            "band_power_rel_delta": [0.2, np.nan, 0.4],  # unusable for delta in the 2nd window
+        }
+    )
+    out = pl.window_table_benchmarks(sel, ("theta_alpha", "delta"))
+    assert out == pytest.approx(
+        {
+            "bm_amplitude": 20.0,
+            "bm_suppression": 0.2,
+            "bm_rel_theta_alpha": 0.5,
+            "bm_rel_delta": 0.3,
+        }
+    )
+    sel["band_power_rel_delta"] = np.nan
+    assert np.isnan(pl.window_table_benchmarks(sel, ("theta_alpha", "delta"))["bm_rel_delta"])
+
+
+def test_stage9_qeeg_benchmarks_on_the_stage7_windows(through_stage7):
+    c, paths = through_stage7
+    stage9.run(c, "P1")
+    r = pd.read_parquet(paths.patient_benchmarks("P1")).iloc[0]
+    t = pd.read_parquet(paths.windows("P1")).set_index("window_id")
+    with np.load(paths.topology("P1")) as topo:
+        sel = t.loc[topo["selected_window_id"]]
+    assert r["bm_amplitude"] == pytest.approx(sel["amplitude_uv"].mean())
+    assert r["bm_suppression"] == pytest.approx(sel["suppression_fraction"].mean())
+    assert r["bm_rel_theta_alpha"] == pytest.approx(sel["band_power_rel_theta_alpha"].mean())
+    assert r["bm_rel_delta"] == pytest.approx(sel["band_power_rel_delta"].mean())
+    # the synthetic recording: continuous background with a strong alpha source
+    assert r["bm_suppression"] < 0.05 and r["bm_amplitude"] > 5
+    assert r["bm_rel_theta_alpha"] > r["bm_rel_delta"]
+    assert row_complete(r)
+
+
+def row_complete(r):
+    return bool(np.isfinite(r.drop("patient_id").astype(float)).all())
