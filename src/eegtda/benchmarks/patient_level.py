@@ -31,6 +31,8 @@ Classical comparators (mean over the selected windows):
     bm_rel_{band}      Stage 3 band_power_rel_{band}: power in the band relative to 1-45 Hz, mean
                        over channels; a selected window that is unusable for that band (possible
                        for a secondary band) is skipped for that column only
+    bm_spectral_entropy  Stage 3 spectral_entropy: normalized Shannon entropy of the 1-45 Hz
+                       power spectrum, mean over channels (1 = flat spectrum)
 Connectivity comparators (primary band; definitions in benchmarks/graph_measures.py):
     bm_mean_dwpli      mean dwPLI^2 over the 171 edges, as estimated (not clipped: the debiased
                        estimator is unbiased around 0, clipping would push the mean up)
@@ -50,6 +52,7 @@ import pandas as pd
 from eegtda.benchmarks.graph_measures import window_graph_measures
 from eegtda.config import Config
 from eegtda.paths import Paths
+from eegtda.schemas import window_benchmark_columns
 
 NUISANCE_COLUMNS: tuple[str, ...] = (
     "nu_recorded_min",
@@ -67,7 +70,13 @@ GRAPH_COLUMNS: tuple[str, ...] = (
 
 def benchmark_columns(bands: list[str] | tuple[str, ...]) -> tuple[str, ...]:
     """All bm_ columns in order: quantitative EEG (one relative power per band), then connectivity."""
-    return ("bm_amplitude", "bm_suppression", *(f"bm_rel_{b}" for b in bands), *GRAPH_COLUMNS)
+    return (
+        "bm_amplitude",
+        "bm_suppression",
+        *(f"bm_rel_{b}" for b in bands),
+        "bm_spectral_entropy",
+        *GRAPH_COLUMNS,
+    )
 
 
 @dataclass(frozen=True)
@@ -94,6 +103,13 @@ def load_inputs(cfg: Config, patient_id: str) -> PatientInputs | None:
     with np.load(topo) as npz:
         selected_ids = np.asarray(npz["selected_window_id"], dtype=np.int64)
     windows = pd.read_parquet(paths.windows(patient_id))
+    band = str(cfg.decisions.get("band"))
+    bands = (band, *(b for b in cfg.connectivity.bands_hz if b != band))
+    missing = [c for c in window_benchmark_columns(bands) if c not in windows.columns]
+    if missing:
+        raise ValueError(
+            f"{patient_id}: the window table lacks Stage 3 columns {missing}; rerun Stage 3 (and Stage 7)"
+        )
     with np.load(paths.connectivity(patient_id)) as npz:
         conn = {k: npz[k] for k in npz.files}
     sel = windows[windows["window_id"].isin(selected_ids)].sort_values("window_id")
@@ -103,8 +119,6 @@ def load_inputs(cfg: Config, patient_id: str) -> PatientInputs | None:
         )
     rec = pd.read_parquet(paths.recordings_table)
     rec = rec[rec["patient_id"] == patient_id]
-    band = str(cfg.decisions.get("band"))
-    bands = (band, *(b for b in cfg.connectivity.bands_hz if b != band))
     return PatientInputs(patient_id, band, bands, windows, sel.reset_index(drop=True), conn, rec)
 
 
@@ -161,6 +175,7 @@ def window_table_benchmarks(
     out = {"bm_amplitude": mean("amplitude_uv"), "bm_suppression": mean("suppression_fraction")}
     for b in bands:
         out[f"bm_rel_{b}"] = mean(f"band_power_rel_{b}")
+    out["bm_spectral_entropy"] = mean("spectral_entropy")
     return out
 
 

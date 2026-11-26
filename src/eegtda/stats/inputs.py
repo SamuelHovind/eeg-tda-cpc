@@ -7,9 +7,9 @@ Contract with the upstream stages (one row per patient, patient = unit of infere
            ``variant`` marks a sensitivity recomputation, e.g. ``cont`` (continuous background
            only), ``occ`` (occupancy-equalized), ``excess`` (real minus Gaussian-null mean),
            ``altwin`` / ``altband`` (the alternative window length / band).
-  Stage 9  ``Paths.benchmarks_table``: patient_id + numeric benchmark columns (background time
-           fractions, suppression, band power, mean dwPLI, spread, participation ratio, mean
-           nearest-neighbour distance, raw H0 total persistence, reliability index, ...).
+  Stage 9  ``Paths.benchmarks_table``: patient_id + numeric columns, ``bm_`` comparators and ``nu_``
+           nuisance covariates (pipeline v2; rebuilt from the per-patient Stage 9 rows when they
+           exist). Unprefixed columns are treated as comparators (synthetic test cohorts).
   Stage 8  ``Paths.temporal(pid)``: one row with ``recurrence_scalar`` (locked summary),
            ``leave_and_return`` (secondary) and ``autocorr_scalar`` (the comparator).
   Stage 0  patients table (covariates), recordings table (layout_id), outcomes table (CPC).
@@ -110,8 +110,12 @@ def _dummy_code(df: pd.DataFrame) -> pd.DataFrame:
 def load_stats_data(cfg: Config, subset: Subset) -> StatsData:
     """Assemble the analysis table for a subset (discovery | confirmation | all).
 
-    Patients without a CPC or without a topology file are dropped and counted in ``meta``
-    (never silently): ``n_requested``, ``n_without_cpc``, ``n_without_topology``.
+    Patients without a CPC, a topology file or a complete benchmark row are dropped and counted in
+    ``meta`` (never silently): ``n_requested``, ``n_without_cpc``, ``n_without_topology``,
+    ``n_without_benchmarks``, ``n_incomplete_benchmarks``. If Stage 9 patient rows exist, the cohort
+    table is rebuilt from them first. Covariates (decision ``covariate_set``) come from the patients
+    table or, for the Stage 9 nuisance columns (``nu_``), from the benchmark table; ``nu_`` columns
+    are never comparators.
     """
     assert_outcome_access_allowed("the Stage 11 analysis table")
     paths = Paths.from_config(cfg)
@@ -128,6 +132,40 @@ def load_stats_data(cfg: Config, subset: Subset) -> StatsData:
         raise FileNotFoundError("No patient has both a CPC and a Stage 7 topology file")
     ids = have_topo
 
+    if any(paths.patient_benchmarks("_").parent.glob("*.parquet")):
+        from eegtda.benchmarks.stage import collect  # Stage 9 rows -> a fresh cohort table
+
+        collect(cfg)
+    bench_all = pd.read_parquet(paths.benchmarks_table).set_index("patient_id")
+    missing_row = [i for i in ids if i not in bench_all.index]
+    patients_all = load_patients(cfg).set_index("patient_id")
+    wanted = list(cfg.decisions.get("covariate_set"))
+    from_patients = [c for c in wanted if c in patients_all.columns]
+    from_bench = [c for c in wanted if c not in patients_all.columns and c in bench_all.columns]
+    meta["covariates_missing"] = [c for c in wanted if c not in from_patients + from_bench]
+    # nu_ columns are nuisance covariates: used only when named in covariate_set, never as comparators
+    bench_cols = [c for c in bench_all.columns if not c.startswith("nu_") and c not in from_bench]
+    meta["nuisance_unused"] = sorted(
+        c for c in bench_all.columns if c.startswith("nu_") and c not in from_bench
+    )
+    keep = [i for i in ids if i in bench_all.index]
+    used = bench_all.loc[keep, bench_cols + from_bench].astype(float)
+    incomplete = used.index[~np.isfinite(used.to_numpy()).all(axis=1)].tolist()
+    meta["n_without_benchmarks"] = len(missing_row)
+    meta["n_incomplete_benchmarks"] = len(incomplete)
+    ids = [i for i in keep if i not in set(incomplete)]
+    if not ids:
+        raise ValueError("No patient has a complete benchmark row")
+    bench = bench_all.loc[ids, bench_cols]
+    patients = patients_all.loc[ids]
+    covariates = (
+        _dummy_code(patients[from_patients])
+        if from_patients
+        else pd.DataFrame(index=patients.index)
+    )
+    if from_bench:
+        covariates = pd.concat([covariates, bench_all.loc[ids, from_bench].astype(float)], axis=1)
+
     curves: dict[str, list[np.ndarray]] = {}
     for pid in ids:
         with np.load(paths.topology(pid)) as npz:
@@ -137,12 +175,6 @@ def load_stats_data(cfg: Config, subset: Subset) -> StatsData:
     stacked = {k: np.stack(v) for k, v in curves.items() if len(v) == len(ids)}
     meta["partial_variants"] = sorted(set(curves) - set(stacked))
     grid = make_grid(cfg.decisions.get("landscape_grid"))
-
-    bench = pd.read_parquet(paths.benchmarks_table).set_index("patient_id").loc[ids]
-    patients = load_patients(cfg).set_index("patient_id").loc[ids]
-    cov_names = [c for c in cfg.decisions.get("covariate_set") if c in patients.columns]
-    meta["covariates_missing"] = [c for c in cfg.decisions.get("covariate_set") if c not in patients.columns]
-    covariates = _dummy_code(patients[cov_names]) if cov_names else pd.DataFrame(index=patients.index)
 
     rec = index_recordings(cfg).sort_values(["patient_id", "file_order"])
     layout = rec.groupby("patient_id")["layout_id"].first().reindex(ids)
@@ -155,7 +187,11 @@ def load_stats_data(cfg: Config, subset: Subset) -> StatsData:
     strata = make_strata(strata_src, cfg.stats.min_stratum_size)
 
     temporal = None
-    frames = [pd.read_parquet(paths.temporal(i)).assign(patient_id=i) for i in ids if paths.temporal(i).exists()]
+    frames = [
+        pd.read_parquet(paths.temporal(i)).assign(patient_id=i)
+        for i in ids
+        if paths.temporal(i).exists()
+    ]
     if len(frames) == len(ids):
         temporal = pd.concat(frames).groupby("patient_id").first().loc[ids]
 

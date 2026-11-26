@@ -190,7 +190,16 @@ Built: quantitative EEG comparators, from the window table rows of the selected 
 - `bm_rel_{band}`: Stage 3 relative band power (of 1-45 Hz), one column per band; a selected window
   unusable for a secondary band is skipped for that column only.
 
-Stage 9 comparators are complete: amplitude, suppression, relative delta and theta-alpha power,
-mean dwPLI^2, clustering, path length, efficiency. Spectral entropy is on hold. Still to do
-outside Stage 9: Stage 11 separating `nu_` (adjustment) from `bm_` (comparators), and the day 1-2
+- `bm_spectral_entropy`: Stage 3 `spectral_entropy`, the normalized Shannon entropy of the 1-45 Hz
+  Hann periodogram of the primary band's used sub-epochs, mean over channels (1 = flat spectrum).
+
+Stage 9 refuses a window table without the Stage 3 benchmark columns (stale Stage 3 output) and
+asks for a Stage 3 rerun.
+
+**Stage 11 reads Stage 9 (2026-11-26).** `load_stats_data` rebuilds the cohort table from the patient
+rows when they exist. `bm_` (and unprefixed) columns are the comparators. `nu_` columns enter only
+when named in the decision `covariate_set`, which now proposes sex plus the four nuisance
+covariates; unnamed ones are listed in `meta["nuisance_unused"]`. Patients without a Stage 9 row or
+with a missing value are dropped and counted (`n_without_benchmarks`, `n_incomplete_benchmarks`).
+Constant columns are already dropped by the models. Still to do outside Stage 9: the day 1-2
 selection in Stage 0.

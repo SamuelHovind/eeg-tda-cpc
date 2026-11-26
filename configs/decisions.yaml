@@ -184,10 +184,12 @@ outcome_coding:
 covariate_set:
   stage: 11
   description: >
-    Covariates for adjustment (benchmarks are handled separately in the incremental-value model).
-    metadata.csv currently provides only sex; add age, rhythm, TTM, site etc. if they exist elsewhere.
+    Covariates for adjustment (comparators, the bm_ columns, are handled separately in the
+    incremental-value model). Names are columns of the patients table (metadata.csv provides only
+    sex) or Stage 9 nuisance columns (nu_: recorded minutes, share of unusable windows, edge
+    estimation noise, day since arrest). nu_ columns not named here are not used at all.
   options: ["free-form list"]
-  proposed: [sex]
+  proposed: [sex, nu_recorded_min, nu_frac_unusable, nu_edge_noise_sd, nu_day]
 
 n_windows_per_patient:
   stage: 6

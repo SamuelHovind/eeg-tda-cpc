@@ -143,7 +143,8 @@ dissimilarities directly.
 TDA is the main analysis; the benchmarks are the standard measures of comparable post-arrest EEG
 studies, computed on exactly the windows Stage 7 used (`selected_window_id`), and nothing more:
 
-- quantitative EEG: amplitude, suppression fraction, relative delta and theta-alpha power;
+- quantitative EEG: amplitude, suppression fraction, relative delta and theta-alpha power,
+  spectral entropy;
 - connectivity level: mean dwPLI^2 (primary band, as estimated, not clipped);
 - graph measures (weighted, Brain Connectivity Toolbox conventions): clustering coefficient
   (Onnela) and characteristic path length with edge length 1 / dwPLI^2 (the measures of
@@ -155,8 +156,8 @@ studies, computed on exactly the windows Stage 7 used (`selected_window_id`), an
 Nuisance covariates, for adjustment and the pilot checks only: recorded minutes, share of unusable
 windows, edge noise from the split halves, day (1 or 2). The background class from Stage 2 is used
 only for the continuous-background sensitivity. Not included (decided 2026-11-26): density-
-normalised graph measures, modularity, Fiedler value, MST, spectral entropy, a benchmark-set
-decision; the short fixed list is itself the pre-registration.
+normalised graph measures, modularity, Fiedler value, MST, a benchmark-set decision; the short
+fixed list is itself the pre-registration.
 
 ## Stages 4-5: outcome-blind pilot gates (lock before outcome)
 
@@ -222,7 +223,10 @@ Nuisance covariates on the Stage 7 windows (`nu_recorded_min`, `nu_frac_unusable
 writing the cohort table. Comparators, all built: `bm_amplitude`, `bm_suppression`,
 `bm_rel_theta_alpha`, `bm_rel_delta` (window table), `bm_mean_dwpli`, `bm_clustering`,
 `bm_path_length`, `bm_efficiency` (benchmarks/graph_measures.py, numpy only, clustering and path
-length identical to networkx in tests). Spectral entropy on hold.
+length identical to networkx in tests), `bm_spectral_entropy` (Stage 3, added 2026-11-26). Stage 11
+now reads the table: `bm_` columns are comparators, `nu_` columns adjust only when named in
+`covariate_set` (proposed: sex + the four nuisance covariates), incomplete rows are dropped and
+counted.
 
 ## Stage 7 as built (2026-11-24)
 

@@ -140,6 +140,7 @@ WINDOW_BENCHMARK_COLUMNS: tuple[str, ...] = (
     "amplitude_uv",  # median over channels of the SD over the used sub-epochs (primary band)
     "frac_edges_above_null",  # share of edges above the pooled surrogate 95th percentile (primary band)
     "null_gap_ok",  # every channel pair >= 2 sub-epochs apart in every surrogate
+    "spectral_entropy",  # normalized Shannon entropy of the 1-45 Hz spectrum (primary band sub-epochs)
 )
 BAND_BENCHMARK_COLUMNS: tuple[str, ...] = (
     "n_used_{band}",  # sub-epochs that entered the estimate (decision subepoch_count_rule)

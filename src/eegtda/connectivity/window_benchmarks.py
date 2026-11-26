@@ -8,6 +8,9 @@ connectivity describe the same data. Absolute microvolt units (the harmonized si
                             averaged over that band's used sub-epochs
   band_power_rel_{band}     the same divided by the power in 1-45 Hz
   mean_dwpli_{band}         mean dwPLI^2 over the 171 edges
+  spectral_entropy          normalized Shannon entropy of the 1-45 Hz power spectrum, mean over
+                            channels (primary band's sub-epochs): 1 = flat (white) spectrum,
+                            near 0 = power in one frequency
 
 These are the comparators the topological features must add to (Stage 9 aggregates them).
 """
@@ -36,6 +39,34 @@ def amplitude_uv(
     return float(np.median(segs.std(axis=-1).mean(axis=0)))
 
 
+def _periodogram(
+    window: np.ndarray, sfreq: float, design: SubEpochDesign, indices: np.ndarray
+) -> tuple[np.ndarray, np.ndarray]:
+    """(frequencies, (C, F) power per bin in uV^2) - Hann, one-sided, averaged over sub-epochs."""
+    segs = _segments(window, sfreq, design, indices)
+    n = segs.shape[-1]
+    w = np.hanning(n)
+    x = (segs - segs.mean(axis=-1, keepdims=True)) * w
+    p = np.abs(np.fft.rfft(x, axis=-1)) ** 2 / (n * np.sum(w**2))
+    p[..., 1 : (n + 1) // 2] *= 2.0  # one-sided: double all bins except DC (and Nyquist if n even)
+    return np.fft.rfftfreq(n, 1.0 / sfreq), p.mean(axis=0)
+
+
+def spectral_entropy(
+    window: np.ndarray, sfreq: float, design: SubEpochDesign, indices: np.ndarray
+) -> float:
+    """Mean over channels of -sum p_f log p_f / log(n_bins), p = power share per bin in 1-45 Hz."""
+    f, spec = _periodogram(window, sfreq, design, indices)
+    sel = (f >= TOTAL_BAND_HZ[0]) & (f < TOTAL_BAND_HZ[1])
+    p = spec[:, sel]
+    tot = p.sum(axis=-1, keepdims=True)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        q = np.where(tot > 0, p / tot, np.nan)
+        h = -np.nansum(np.where(q > 0, q * np.log(q), 0.0), axis=-1) / np.log(sel.sum())
+    h = np.where(tot[:, 0] > 0, h, np.nan)
+    return float(np.nanmean(h)) if np.isfinite(h).any() else float("nan")
+
+
 def band_power(
     window: np.ndarray,
     sfreq: float,
@@ -48,14 +79,7 @@ def band_power(
     Hann periodogram per sub-epoch, scaled so that summing the one-sided spectrum gives the
     variance of the tapered segment (Parseval with the taper's power), averaged over sub-epochs.
     """
-    segs = _segments(window, sfreq, design, indices)
-    n = segs.shape[-1]
-    w = np.hanning(n)
-    x = (segs - segs.mean(axis=-1, keepdims=True)) * w
-    p = np.abs(np.fft.rfft(x, axis=-1)) ** 2 / (n * np.sum(w**2))  # power per bin (K, C, F)
-    p[..., 1 : (n + 1) // 2] *= 2.0  # one-sided: double all bins except DC (and Nyquist if n even)
-    f = np.fft.rfftfreq(n, 1.0 / sfreq)
-    spec = p.mean(axis=0)  # (C, F)
+    f, spec = _periodogram(window, sfreq, design, indices)  # (C, F)
     in_band = (f >= band_hz[0]) & (f < band_hz[1])
     total = (f >= TOTAL_BAND_HZ[0]) & (f < TOTAL_BAND_HZ[1])
     absolute = spec[:, in_band].sum(axis=-1)
@@ -79,8 +103,9 @@ def window_benchmarks(
     out: dict[str, float] = {}
     if used.get(primary) is not None and len(used[primary]):
         out["amplitude_uv"] = amplitude_uv(window, sfreq, designs[primary], used[primary])
+        out["spectral_entropy"] = spectral_entropy(window, sfreq, designs[primary], used[primary])
     else:
-        out["amplitude_uv"] = float("nan")
+        out["amplitude_uv"] = out["spectral_entropy"] = float("nan")
     for band, lim in bands.items():
         idx = used.get(band)
         if idx is None or not len(idx):

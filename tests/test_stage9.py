@@ -213,6 +213,7 @@ def test_window_table_benchmarks_skip_a_band_only_where_it_is_missing():
             "band_power_rel_delta": [0.2, np.nan, 0.4],  # unusable for delta in the 2nd window
         }
     )
+    sel["spectral_entropy"] = [0.6, 0.7, 0.8]
     out = pl.window_table_benchmarks(sel, ("theta_alpha", "delta"))
     assert out == pytest.approx(
         {
@@ -220,6 +221,7 @@ def test_window_table_benchmarks_skip_a_band_only_where_it_is_missing():
             "bm_suppression": 0.2,
             "bm_rel_theta_alpha": 0.5,
             "bm_rel_delta": 0.3,
+            "bm_spectral_entropy": 0.7,
         }
     )
     sel["band_power_rel_delta"] = np.nan
@@ -237,6 +239,8 @@ def test_stage9_qeeg_benchmarks_on_the_stage7_windows(through_stage7):
     assert r["bm_suppression"] == pytest.approx(sel["suppression_fraction"].mean())
     assert r["bm_rel_theta_alpha"] == pytest.approx(sel["band_power_rel_theta_alpha"].mean())
     assert r["bm_rel_delta"] == pytest.approx(sel["band_power_rel_delta"].mean())
+    assert r["bm_spectral_entropy"] == pytest.approx(sel["spectral_entropy"].mean())
+    assert 0 < r["bm_spectral_entropy"] < 1
     # the synthetic recording: continuous background with a strong alpha source
     assert r["bm_suppression"] < 0.05 and r["bm_amplitude"] > 5
     assert r["bm_rel_theta_alpha"] > r["bm_rel_delta"]
@@ -245,3 +249,11 @@ def test_stage9_qeeg_benchmarks_on_the_stage7_windows(through_stage7):
 
 def row_complete(r):
     return bool(np.isfinite(r.drop("patient_id").astype(float)).all())
+
+
+def test_stage9_refuses_stale_stage3_output(through_stage7):
+    c, paths = through_stage7
+    t = pd.read_parquet(paths.windows("P1"))
+    t.drop(columns="spectral_entropy").to_parquet(paths.windows("P1"), index=False)
+    with pytest.raises(ValueError, match="rerun Stage 3"):
+        stage9.run(c, "P1")
