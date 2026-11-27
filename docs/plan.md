@@ -1,3 +1,6 @@
+> Archived v1 plan: stage numbers here are the OLD ones (see docs/pipeline_v2.md for the 2026-11-26
+> renumbering and what was removed).
+
 # Project plan (as agreed)
 
 Source: the TDA project discussion (merged plan, then the Stage 0-12 pipeline). This file is the
@@ -82,6 +85,6 @@ handled in the design and model.
 
 The private dataset's metadata (no site, only sex as covariate, CPC at discharge, day-resolution time)
 narrows parts of this plan. See [`dataset.md`](dataset.md) for what is affected and what must be decided.
-Stage 11 is described in [`stage11.md`](stage11.md). With no human review the background classes
+Stage 11 is described in [`stage11.md`](statistics.md). With no human review the background classes
 (automated absolute-uV rules) are never validated by a reader: treat them as benchmarks and controls,
 and check that the within-continuous-background control survives several thresholds.

@@ -56,10 +56,10 @@ def patient_topology(
 
     Rips persistence scales linearly with the cloud, so the diagram is computed once and
     divided by the cloud's median pairwise distance rather than recomputed.
-    The PCA projection of Stage 5 is not applied here yet (use_pca must be false).
+    The PCA projection of Stage 7 is not applied here yet (use_pca must be false).
     """
     if cfg.decisions.get("use_pca"):
-        raise NotImplementedError("use_pca=true needs the Stage 5 projector; not implemented yet")
+        raise NotImplementedError("use_pca=true needs the Stage 7 projector; not implemented yet")
     grid, raw_grid, n_levels = landscape_settings(cfg)
     idx = np.atleast_2d(np.asarray(subsample_indices))
     acc: dict[str, list[np.ndarray]] = {}

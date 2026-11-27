@@ -48,7 +48,3 @@ def coverage_by_outcome(coverage: pd.DataFrame, outcomes: pd.DataFrame) -> pd.Da
         total_h=("recorded_h", "sum"),
     )
 
-
-def exclusion_report(cfg: Config) -> pd.DataFrame:
-    """Patients excluded by the locked min_coverage_rule, counted by CPC."""
-    raise NotImplementedError("Stage 6 output required")

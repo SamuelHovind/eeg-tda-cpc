@@ -1,66 +1,59 @@
 # Pipeline map
 
-> Pipeline v2 (docs/pipeline_v2.md) replaces the per-patient clouds; Stage 6 below is v1 and retired.
+> Stages renumbered 2026-11-26 into run order (docs/pipeline_v2.md has the old-to-new mapping);
+> the v1 patient-cloud and recurrence stages are removed. The sections below describe each stage
+> as built.
 
-`eegtda stages` prints the live registry (`src/eegtda/pipeline.py`). "Blind" = runs inside the
-outcome guard. "Needs" = decisions that must be locked (or proposed, with `--allow-proposed`).
+`eegtda stages` prints the live registry (`src/eegtda/pipeline.py`), grouped by phase. "Blind" =
+runs inside the outcome guard. "Needs" = decisions that must be locked (or proposed, with
+`--allow-proposed`).
 
 | # | Stage | Entry module | Scope | Blind | Needs | Reads | Writes |
 |--:|---|---|---|:-:|---|---|---|
-| 0 | Cohort, audit, split | `cohort.stage` | global | no | - | metadata.csv + JSON sidecars | `interim/cohort/{recordings,patients,outcomes,coverage,split,pilot}.parquet` |
-| 1 | Signal harmonisation | `preprocessing.stage` | patient | yes | - | EDFs (all of a patient's recordings) | `interim/harmonized/{recording_id}.npy` (19 x T, float32 uV, 128 Hz) + `.json` |
+| | **A. Secure side, outcome-blind, before the lock** | | | | | | |
+| 0 | Cohort: analysis set, split, pilot, exclusion flow | `cohort.stage` | global | counts only | - | metadata.csv, JSON sidecars, EDF headers | `interim/cohort/{recordings,patients,outcomes,coverage,split,pilot}.parquet`, `results/cohort_flow.csv` |
+| 1 | Signal harmonisation | `preprocessing.stage` | patient | yes | - | EDFs (analysed recordings only) | `interim/harmonized/{recording_id}.npy` (19 x T, float32 uV, 128 Hz) + `.json` |
 | 2 | Windows (2 scales), sub-epoch QC, background | `windows.stage` | patient | yes | window_length_s, variability_window_s, reference, band, sub_epoch_design, clean_subepoch_fraction | harmonised EEG | `interim/windows/{pid}.parquet` |
-| 3 | Connectivity per window and band (v2) | `connectivity.stage` | patient | yes | reference, band, sub_epoch_design, clean_subepoch_fraction, subepoch_count_rule | harmonised EEG, window table | `interim/connectivity/{pid}.npz` (z, halves, usable, n_used per band and scale); window table + benchmark columns |
-| 4 | Reliability pilot | `pilot.stage:run_reliability` | global | yes | - | pilot patients, S1-S3 at candidates | `results/pilot/` + proposals |
-| 5 | Metric / projection check | `pilot.stage:run_metric_check` | global | yes | window_length_s, band, sub_epoch_design | pilot Z | `results/pilot/` + proposals |
-| 6 | Sample patient clouds | `sampling.stage` | patient | yes | suppressed_windows_in_primary_cloud, sampling_bins, cloud_size, n_subsamples, min_coverage_rule | windows | `processed/clouds/{pid}.npz` |
-| 7 | Within-window graph topology (v2, docs/pipeline_v2.md) | `topology.stage` | patient | yes | band, landscape_grid, landscape_n_levels, analysis_minutes, window_length_s, persistent_laplacian_pairs | Stage 3 `z_{band}`, halves, usable | `processed/topology/{pid}.npz` (or `.excluded.json`) |
-| 8 | Window-to-window variability (v2) | `temporal.stage` | patient | yes | band, variability_window_s, analysis_minutes, landscape_grid, landscape_n_levels | Stage 3 `_var` arrays, window table | `processed/temporal/{pid}.parquet` (or `.excluded.json`) |
-| 9 | Benchmarks and nuisance covariates (v2) | `benchmarks.stage` | patient | yes | band | Stage 7 selected windows, Stage 2/3 window table and arrays, Stage 0 recordings | `processed/benchmarks/{pid}.parquet` (or `.excluded.json`); `collect` -> `processed/benchmarks.parquet` |
-| 10 | Pipeline validation | `validation.stage` | global | yes | - | pilot segments | `results/validation/` |
-| 11 | Statistics (group curves, joint test, incremental value, held-out classification) | `stats.stage:run_discovery` / `run_confirmation` | global | no | outcome_coding, covariate_set, h0_h1_weighting, landscape_n_components (+ all, for confirmation) | topology + benchmarks + temporal tables, outcomes | `results/stats/{discovery,confirmation}/` (see docs/stage11.md) |
-| 12 | Interpretation (quantitative, no human review) | `interpretation.stage` | global | no (Mapper atlas is blind) | - | all | `results/interpretation/` |
+| 3 | Connectivity per window and band | `connectivity.stage` | patient | yes | reference, band, sub_epoch_design, clean_subepoch_fraction, subepoch_count_rule | harmonised EEG, window table | `interim/connectivity/{pid}.npz` (z, halves, usable, n_used per band and scale); window table + benchmark columns |
+| 4 | Within-window graph topology | `topology.stage` | patient | yes | band, landscape_grid, landscape_n_levels, analysis_minutes, window_length_s, persistent_laplacian_pairs, edge_ranking | Stage 3 `z_{band}`, halves, usable | `processed/topology/{pid}.npz` (or `.excluded.json`) |
+| 5 | Window-to-window variability | `temporal.stage` | patient | yes | band, variability_window_s, analysis_minutes, landscape_grid, landscape_n_levels, edge_ranking | Stage 3 `_var` arrays, window table | `processed/temporal/{pid}.parquet` (or `.excluded.json`) |
+| 6 | Benchmarks and nuisance covariates | `benchmarks.stage` | patient | yes | band | Stage 4 selected windows, Stage 2/3 window table and arrays, Stage 0 recordings | `processed/benchmarks/{pid}.parquet` (or `.excluded.json`) |
+| 7 | Pilot diagnostics (so far: electrode-strength gate) | `pilot.stage:run_diagnostics` | global (pilot patients) | yes | - | Stage 4 topology files | `results/pilot/` (aggregates only) |
+| | **B. Outside (your machine)** | | | | | | |
+| 8 | Validation (simulations at measured pilot levels) | `validation.stage` | global | yes | - | exported pilot aggregates | `results/validation/` |
+| | **C. Secure side, outcome-linked, after the lock** | | | | | | |
+| 9 | Statistics (group curves, incremental value, held-out classification) | `stats.stage:run_discovery` / `run_confirmation` | global | no | outcome_coding, covariate_set, h0_h1_weighting, landscape_n_components (+ all, for confirmation) | topology + benchmarks + temporal tables, outcomes | `results/stats/{discovery,confirmation}/` (see docs/statistics.md) |
+| 10 | Interpretation (quantitative; Mapper deferred) | `interpretation.stage` | global | no | - | all | `results/interpretation/` |
 
 ## Typical session
 
 ```bash
 eegtda stages
-eegtda run 0                                        # audit + split (outcome-linked, descriptive)
-eegtda run 1 --subset pilot --allow-proposed --jobs 8
-eegtda run 2 --subset pilot --allow-proposed --jobs 8
-eegtda run 3 --subset pilot --allow-proposed --jobs 8
-eegtda run 4 --allow-proposed; eegtda run 5 --allow-proposed; eegtda run 10 --allow-proposed
-eegtda decisions lock window_length_s 30 --rationale "split-half ratio ... (results/pilot/...)"
+eegtda run 0                                        # analysis set, split, flow table
+for s in 1 2 3 4 5 6; do eegtda run $s --subset pilot --allow-proposed --jobs 4 || break; done
+eegtda run 7 --allow-proposed                       # pilot diagnostics -> results/pilot/
+# outside: Stage 8 simulations at the measured levels, then lock every decision:
+eegtda decisions lock edge_ranking node_residual --rationale "pilot gate ... (results/pilot/...)"
 eegtda decisions status
-# ... lock the rest, run S1-S3 on everyone, then S6-S9, then S11 on discovery ...
+# inside again: Stages 1-6 on everyone with the locked decisions, Stage 9 on discovery
+eegtda run 9
 eegtda confirm                                      # exactly once
-eegtda run 12
+eegtda run 10
 ```
 
-## Implementation checklist
+## Implementation status
 
-Everything under `src/eegtda/` except the plumbing is a typed stub that raises `NotImplementedError`.
-Suggested order:
-
-- [x] 0. `cohort.metadata` ingestion, `preprocessing.channels` mapping, `split` (CPC-stratified), pilot, coverage per day
-- [ ] 0b. `reporting.flow_table` - blocked on the days_from_arrest -> epoch decision (docs/dataset.md)
-- [x] 1. `preprocessing.edf` (memory-mapped EDF reader), `resample`, `harmonize` (see below)
-- [x] 2. `windows.windowing`, `artifacts`, `background`, `stage` (absolute uV rules; see below)
-- [x] 3a. `connectivity.dwpli.dwpli_matrix` (Hann sub-epochs, optional overlap; see docs/dwpli_subepochs.md)
-- [x] 3b. `connectivity.window_benchmarks`, `surrogate_null`, `stage` (pipeline v2, see below)
-- [ ] 4-5. `pilot.reliability`, `decision_rules` (pre-register `pilot.reliability_ratio_floor` first), `metric_check`
-- [ ] 10. `validation.simulation` (surrogates and Gaussian null already implemented)
-- [ ] 6. `sampling.clouds`
-- [~] 7. `topology.normalize`, `landscapes`, `persistence.rips_diagrams`/`patient_topology` (use_pca=false) done; `readouts`, `stage` pending
-- [ ] 6b. `sampling` (clouds, subsamples, coverage rule) feeds Stage 7
-- [ ] 8. `temporal.*` (confirm the working definition of R_i(lag) in `recurrence.py`)
-- [ ] 9. `benchmarks.patient_level`
-- [x] 11. `stats.{inputs,frozen,curves,primary,models,incremental,classification,secondary,sensitivity,figures,analysis,stage}` (tested on synthetic cohorts; waits for Stage 7-9 outputs)
-- [~] 12. `interpretation.driver_description`, `windows_of_interest` done; `mapper_atlas`, `stage` pending (blinded review removed)
-
-Already implemented and tested: Stage 11 (on synthetic cohorts with real persistence), the Stage 7 primitives, Stage 0 (on a synthetic dataset shaped like the real one), the dwPLI estimator, config loading, decision locking, stage registry/CLI, outcome-blind
-guard, one-shot confirmation guard, edge vectorisation, outcome coding, seeded RNGs, phase-randomised
-surrogates, Gaussian null.
+- [x] 0. Cohort: ingestion, channel mapping, analysis set (days, layout, duplicates), split, pilot, flow table
+- [x] 1. EDF reader, resampling, harmonisation
+- [x] 2. Windows, sub-epoch QC, background
+- [x] 3. dwPLI^2, window benchmarks, surrogate null, split halves
+- [x] 4. Within-window topology (both edge rankings, electrode diagnostics)
+- [x] 5. Window-to-window variability (log path length)
+- [x] 6. Nuisance covariates and benchmarks
+- [~] 7. Pilot diagnostics: electrode-strength gate done; the other pilot tests and decision rules next
+- [ ] 8. Validation simulations (surrogate and Gaussian-null tools exist)
+- [~] 9. Statistics: v1 machinery tested on synthetic cohorts; v2 rewrite pending (CPC 1-2/3/4-5, chosen readout, incremental value incl. clustering, sensitivities)
+- [~] 10. Interpretation: driver description and windows of interest done; Mapper deferred
 
 ## Data layout
 
@@ -80,11 +73,11 @@ contiguous) and `analysed` = on an analysis day, all 19 channels, not a copy. St
 analysed recordings (Stage 1 counts the rest by reason). Patients get `n_analysed_recordings`,
 `analysed_h` and `eligible` (at least one analysed recording); the split labels ineligible patients
 `ineligible` and stratifies only the eligible ones, `--subset all` means every eligible patient, and
-the pilot and the Stage 11 layout strata use analysed recordings only. A split made before this
+the pilot and the Stage 9 layout strata use analysed recordings only. A split made before this
 rule is refused (eligibility differs); delete split.parquet and pilot.parquet and rerun Stage 0 if
 no outcome-linked analysis has used it yet. `results/cohort_flow.csv`: patients and recordings at
 each step by CPC group (1-2 / 3 / 4-5 / missing), cells 1-4 shown as "<5" (and one more cell
-starred if only one is hidden in a row); rerun Stage 0 after Stage 7 to add the "enough usable
+starred if only one is hidden in a row); rerun Stage 0 after Stage 4 to add the "enough usable
 windows" step.
 
 ## Stage 1 as built
@@ -114,8 +107,8 @@ rate, units, filters and `reference: recording (none applied)`.
 ## Stage 2 as built (pipeline v2, 2026-11-24)
 
 **Windows at two scales.** Non-overlapping windows that never span two files; the tail shorter
-than a window is dropped. `scale = "primary"` uses `window_length_s` (proposed 60 s, Stages 7 and 9);
-`scale = "variability"` uses `variability_window_s` (proposed 30 s, Stage 8). Both scales are in
+than a window is dropped. `scale = "primary"` uses `window_length_s` (proposed 60 s, Stages 4 and 6);
+`scale = "variability"` uses `variability_window_s` (proposed 30 s, Stage 5). Both scales are in
 one table, primary first, `window_id` running over all rows. v1's between-window overlap
 (`window_overlap`), `overlap_prev`, `non_overlapping_subset` and `contiguous_runs` are removed.
 
@@ -153,7 +146,7 @@ every clean one, at least K; `fixed_k` uses exactly K, a seeded random subset), 
 
 - **dwPLI^2** from their tapered FFTs (`dwpli.subepoch_spectra` + `dwpli_from_spectra`), the
   171-edge vector of the window;
-- **split halves** from the odd and the even used sub-epochs (for Stage 7's noise estimate; with
+- **split halves** from the odd and the even used sub-epochs (for Stage 4's noise estimate; with
   50 % overlap the halves share some samples, so the noise estimate is slightly low);
 - **surrogate null**, primary band and 60 s windows only (`connectivity.n_surrogates`, 10): each
   channel's sub-epoch sequence is circularly shifted by its own offset, slots spread so every
@@ -167,15 +160,15 @@ every clean one, at least K; `fixed_k` uses exactly K, a seeded random subset), 
 
 Output `interim/connectivity/{pid}.npz`, rows aligned with the window table and NaN where a
 window is unusable: `window_id`, `z_{band}`, `z_{band}_halves`, `usable_{band}`, `n_used_{band}` for
-the primary scale (Stage 7 reads these) and the same with `_var` for the variability scale
-(Stage 8). The window table is rewritten with the benchmark columns; rerunning is idempotent.
+the primary scale (Stage 4 reads these) and the same with `_var` for the variability scale
+(Stage 5). The window table is rewritten with the benchmark columns; rerunning is idempotent.
 Cost about 30-60 ms per 60 s window.
 
-## Stage 9 as built so far (pipeline v2, 2026-11-26)
+## Stage 6 as built so far (pipeline v2, 2026-11-26)
 
-One row per patient on exactly the windows Stage 7 used (`selected_window_id`); a patient Stage 7
+One row per patient on exactly the windows Stage 4 used (`selected_window_id`); a patient Stage 4
 excluded gets an `.excluded.json` marker instead. `benchmarks.stage.collect` stacks the rows into
-the cohort table `processed/benchmarks.parquet` that Stage 11 reads. Columns are prefixed `nu_`
+the cohort table `processed/benchmarks.parquet` that Stage 9 reads. Columns are prefixed `nu_`
 (nuisance covariates: adjust models, feed the pilot checks) or `bm_` (classical comparators).
 
 Built: the nuisance covariates
@@ -215,18 +208,18 @@ Built: quantitative EEG comparators, from the window table rows of the selected 
 - `bm_spectral_entropy`: Stage 3 `spectral_entropy`, the normalized Shannon entropy of the 1-45 Hz
   Hann periodogram of the primary band's used sub-epochs, mean over channels (1 = flat spectrum).
 
-Stage 9 refuses a window table without the Stage 3 benchmark columns (stale Stage 3 output) and
+Stage 6 refuses a window table without the Stage 3 benchmark columns (stale Stage 3 output) and
 asks for a Stage 3 rerun.
 
-**Stage 11 reads Stage 9 (2026-11-26).** `load_stats_data` rebuilds the cohort table from the patient
+**Stage 9 reads Stage 6 (2026-11-26).** `load_stats_data` rebuilds the cohort table from the patient
 rows when they exist. `bm_` (and unprefixed) columns are the comparators. `nu_` columns enter only
 when named in the decision `covariate_set`, which now proposes sex plus the four nuisance
-covariates; unnamed ones are listed in `meta["nuisance_unused"]`. Patients without a Stage 9 row or
+covariates; unnamed ones are listed in `meta["nuisance_unused"]`. Patients without a Stage 6 row or
 with a missing value are dropped and counted (`n_without_benchmarks`, `n_incomplete_benchmarks`).
-Constant columns are already dropped by the models. Still to do outside Stage 9: the day 1-2
+Constant columns are already dropped by the models. Still to do outside Stage 6: the day 1-2
 selection in Stage 0.
 
-## Stage 8 as built (pipeline v2, 2026-11-26)
+## Stage 5 as built (pipeline v2, 2026-11-26)
 
 Window-to-window variability on the variability-scale windows (decision `variability_window_s`,
 30 s proposed, 60 s alternative): analysis_minutes x 60 / variability_window_s usable windows per
@@ -234,10 +227,10 @@ patient, seeded; fewer gives an `.excluded.json`. Per window, on the full estima
 halves, the area under the excess Betti-1 curve and the log characteristic path length (1/w). Per
 readout: `sd_raw_` (SD across windows), `noise_var_` (mean (half1 - half2)^2 / 4) and `sd_`
 = sqrt(max(sd_raw^2 - noise_var, 0)), the noise-corrected SD. Decision `analysis_minutes`
-(8 or 16) replaces `n_windows_per_patient` in Stage 7 too, so both stages cover the same number
-of usable minutes. Stage 11's secondary endpoint still expects the v1 recurrence columns.
+(8 or 16) replaces `n_windows_per_patient` in Stage 4 too, so both stages cover the same number
+of usable minutes. Stage 9's secondary endpoint still expects the v1 recurrence columns.
 
-## Stage 7 edge ranking (decision `edge_ranking`, 2026-11-26)
+## Stage 4 edge ranking (decision `edge_ranking`, 2026-11-26)
 
 What the rank filtration ranks. `raw`: the dwPLI^2 values. `node_residual` (proposed): their
 normal scores minus the best fit of a_i + a_j (one level per electrode), each against its own
@@ -249,9 +242,9 @@ excess negative, because graphs ordered by a_i + a_j are threshold-like and have
 node_residual about 0 in both). Planted 4-electrode loops: bars above the null 0.16 per window
 with node_residual vs 0.07 raw, and 0.31 vs 0.01 when electrode effects are added. Residuals of the
 raw values (no normal scores) found more (0.41) but their Gaussian null is biased for skewed noise.
-Stage 7 writes the chosen ranking unsuffixed and the other one's H1 readouts suffixed
+Stage 4 writes the chosen ranking unsuffixed and the other one's H1 readouts suffixed
 `_rawrank` / `_noderes` (Betti-1 curve and excess, auc_excess_h1, max_pers_h1,
 n_bars_above_null), plus `node_r2` (chance 0.106) and `node_sd` per window and patient, and
-`edge_ranking`. Stage 8 uses the same ranking. Pilot gate: `python -m eegtda.pilot.electrode_strength
+`edge_ranking`. Stage 5 uses the same ranking. Pilot gate: `python -m eegtda.pilot.electrode_strength
 --config ... --subset pilot` writes results/pilot/electrode_strength.json (node_r2 against chance,
 Spearman of node_sd with each ranking's excess, agreement of the two rankings).

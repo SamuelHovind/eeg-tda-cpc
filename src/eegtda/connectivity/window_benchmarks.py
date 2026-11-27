@@ -12,7 +12,7 @@ connectivity describe the same data. Absolute microvolt units (the harmonized si
                             channels (primary band's sub-epochs): 1 = flat (white) spectrum,
                             near 0 = power in one frequency
 
-These are the comparators the topological features must add to (Stage 9 aggregates them).
+These are the comparators the topological features must add to (Stage 6 aggregates them).
 """
 
 from __future__ import annotations

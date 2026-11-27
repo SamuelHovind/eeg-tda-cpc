@@ -13,7 +13,7 @@ def test_allow_proposed(cfg_pilot: Config):
     assert cfg_pilot.decisions.get("window_length_s") == 60  # pipeline v2 proposal
     # decisions without a proposal still cannot be used
     with pytest.raises(DecisionNotLocked):
-        cfg_pilot.decisions.get("min_coverage_rule")
+        cfg_pilot.decisions.get("pca_n_components")
 
 
 def test_lock_persists_and_is_final(cfg: Config):
@@ -53,7 +53,7 @@ def test_assert_available(cfg: Config, cfg_pilot: Config):
         cfg.decisions.assert_available(["window_length_s"])
     cfg_pilot.decisions.assert_available(["window_length_s", "band"])  # proposals suffice
     with pytest.raises(DecisionNotLocked):
-        cfg_pilot.decisions.assert_available(["min_coverage_rule"])  # no proposal
+        cfg_pilot.decisions.assert_available(["pca_n_components"])  # no proposal
 
 
 def test_assert_all_locked_ignores_proposals(cfg_pilot: Config):

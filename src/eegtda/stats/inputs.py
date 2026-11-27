@@ -1,16 +1,16 @@
-"""The patient-level analysis table consumed by Stage 11.
+"""The patient-level analysis table consumed by Stage 9.
 
 Contract with the upstream stages (one row per patient, patient = unit of inference):
 
-  Stage 7  ``Paths.topology(pid)`` .npz with (n_levels, n_grid) arrays named
+  Stage 4  ``Paths.topology(pid)`` .npz with (n_levels, n_grid) arrays named
            ``{landscape|betti}_h{0|1}_{norm|raw}[_{variant}]`` (Betti curves have n_levels = 1).
            ``variant`` marks a sensitivity recomputation, e.g. ``cont`` (continuous background
            only), ``occ`` (occupancy-equalized), ``excess`` (real minus Gaussian-null mean),
            ``altwin`` / ``altband`` (the alternative window length / band).
-  Stage 9  ``Paths.benchmarks_table``: patient_id + numeric columns, ``bm_`` comparators and ``nu_``
-           nuisance covariates (pipeline v2; rebuilt from the per-patient Stage 9 rows when they
+  Stage 6  ``Paths.benchmarks_table``: patient_id + numeric columns, ``bm_`` comparators and ``nu_``
+           nuisance covariates (pipeline v2; rebuilt from the per-patient Stage 6 rows when they
            exist). Unprefixed columns are treated as comparators (synthetic test cohorts).
-  Stage 8  ``Paths.temporal(pid)``: one row with ``recurrence_scalar`` (locked summary),
+  Stage 5  ``Paths.temporal(pid)``: one row with ``recurrence_scalar`` (locked summary),
            ``leave_and_return`` (secondary) and ``autocorr_scalar`` (the comparator).
   Stage 0  patients table (covariates), recordings table (layout_id), outcomes table (CPC).
 
@@ -112,12 +112,12 @@ def load_stats_data(cfg: Config, subset: Subset) -> StatsData:
 
     Patients without a CPC, a topology file or a complete benchmark row are dropped and counted in
     ``meta`` (never silently): ``n_requested``, ``n_without_cpc``, ``n_without_topology``,
-    ``n_without_benchmarks``, ``n_incomplete_benchmarks``. If Stage 9 patient rows exist, the cohort
+    ``n_without_benchmarks``, ``n_incomplete_benchmarks``. If Stage 6 patient rows exist, the cohort
     table is rebuilt from them first. Covariates (decision ``covariate_set``) come from the patients
-    table or, for the Stage 9 nuisance columns (``nu_``), from the benchmark table; ``nu_`` columns
+    table or, for the Stage 6 nuisance columns (``nu_``), from the benchmark table; ``nu_`` columns
     are never comparators.
     """
-    assert_outcome_access_allowed("the Stage 11 analysis table")
+    assert_outcome_access_allowed("the Stage 9 analysis table")
     paths = Paths.from_config(cfg)
     ids = load_patient_ids(cfg, subset)
     outcomes = load_outcomes(cfg).set_index("patient_id")["cpc"]
@@ -129,11 +129,11 @@ def load_stats_data(cfg: Config, subset: Subset) -> StatsData:
         "n_without_topology": len(have_cpc) - len(have_topo),
     }
     if not have_topo:
-        raise FileNotFoundError("No patient has both a CPC and a Stage 7 topology file")
+        raise FileNotFoundError("No patient has both a CPC and a Stage 4 topology file")
     ids = have_topo
 
     if any(paths.patient_benchmarks("_").parent.glob("*.parquet")):
-        from eegtda.benchmarks.stage import collect  # Stage 9 rows -> a fresh cohort table
+        from eegtda.benchmarks.stage import collect  # Stage 6 rows -> a fresh cohort table
 
         collect(cfg)
     bench_all = pd.read_parquet(paths.benchmarks_table).set_index("patient_id")

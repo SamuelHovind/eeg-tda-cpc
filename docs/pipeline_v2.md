@@ -20,21 +20,30 @@ and routine quantitative EEG already explain?
 
 The per-patient cloud design, including its long-monitoring tier, is dropped (see below).
 
-## Stages (mapping to the current registry)
+## Stages (renumbered 2026-11-26, in run order)
 
-| # | v2 stage | Change from v1 |
-|--:|---|---|
-| 0 | Cohort, audit, split; days 1-2 selection; duplicate check | add EDF-header duplicate/contiguity check |
-| 1 | Harmonisation (19 ch, 128 Hz, notch 50+60 Hz) | unchanged |
-| 2 | Sub-epoch QC and windows | QC moves to the sub-epoch level |
-| 3 | Connectivity per window and band (+ split halves) | adds halves and delta-band design |
-| 4-5 | Outcome-blind pilot | new gates (below) |
-| 6 | Window selection per patient (fixed N_w) | replaces patient clouds |
-| 7 | Within-window graph topology + nulls | replaces cloud PH |
-| 8 | Window-to-window variability | replaces recurrence endpoint |
-| 9 | Classical benchmarks on the same windows | extended list |
-| 11 | Statistics | same machinery, new readouts |
-| 12 | Cohort state space (Mapper) + interpretation | was optional |
+| # | Was | Stage | Runs | Outcomes |
+|--:|--:|---|---|---|
+| | | **A. Outcome-blind, secure side, before the lock** | | |
+| 0 | 0 | Cohort: analysis set (days 1-2, 19 channels, duplicates), split, exclusion flow | secure | counts only |
+| 1 | 1 | Harmonisation (19 ch, 128 Hz, notch 50+60 Hz) | secure | blind |
+| 2 | 2 | Windows and sub-epoch quality checks | secure | blind |
+| 3 | 3 | Connectivity per window and band (+ split halves, surrogates) | secure | blind |
+| 4 | 7 | Within-window graph topology + nulls (window selection included) | secure | blind |
+| 5 | 8 | Window-to-window variability | secure | blind |
+| 6 | 9 | Classical benchmarks and nuisance covariates on the same windows | secure | blind |
+| 7 | 4-5 | Pilot diagnostics and decision rules (pilot patients, aggregates only) | secure | blind |
+| | | **B. Outside, between pilot and lock** | | |
+| 8 | 10 | Validation: simulations at the measured pilot levels; lock | your machine | none |
+| | | **C. Outcome-linked, secure side, after the lock** | | |
+| 9 | 11 | Statistics: discovery, then one confirmation | secure | yes |
+| 10 | 12 | Interpretation (Mapper deferred) | secure | yes |
+
+Removed with the renumbering: old Stage 4-5 stubs (reliability pilot, PCA check) and old Stage 6
+(patient clouds, `sampling/`), the recurrence and autocorrelation modules, and the decisions
+`suppressed_windows_in_primary_cloud`, `sampling_bins`, `cloud_size`, `n_subsamples`,
+`min_coverage_rule`, `recurrence_*`. Kept until Stage 9 is rewritten (its tests still use them):
+`topology/persistence.py`, `stats/secondary.py`, `use_pca`, `pca_n_components`.
 
 ## Stage 0: cohort
 
@@ -44,7 +53,8 @@ The per-patient cloud design, including its long-monitoring tier, is dropped (se
   one copy. Contiguity of a patient's files recorded.
 - Existing CPC-stratified discovery/confirmation split; the pilot is an outcome-blind subset of
   discovery.
-- Exclusions (too little clean data, see Stage 6) are counted by CPC group and reported.
+- Exclusions (outside days 1-2, incomplete layout, duplicate copies; too few usable windows from
+  Stage 4) are counted by CPC group in results/cohort_flow.csv.
 
 ## Stage 1: harmonisation (built)
 
@@ -54,7 +64,7 @@ notches at 50 and 60 Hz, stored in the recording's own reference.
 ## Stage 2: sub-epochs, quality and windows
 
 - Re-reference when loading: `average` *proposed*, `laplacian` as prespecified sensitivity.
-- Windows: 60 s, non-overlapping (*proposed*; 30 s windows are used only for Stage 8).
+- Windows: 60 s, non-overlapping (*proposed*; 30 s windows are used only for Stage 5).
 - Sub-epochs inside each window, Hann taper, 50 % overlap:
   - theta-alpha (4-13 Hz, primary band): 2 s -> 59 per 60 s window
   - delta (1-4 Hz, secondary band): 4 s -> 29 per 60 s window (2 s gives only ~1 Hz resolution)
@@ -63,7 +73,7 @@ notches at 50 and 60 Hz, stored in the recording's own reference.
   sub-epochs; exactly K are used (seeded choice) so every window has the same estimation noise:
   K = 50 (theta-alpha), K = 25 (delta), *proposed*.
 - Background descriptors per window: amplitude, suppression fraction (< 10 uV), burst-suppression
-  ratio, continuity. Suppressed windows are kept and flagged (see Stage 7, nulls).
+  ratio, continuity. Suppressed windows are kept and flagged (see Stage 4, nulls).
 
 ## Stage 3: connectivity
 
@@ -73,7 +83,7 @@ notches at 50 and 60 Hz, stored in the recording's own reference.
 - The same estimate from the odd and the even sub-epochs (split halves), for the noise estimate.
 - Null SD at K=59 (2 s, 50 %) is about 0.019 per edge; at K=29 about 0.027.
 
-## Stage 6: window selection per patient
+## Window selection per patient (inside Stage 4)
 
 - Patient eligible if it has at least N_w kept 60 s windows on days 1-2. N_w = 10 *proposed*, set
   from the outcome-free count of clean windows (`coverage_counts.py` gives recorded minutes, an
@@ -81,7 +91,7 @@ notches at 50 and 60 Hz, stored in the recording's own reference.
 - Exactly N_w windows per patient are used (seeded random subset, repeated and averaged), so the
   patient summaries have comparable noise whatever the recording length.
 
-## Stage 7: within-window topology
+## Stage 4: within-window topology
 
 ### The "point cloud"
 
@@ -131,30 +141,30 @@ dissimilarities directly.
 - Static: the same topology on the patient's mean matrix (average of the N_w matrices).
 - Scalars: mean area under delta_beta1, mean max persistence; delta band versions secondary.
 
-## Stage 8: window-to-window variability (secondary)
+## Stage 5: window-to-window variability (secondary)
 
 - Variability windows of `variability_window_s` (30 s proposed, 60 s the alternative; piloted),
   analysis_minutes x 60 / variability_window_s of them per patient (seeded random subset of the
   usable ones).
 - Per window, on the full estimate and its split halves: area under the excess Betti-1 curve
-  (Stage 7 readout) and log characteristic path length (Stage 9 comparator; Kustermann et al.
+  (Stage 4 readout) and log characteristic path length (Stage 6 comparator; Kustermann et al.
   use the variance of the raw path length, which grows as 1/coupling^2, so the log is used:
   its SD is a relative variability that does not depend on the coupling level).
 - Per readout, the noise-corrected SD: sqrt(max(observed variance - mean (half1 - half2)^2 / 4, 0)).
   The raw SD and the noise variance are kept for the pilot checks and as a sensitivity.
 - No time ordering (lags, autocorrelation): most recordings are too short for it.
 
-## Stage 9: classical benchmarks (same windows) - kept deliberately short
+## Stage 6: classical benchmarks (same windows) - kept deliberately short
 
 TDA is the main analysis; the benchmarks are the standard measures of comparable post-arrest EEG
-studies, computed on exactly the windows Stage 7 used (`selected_window_id`), and nothing more:
+studies, computed on exactly the windows Stage 4 used (`selected_window_id`), and nothing more:
 
 - quantitative EEG: amplitude, suppression fraction, relative delta and theta-alpha power,
   spectral entropy;
 - connectivity level: mean dwPLI^2 (primary band, as estimated, not clipped);
 - graph measures (weighted, Brain Connectivity Toolbox conventions): clustering coefficient
   (Onnela) and log characteristic path length with edge length 1 / dwPLI^2 (the measures of
-  Kustermann et al. 2020; its window-to-window variance is Stage 8), and global efficiency with the
+  Kustermann et al. 2020; its window-to-window variance is Stage 5), and global efficiency with the
   same edge length (Carrasco-Gomez et al. 2021; added 2026-11-26). Edge length 1 - dwPLI^2 was
   dropped (2026-11-26): at realistic dwPLI^2 every shortest path is then the direct edge and the
   path length is exactly 1 - mean dwPLI^2.
@@ -165,7 +175,7 @@ only for the continuous-background sensitivity. Not included (decided 2026-11-26
 normalised graph measures, modularity, Fiedler value, MST, a benchmark-set decision; the short
 fixed list is itself the pre-registration.
 
-## Stages 4-5: outcome-blind pilot gates (lock before outcome)
+## Stage 7: outcome-blind pilot gates (lock before outcome)
 
 1. Split-half reliability of each readout across windows (patient level).
 2. Not explained by estimation noise: readouts adjusted for the split-half noise level keep their
@@ -174,7 +184,7 @@ fixed list is itself the pre-registration.
 4. Choices to lock: band (theta-alpha *proposed*), reference, window length (60 s *proposed*), K,
    N_w, rank vs absolute filtration, landscape grid, whether the persistent Laplacian stays.
 
-## Stage 11: statistics
+## Stage 9: statistics
 
 - Outcome: grouped CPC 1-2 / 3 / 4-5 as ordinal; 1-2 vs 4-5 as sensitivity.
 - Primary test (one): mean delta_beta1(rho) curve differs across groups, simultaneous curve test
@@ -186,7 +196,11 @@ fixed list is itself the pre-registration.
   removed; N_w = 5 and 20.
 - Discovery first, then exactly one confirmation run with everything locked.
 
-## Stage 12: cohort state space (secondary, Tier 1b) and interpretation
+## Stage 10: interpretation; cohort state space (Mapper) deferred
+
+Mapper is deferred (decided 2026-11-26): the stub stays, nothing in the main question depends on
+it. The plan below is kept for later.
+
 
 - **This is the real point cloud:** every kept 60 s window of every discovery patient is one point
   z in R^171 (about 10,000 points). Two versions: as is (level) and patient-centred (z minus the
@@ -200,10 +214,9 @@ fixed list is itself the pre-registration.
 ## Dropped (decided 2026-11-24)
 
 The per-patient point-cloud design is abandoned, including the descriptive run on the ~55
-long-monitoring patients. v1 Stages 6 (patient clouds) and 8 (recurrence endpoint) and their
-decisions (`sampling_bins`, `cloud_size`, `n_subsamples`, `use_pca`, recurrence_*) are retired; the
-code stays until Stage 8 (variability) and the registry are rewired. Window selection, the v2 Stage
-6 step, is done inside Stage 7 (decision `analysis_minutes`, converted to windows).
+long-monitoring patients. The v1 patient-cloud and recurrence stages and their decisions were
+removed in the 2026-11-26 renumbering (see the stage table above). Window selection is done inside
+Stage 4 (decision `analysis_minutes`, converted to windows).
 
 ## Stage 2 as built (2026-11-24)
 
@@ -218,31 +231,31 @@ dwPLI^2 per window and band from the clean sub-epochs (`subepoch_count_rule`, pr
 `all_clean`; `fixed_k` as the alternative), odd/even split halves, a within-window surrogate null
 on the primary band (circular shifts of each channel's sub-epoch sequence, at least 2 sub-epochs
 apart, pooled 95th percentile, `frac_edges_above_null`), and window benchmarks (amplitude, band
-power, mean dwPLI^2, n_used). Writes the Stage 7 contract plus `_var` arrays for Stage 8. On
+power, mean dwPLI^2, n_used). Writes the Stage 4 contract plus `_var` arrays for Stage 5. On
 synthetic data: uncoupled pink noise gives about 5 % of edges above the null; a planted lagged
 alpha source in 6 channels is found in every window. Details in docs/pipeline.md.
 
-## Stage 9 as built (2026-11-26)
+## Stage 6 as built (2026-11-26)
 
-Nuisance covariates on the Stage 7 windows (`nu_recorded_min`, `nu_frac_unusable`,
-`nu_edge_noise_sd`, `nu_day`), exclusion markers that follow Stage 7, and the `collect` step
+Nuisance covariates on the Stage 4 windows (`nu_recorded_min`, `nu_frac_unusable`,
+`nu_edge_noise_sd`, `nu_day`), exclusion markers that follow Stage 4, and the `collect` step
 writing the cohort table. Comparators, all built: `bm_amplitude`, `bm_suppression`,
 `bm_rel_theta_alpha`, `bm_rel_delta` (window table), `bm_mean_dwpli`, `bm_clustering`,
 `bm_log_path_length` (log scale since 2026-11-26), `bm_efficiency` (benchmarks/graph_measures.py, numpy only, clustering and path
-length identical to networkx in tests), `bm_spectral_entropy` (Stage 3, added 2026-11-26). Stage 11
+length identical to networkx in tests), `bm_spectral_entropy` (Stage 3, added 2026-11-26). Stage 9
 now reads the table: `bm_` columns are comparators, `nu_` columns adjust only when named in
 `covariate_set` (proposed: sex + the four nuisance covariates), incomplete rows are dropped and
 counted.
 
-## Stage 8 as built (2026-11-26)
+## Stage 5 as built (2026-11-26)
 
 `temporal/variability.py` and `temporal/stage.py`: the readouts above on the Stage 3 `_var` arrays,
 output `processed/temporal/{pid}.parquet` (`sd_`, `sd_raw_`, `noise_var_` per readout, n_windows,
-window_s) or an `.excluded.json`. Stage 8 refuses variability windows cut at another length than
+window_s) or an `.excluded.json`. Stage 5 refuses variability windows cut at another length than
 `variability_window_s` (rerun Stages 2 and 3). New decision `analysis_minutes` (8 proposed = the
-10-minute group, 16 = the 20-minute group) replaces `n_windows_per_patient`: Stages 7 and 8 both
+10-minute group, 16 = the 20-minute group) replaces `n_windows_per_patient`: Stages 4 and 5 both
 convert it to windows, so they cover the same number of usable minutes. In a synthetic check the
-correction recovers the true spread (raw variance overstates it by the noise variance). Stage 11
+correction recovers the true spread (raw variance overstates it by the noise variance). Stage 9
 still expects the v1 recurrence columns for its secondary endpoint and reports it unavailable;
 switching it to these readouts is the next step there.
 
@@ -254,7 +267,7 @@ times (`possible_duplicate` kept when the start time is unreadable), contiguity 
 `results/cohort_flow.csv` counts every step by CPC group with cells under 5 masked. Details in
 docs/pipeline.md.
 
-## Stage 7 edge ranking (2026-11-26)
+## Stage 4 edge ranking (2026-11-26)
 
 Decision `edge_ranking` (`raw` | `node_residual`, proposed node_residual): the raw-ranking Betti-1
 excess is lowered by uneven electrode strength alone; node_residual ranks the electrode-level
@@ -262,7 +275,7 @@ residuals of the edges' normal scores, against a matching null. Both rankings ar
 pilot can choose outcome-blind (pilot/electrode_strength.py). Details and numbers in
 docs/pipeline.md and decisions.yaml.
 
-## Stage 7 as built (2026-11-24)
+## Stage 4 as built (2026-11-24)
 
 - `topology/graph_topology.py`, numpy only (secure side): rank and absolute edge filtrations,
   flag-complex H0 (union-find) and H1 (mod-2 reduction with bitset columns), identical to ripser in
@@ -270,14 +283,14 @@ docs/pipeline.md and decisions.yaml.
   run, `topology.rank_null_orders`); excess curves; scalars; persistent Laplacian; split-half
   noise variance; seeded selection of exactly analysis_minutes x 60 / window_length_s usable windows.
 - `topology/stage.py` reads the Stage 3 contract (`z_{band}`, `z_{band}_halves`, `usable_{band}`,
-  `window_id`) and writes curves named for Stage 11 (`{betti|landscape}_h{0|1}_{norm|raw}[_variant]`,
+  `window_id`) and writes curves named for Stage 9 (`{betti|landscape}_h{0|1}_{norm|raw}[_variant]`,
   variants `excess`, `static`, `static_excess`, `..._altband`), plus `scalar_*`, `window_*`,
   `noise_var_*`. Too few windows: no topology file, a `.excluded.json` with counts.
 - Measured on synthetic windows: a random edge order gives a Betti-1 curve peaking at about 11
   loops near density 0.27; the null's 95th percentile of the longest H1 bar is about 0.43 in
   density, so "bars above the null" is a strict readout. A planted 4-electrode loop is born at
   density 4/171 and passes it; heavy noise shrinks the excess area toward 0.
-- Not yet: Stage 11 pointing its primary test at the `excess` variant.
+- Not yet: Stage 9 pointing its primary test at the `excess` variant.
 
 ## Cost
 

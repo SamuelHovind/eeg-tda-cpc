@@ -1,4 +1,4 @@
-"""Stage 11 on disk: data loading contract, discovery -> frozen features -> one-shot confirmation."""
+"""Stage 9 on disk: data loading contract, discovery -> frozen features -> one-shot confirmation."""
 
 import dataclasses
 import json
@@ -96,7 +96,7 @@ def test_discovery_then_one_shot_confirmation(project):
     assert disc["n_patients"] == 60 and disc["primary"]["joint"]["p_trend"] < 0.1
     assert (paths.stats_dir / "discovery" / "frozen_norm.npz").exists()
     assert disc["figures"] and all(__import__("pathlib").Path(f).exists() for f in disc["figures"])
-    assert disc["secondary_temporal"]["available"] is False  # Stage 8 outputs do not exist yet
+    assert disc["secondary_temporal"]["available"] is False  # Stage 5 outputs do not exist yet
     assert disc["sensitivities"]["cpc_1_2_vs_4_5"]["available"]
     assert not paths.confirmation_lock.exists()
 

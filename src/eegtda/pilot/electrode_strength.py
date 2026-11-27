@@ -1,7 +1,7 @@
 """Pilot gate for decision `edge_ranking` (outcome-blind): does electrode strength drive the
 raw-ranking Betti-1 excess?
 
-Reads the Stage 7 files of the given patients (primary band) and reports, across patients:
+Reads the Stage 4 files of the given patients (primary band) and reports, across patients:
   * node_r2: share of edge variance explained by one level per electrode, against its chance
     level (n - 1) / (E - 1) = 0.106 for 19 electrodes. Near chance: electrode strength is even
     and the two rankings should agree. Well above: the raw ranking is at risk.
@@ -64,13 +64,13 @@ def electrode_strength_report(cfg: Config, patient_ids: list[str]) -> dict:
                     ranking = chosen
                 elif chosen != ranking:
                     raise ValueError(
-                        "Stage 7 files were made with different edge_ranking values; rerun Stage 7"
+                        "Stage 4 files were made with different edge_ranking values; rerun Stage 4"
                     )
                 other = "node_residual" if chosen == "raw" else "raw"
                 tag = RANKING_TAG[other]
                 if f"scalar_auc_excess_h1_{tag}" not in t.files or "scalar_node_r2" not in t.files:
                     raise ValueError(
-                        "Stage 7 files predate the edge-ranking readouts; rerun Stage 7"
+                        "Stage 4 files predate the edge-ranking readouts; rerun Stage 4"
                     )
                 primary = float(t["scalar_auc_excess_h1"])
                 alt = float(t[f"scalar_auc_excess_h1_{tag}"])
@@ -82,7 +82,7 @@ def electrode_strength_report(cfg: Config, patient_ids: list[str]) -> dict:
     return {
         "n_patients": int(v["node_r2"].size),
         "n_without_topology": n_missing,
-        "edge_ranking_in_stage7": ranking,
+        "edge_ranking_in_stage4": ranking,
         "node_r2": _quantiles(v["node_r2"]),
         "node_r2_chance": node_r2_chance(19),
         "share_node_r2_above_2x_chance": float(np.mean(v["node_r2"] > 2 * node_r2_chance(19)))

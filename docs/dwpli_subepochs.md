@@ -2,7 +2,7 @@
 
 Each window of W seconds (30 or 60) is cut into K sub-epochs of L seconds with a Hann taper; the
 debiased wPLI^2 is computed per frequency bin across the K sub-epochs and averaged over the band.
-The pilot (Stage 4) may compare designs; the proposal is the plain non-overlapping design.
+The pilot (Stage 7) may compare designs; the proposal is the plain non-overlapping design.
 
 | Design (W = 30 s unless stated) | K | Band-average SD (null) | Plain wPLI^2 (null) |
 |---|--:|--:|--:|

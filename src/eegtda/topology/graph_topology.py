@@ -16,7 +16,7 @@ curves are computed once (`rank_null`). Readouts relative to it ("excess") shrin
 edge order is dominated by estimation noise: noise attenuates them instead of creating loops.
 
 H0 of a complete filtration is the minimum spanning tree (deaths = MST values), so it is a
-classical measure; it is still returned so Stage 11 can use H0/H1 blocks.
+classical measure; it is still returned so Stage 9 can use H0/H1 blocks.
 
 Edge ranking (decision `edge_ranking`, the input of the rank filtration):
   * "raw": rank the edge values themselves.
@@ -335,7 +335,7 @@ def window_readouts(
     pl_pairs: tuple[tuple[float, float], ...] = (),
     check_null: RankNull | None = None,
 ) -> dict[str, np.ndarray]:
-    """All Stage 7 readouts of one window's edge vector z.
+    """All Stage 4 readouts of one window's edge vector z.
 
     The rank filtration ranks `ranking_input(z, null.ranking)`; the absolute ("raw") filtration
     and mean_w always use z. node_r2 / node_sd: electrode-level diagnostics of z. With
@@ -422,9 +422,9 @@ def patient_graph_topology(
     `null` fixes the edge ranking (decision `edge_ranking`); `check_null`, if given, adds the
     other ranking's H1 readouts (see `window_readouts`) for the pilot comparison.
 
-    * curves: mean over windows, keys as in `window_readouts` (Stage 11 contract).
+    * curves: mean over windows, keys as in `window_readouts` (Stage 9 contract).
     * static: curves of the patient's mean matrix, variant `static` (and `static_excess`).
-    * scalar_{name}: mean over windows; window_{name}: the per-window values (for Stage 8/9).
+    * scalar_{name}: mean over windows; window_{name}: the per-window values (for Stage 5/6).
     * with halves (n_windows, 2, E) from odd/even sub-epochs: noise_var_{name}, the estimated
       estimation-noise variance of ONE full-window value, mean over windows, from
       Var(full) ~ Var(half1 - half2) / 4 (each half has half the sub-epochs; approximate for

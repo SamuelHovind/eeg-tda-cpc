@@ -1,19 +1,21 @@
 # Decisions to lock before confirmation (spec only; read-only by convention).
 #
-# Each entry is decided by a named stage on DISCOVERY / PILOT data, outcome-blind where noted,
-# then frozen with:   eegtda decisions lock <name> <value-as-yaml> --rationale "..."
+# Every entry is settled outcome-blind in the pilot (Stage 7) or, for the Stage 9 statistics
+# settings, before Stage 9 first reads outcomes; `stage` is the FIRST stage that uses it (the
+# orchestrator refuses that stage until it is locked, or proposed with --allow-proposed). Freeze:
+#   eegtda decisions lock <name> <value-as-yaml> --rationale "..."
 # Locks are recorded in configs/decisions.locked.yaml (commit it: it is the audit trail).
 #
 # `proposed` is only used when running with --allow-proposed (pilot / dev runs).
 
 reference:
-  stage: 4
+  stage: 2
   description: Common re-reference scheme.
   options: [average, laplacian]
   proposed: average
 
 window_length_s:
-  stage: 4
+  stage: 2
   description: >
     Pipeline v2: length of the non-overlapping primary windows (topology, benchmarks). Toy
     simulations (docs/simulations.md; project note on window length): 60 s windows (K=59 at
@@ -23,9 +25,9 @@ window_length_s:
   proposed: 60
 
 variability_window_s:
-  stage: 4
+  stage: 2
   description: >
-    Pipeline v2: length of the non-overlapping windows for window-to-window variability (Stage 8).
+    Pipeline v2: length of the non-overlapping windows for window-to-window variability (Stage 5).
     30 s gives twice the windows of 60 s (a better SD: 16 vs 8 windows from 8 minutes) and catches
     faster fluctuations; 60 s halves the estimation noise per window, so the noise correction
     subtracts less. Piloted outcome-blind (split-half reliability of the corrected SD, its
@@ -34,13 +36,13 @@ variability_window_s:
   proposed: 30
 
 band:
-  stage: 4
+  stage: 2
   description: Primary connectivity band (the other is secondary).
   options: [theta_alpha, delta]
   proposed: theta_alpha
 
 sub_epoch_design:
-  stage: 4
+  stage: 2
   description: >
     Sub-epoch length (s) and overlap (Hann taper) inside each window for the dwPLI estimate, either
     one design for all bands or one per band. Simulation (uncoupled pink noise, 4-13 Hz): 2 s / 50 %
@@ -55,7 +57,7 @@ sub_epoch_design:
   proposed: {theta_alpha: {sub_epoch_s: 2.0, overlap: 0.5}, delta: {sub_epoch_s: 4.0, overlap: 0.5}}
 
 clean_subepoch_fraction:
-  stage: 4
+  stage: 2
   description: >
     Pipeline v2: a window is usable for a band if at least K = floor(fraction x n_max) of its
     sub-epochs pass the artifact checks, and Stage 3 then uses exactly K, so every window of a scale
@@ -65,7 +67,7 @@ clean_subepoch_fraction:
   proposed: 0.85
 
 subepoch_count_rule:
-  stage: 4
+  stage: 3
   description: >
     Pipeline v2: which clean sub-epochs of a usable window enter the dwPLI^2 estimate. all_clean:
     every clean one (at least K by the usability rule), so a 60 s theta-alpha window uses 50-59;
@@ -76,57 +78,20 @@ subepoch_count_rule:
   options: [all_clean, fixed_k]
   proposed: all_clean
 
-suppressed_windows_in_primary_cloud:
-  stage: 4
-  description: >
-    Whether suppressed-background windows enter the primary cloud. If their dwPLI is
-    indistinguishable from estimation noise, exclude them and treat suppression time as a benchmark.
-  options: [true, false]
-  proposed: true
-
 use_pca:
-  stage: 5
+  stage: 9
   description: Project edge vectors with a patient-weighted PCA (only if it preserves within-patient distances).
   options: [true, false]
   proposed: false
 
 pca_n_components:
-  stage: 5
+  stage: 9
   description: Number of PCA components (null if use_pca is false).
   options: [null, 8]
   proposed: null
 
-sampling_bins:
-  stage: 6
-  description: >
-    Clock-time bins over the primary epoch for equal-per-bin sampling. Needs time since ROSC at
-    hour resolution; metadata.csv only has days_from_arrest (see docs/dataset.md), so this
-    proposal may have to become per-day / per-recording bins.
-  options: ["n_bins x bin_hours"]
-  proposed: {n_bins: 4, bin_hours: 6}
-
-cloud_size:
-  stage: 6
-  description: Windows per patient cloud (fixed across patients).
-  options: [300]
-  proposed: 300
-
-n_subsamples:
-  stage: 6
-  description: Repeated subsamples per patient; downstream summaries are averaged.
-  options: [20]
-  proposed: 20
-
-min_coverage_rule:
-  stage: 6
-  description: >
-    Minimum clean-window coverage per patient (per bin and total). Set AFTER the Stage 0 audit,
-    without reference to outcome. Excluded patients are counted by CPC.
-  options: ["free-form rule"]
-  proposed: null
-
 landscape_grid:
-  stage: 7
+  stage: 4
   description: >
     Fixed grid for persistence landscapes / Betti curves. Pipeline v2: the filtration parameter is
     edge density (rank filtration, "norm") or 1 - dwPLI^2 (absolute, "raw"), both in [0, 1], so one
@@ -135,13 +100,13 @@ landscape_grid:
   proposed: {start: 0.0, stop: 1.0, n_points: 101}
 
 landscape_n_levels:
-  stage: 7
+  stage: 4
   description: Number of landscape levels.
   options: [3, 5]
   proposed: 5
 
 h0_h1_weighting:
-  stage: 7
+  stage: 9
   description: >
     Relative weight of the H0 and H1 landscape blocks in the joint primary test, e.g.
     {h0: 1.0, h1: 1.0}. Each block is first divided by its discovery-sample total SD (frozen), so the
@@ -149,26 +114,8 @@ h0_h1_weighting:
   options: ["{h0: w0, h1: w1}"]
   proposed: {h0: 1.0, h1: 1.0}
 
-recurrence_lags_min:
-  stage: 8
-  description: Lags (minutes) for the recurrence curve R_i(lag).
-  options: [[1, 5, 15, 30]]
-  proposed: [1, 5, 15, 30]
-
-recurrence_quantile:
-  stage: 8
-  description: Quantile of each patient's own pairwise distances defining the recurrence radius r_i.
-  options: ["free-form"]
-  proposed: null
-
-recurrence_summary:
-  stage: 8
-  description: The single prespecified scalar summarizing R_i(lag) over lags.
-  options: ["free-form"]
-  proposed: null
-
 landscape_n_components:
-  stage: 11
+  stage: 9
   description: >
     Number of landscape principal components used by the ordered-logit and incremental-value models
     (the PCA is fitted on discovery data and frozen). Fixed in discovery, never tuned on confirmation.
@@ -176,7 +123,7 @@ landscape_n_components:
   proposed: 10
 
 outcome_coding:
-  stage: 11
+  stage: 9
   description: >
     Primary outcome coding. 1-2 vs 4-5 is always run as a labelled sensitivity analysis. The
     held-out classification benchmark always uses 1-2 vs 3-5 (positive class = worse outcome).
@@ -184,11 +131,11 @@ outcome_coding:
   proposed: ordinal_1_5
 
 covariate_set:
-  stage: 11
+  stage: 9
   description: >
     Covariates for adjustment (comparators, the bm_ columns, are handled separately in the
     incremental-value model). Names are columns of the patients table (metadata.csv provides only
-    sex) or Stage 9 nuisance columns (nu_: recorded minutes, share of unusable windows, edge
+    sex) or Stage 6 nuisance columns (nu_: recorded minutes, share of unusable windows, edge
     estimation noise, day since arrest). nu_ columns not named here are not used at all.
   options: ["free-form list"]
   proposed: [sex, nu_recorded_min, nu_frac_unusable, nu_edge_noise_sd, nu_day]
@@ -197,8 +144,8 @@ analysis_minutes:
   stage: 4
   description: >
     Pipeline v2: usable minutes every patient contributes, the same for all patients so their
-    summaries have comparable noise. Each stage converts it to windows at its own length: Stage 7
-    uses analysis_minutes x 60 / window_length_s primary windows, Stage 8 analysis_minutes x 60 /
+    summaries have comparable noise. Each stage converts it to windows at its own length: Stage 4
+    uses analysis_minutes x 60 / window_length_s primary windows, Stage 5 analysis_minutes x 60 /
     variability_window_s variability windows (a seeded random subset of the usable ones; patients
     with fewer are excluded and counted). 8 = the 10-minute group (about 515 patients with >= 10
     recorded minutes on days 1-2), 16 = the 20-minute group (about half of them). Chosen
@@ -208,7 +155,7 @@ analysis_minutes:
   proposed: 8
 
 persistent_laplacian_pairs:
-  stage: 7
+  stage: 4
   description: >
     Pipeline v2, exploratory: (a, b) edge-density pairs at which the first persistent Laplacian of
     the rank filtration is summarised (smallest positive eigenvalue, nullity). Empty list = off.
@@ -218,7 +165,7 @@ persistent_laplacian_pairs:
 edge_ranking:
   stage: 4
   description: >
-    Pipeline v2: what the rank (edge-density) filtration ranks in Stages 7-8. raw = the dwPLI^2
+    Pipeline v2: what the rank (edge-density) filtration ranks in Stages 4-5. raw = the dwPLI^2
     values; node_residual = their normal scores minus the best fit of a_i + a_j (one level per
     electrode), each against its own random-order null (exact for any noise distribution).
     Uneven electrode strength alone makes the raw-ranking Betti-1 excess negative (threshold-like
@@ -227,9 +174,9 @@ edge_ranking:
     loops node_residual also found more bars above the null (0.16 vs 0.07 per window; 0.31 vs
     0.01 with electrode effects). Cost: the normal-score step compresses strong edges, so small
     loops are found less often than by residuals of the raw values (0.41), whose null is wrong for
-    skewed dwPLI^2 noise. Stage 7 stores both rankings (`_rawrank` / `_noderes` readouts) and
+    skewed dwPLI^2 noise. Stage 4 stores both rankings (`_rawrank` / `_noderes` readouts) and
     `node_r2` / `node_sd`, so the pilot decides outcome-blind from pilot/electrode_strength.py:
     node_r2 against its chance level (0.106 for 19 electrodes) and how strongly the raw-ranking
-    excess tracks node_sd. Stage 10 should confirm the sensitivity on planted structure.
+    excess tracks node_sd. Stage 8 should confirm the sensitivity on planted structure.
   options: [raw, node_residual]
   proposed: node_residual

@@ -11,12 +11,13 @@ How the private dataset maps on, and what it cannot support: [`docs/dataset.md`]
 
 ## Status
 
-Repository **outline**. The plumbing works and is tested (config, decision locking, stage registry,
-CLI, outcome-blind guard, one-shot confirmation guard, vectorisation, outcome coding, surrogates),
-and **Stage 0 is implemented** against the dataset's `metadata.csv` + JSON sidecars (ingestion,
-channel mapping, CPC-stratified split, pilot sample, coverage), as is the **dwPLI estimator**
-(Hann sub-epochs, optional overlap, odd/even and contiguous split halves). Stages 1-12 are typed stubs with
-docstrings that carry the agreed spec.
+Pipeline v2 (`docs/pipeline_v2.md`): within-window topology of the 19-electrode dwPLI^2 graph.
+Stages are numbered in run order (`eegtda stages`): 0-7 run on the secure side, outcome-blind,
+before the lock (cohort, harmonisation, windows, connectivity, topology, variability, benchmarks,
+pilot diagnostics); 8 runs outside (validation simulations, then the lock); 9-10 run on the secure
+side after the lock (statistics with one confirmation run, interpretation). Stages 0-6 are built
+and tested end to end; Stage 7 has the electrode-strength gate; Stages 8 and 9 (v2) are next. See
+`docs/pipeline.md` for the stage map and status.
 
 ## Install
 
@@ -80,7 +81,7 @@ results/                         not committed
 2. Run S1-S3, then S4/S5/S10 on the pilot subset with `--allow-proposed` (outcome-blind).
 3. `eegtda decisions lock <name> <value> --rationale "..."` for each pilot decision.
 4. Run S1-S3 on everyone, then S6-S9, then S11 on discovery; lock the remaining choices.
-5. `eegtda confirm` - **once**. Then `eegtda run 12` for interpretation.
+5. `eegtda confirm` - **once**. Then `eegtda run 10` for interpretation.
 
 `eegtda decisions status` shows what is still unlocked.
 

@@ -1,4 +1,4 @@
-"""End-to-end checks of the Stage 11 analysis on synthetic cohorts with real persistence landscapes.
+"""End-to-end checks of the Stage 9 analysis on synthetic cohorts with real persistence landscapes.
 
 The three scenarios are the three possible readings of a topological difference:
   none      -> nothing is detected;
@@ -27,7 +27,7 @@ def _settings(scheme="ordinal_1_5", seed=1):
 
 
 def _run(effect, tmp_path, full=False, seed=11):
-    # 300 patients; shape strength 1.4 is detected in every seed tried (11-14), see docs/stage11.md
+    # 300 patients; shape strength 1.4 is detected in every seed tried (11-14), see docs/statistics.md
     d = make_cohort(effect, n_per_cpc=60, n_pts=100, seed=seed, strength=1.4)
     st = _settings()
     fr = get_frozen(d, st, "norm", "", tmp_path / "discovery", fit=True)

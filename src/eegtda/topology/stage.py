@@ -1,4 +1,4 @@
-"""Stage 7 entry point (per patient), pipeline v2: within-window graph topology.
+"""Stage 4 entry point (per patient), pipeline v2: within-window graph topology.
 
 Input contract (written by Stage 3, `Paths.connectivity(pid)`, .npz):
     z_{band}          (n_windows, 171) debiased wPLI^2 edge vectors, one row per 60 s window
@@ -6,7 +6,7 @@ Input contract (written by Stage 3, `Paths.connectivity(pid)`, .npz):
     usable_{band}     (n_windows,) bool optional: window had at least K clean sub-epochs
     window_id         (n_windows,) int optional
 for every band in `connectivity.bands_hz`. The primary band is decision `band`; the other band's
-outputs carry the variant suffix `_altband` (Stage 11 contract).
+outputs carry the variant suffix `_altband` (Stage 9 contract).
 
 Output (`Paths.topology(pid)`, .npz): curves `{betti|landscape}_h{0|1}_{norm|raw}[_variant]`
 (variants: excess, static, static_excess, and `_altband` versions), `scalar_*`, `window_*`,
@@ -16,7 +16,7 @@ filtration uses decision `edge_ranking`; the other ranking's H1 readouts are sto
 n_bars_above_null), with the electrode-level diagnostics `node_r2` / `node_sd`, so the pilot can
 compare the two without rerunning. A patient with fewer than
 analysis_minutes x 60 / window_length_s usable windows in the primary band gets no topology file, only
-`<file>.excluded.json` with counts; Stage 11 then counts it as "without topology".
+`<file>.excluded.json` with counts; Stage 9 then counts it as "without topology".
 """
 
 from __future__ import annotations
@@ -91,12 +91,12 @@ def topology_for_patient(
         z = np.asarray(conn[key], dtype=float)
         usable = np.asarray(conn.get(f"usable_{band}", np.ones(len(z), dtype=bool)), dtype=bool)
         avail = np.flatnonzero(usable)
-        rng = make_rng(cfg.project.seed, "stage7", patient_id, band)
+        rng = make_rng(cfg.project.seed, "stage4", patient_id, band)
         pick = select_windows(avail.size, s["n_windows"], rng)
         if pick is None:
             if band == s["band"]:
                 return {"excluded": {"usable_windows": int(avail.size), "required": s["n_windows"]}}
-            log.info("Stage 7 %s: secondary band %s has too few windows; skipped", patient_id, band)
+            log.info("Stage 4 %s: secondary band %s has too few windows; skipped", patient_id, band)
             continue
         idx = avail[pick]
         halves = conn.get(f"z_{band}_halves")
@@ -134,8 +134,8 @@ def run(cfg: Config, patient_id: str | None = None) -> None:
     if "excluded" in res:
         dst.unlink(missing_ok=True)
         marker.write_text(json.dumps(res["excluded"]), encoding="utf-8")
-        log.info("Stage 7 %s: excluded (%s)", patient_id, res["excluded"])
+        log.info("Stage 4 %s: excluded (%s)", patient_id, res["excluded"])
         return
     marker.unlink(missing_ok=True)
     np.savez_compressed(dst, **res)
-    log.info("Stage 7 %s: %d windows -> %s", patient_id, int(res["n_windows"]), dst)
+    log.info("Stage 4 %s: %d windows -> %s", patient_id, int(res["n_windows"]), dst)

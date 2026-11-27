@@ -1,5 +1,5 @@
 """Simulated multichannel EEG with KNOWN state-switching structure, to check that the pipeline
-(Stages 1-9) separates it from spectrum-preserving surrogates and recovers planted differences."""
+(Stages 1-6) separates it from spectrum-preserving surrogates and recovers planted differences."""
 
 from __future__ import annotations
 
@@ -13,4 +13,4 @@ def simulate_state_switching(
 ) -> tuple[np.ndarray, np.ndarray]:
     """Return (eeg: (n_channels, n_samples), state_sequence). Planted differences should include
     repertoire size, dwell time, ordered vs random transitions, and estimator-noise level."""
-    raise NotImplementedError("Stage 10")
+    raise NotImplementedError("Stage 8")

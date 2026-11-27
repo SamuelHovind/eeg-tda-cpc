@@ -24,7 +24,7 @@ log = get_logger("pipeline")
 class Stage:
     id: int
     name: str
-    phase: str  # phase0_pilot | phase1_discovery | phase3_interpretation (phase2 = `confirm`)
+    phase: str  # A_secure_blind | B_outside | C_secure_outcome (see PHASES)
     module: str
     summary: str
     entry: str = "run"
@@ -33,29 +33,41 @@ class Stage:
     requires: tuple[str, ...] = ()  # decisions that must be locked (or proposed, for pilots)
 
 
+# Stages are numbered in the order they run (renumbered 2026-11-26; docs/pipeline_v2.md has the
+# mapping from the old numbers). A: secure side, before the lock (Stage 0 reads outcomes only to
+# count exclusions and stratify the split). B: outside, on exported aggregates and simulations.
+# C: secure side, after every decision is locked.
+PHASES = {
+    "A_secure_blind": "secure side, outcome-blind, before the lock",
+    "B_outside": "your machine: simulations and the lock",
+    "C_secure_outcome": "secure side, outcome-linked, after the lock",
+}
+
 STAGES: tuple[Stage, ...] = (
     Stage(
         0,
-        "cohort_audit_split",
-        "phase0_pilot",
+        "cohort",
+        "A_secure_blind",
         "eegtda.cohort.stage",
-        "Inclusion, metadata, coverage map by CPC/site, discovery/confirmation split.",
+        "Analysis set (days 1-2, 19 channels, duplicate copies), CPC-stratified split, pilot,"
+        " exclusion flow by CPC group (counts only).",
         outcome_blind=False,
     ),
     Stage(
         1,
         "harmonize",
-        "phase0_pilot",
+        "A_secure_blind",
         "eegtda.preprocessing.stage",
-        "Channel map, unit scale, anti-aliased resample, band-pass + notch. No re-reference (Stages 2-3).",
+        "Channel map, unit scale, anti-aliased resample to 128 Hz, band-pass + notch. No"
+        " re-reference (Stages 2-3).",
         per_patient=True,
     ),
     Stage(
         2,
         "windows_qc_background",
-        "phase0_pilot",
+        "A_secure_blind",
         "eegtda.windows.stage",
-        "v2: non-overlapping windows at two scales, per-band sub-epoch QC, ACNS-style background.",
+        "Non-overlapping windows at two scales, per-band sub-epoch QC, ACNS-style background.",
         per_patient=True,
         requires=(
             "window_length_s",
@@ -69,9 +81,9 @@ STAGES: tuple[Stage, ...] = (
     Stage(
         3,
         "connectivity",
-        "phase0_pilot",
+        "A_secure_blind",
         "eegtda.connectivity.stage",
-        "v2: dwPLI^2 edge vectors per band and window from the clean sub-epochs, split halves,"
+        "dwPLI^2 edge vectors per band and window from the clean sub-epochs, split halves,"
         " surrogate null, window benchmarks.",
         per_patient=True,
         requires=(
@@ -84,43 +96,11 @@ STAGES: tuple[Stage, ...] = (
     ),
     Stage(
         4,
-        "reliability_pilot",
-        "phase0_pilot",
-        "eegtda.pilot.stage",
-        "Outcome-blind split-half reliability; proposes window length, band, suppressed-window rule.",
-        entry="run_reliability",
-    ),
-    Stage(
-        5,
-        "metric_projection_check",
-        "phase0_pilot",
-        "eegtda.pilot.stage",
-        "Euclidean on full edge vectors vs patient-weighted PCA; keep PCA only if it preserves distances.",
-        entry="run_metric_check",
-        requires=("window_length_s", "band", "sub_epoch_design"),
-    ),
-    Stage(
-        6,
-        "sample_clouds",
-        "phase1_discovery",
-        "eegtda.sampling.stage",
-        "Equal windows per patient from clock-time bins; repeated subsamples; coverage rule.",
-        per_patient=True,
-        requires=(
-            "suppressed_windows_in_primary_cloud",
-            "sampling_bins",
-            "cloud_size",
-            "n_subsamples",
-            "min_coverage_rule",
-        ),
-    ),
-    Stage(
-        7,
         "graph_topology",
-        "phase1_discovery",
+        "A_secure_blind",
         "eegtda.topology.stage",
-        "Pipeline v2: within-window flag-complex topology of the 19-electrode dwPLI graph (rank +"
-        " absolute filtration), null-relative curves, split-half noise, patient means.",
+        "Within-window flag-complex topology of the 19-electrode dwPLI^2 graph (rank + absolute"
+        " filtration, both edge rankings), null-relative curves, split-half noise, patient means.",
         per_patient=True,
         requires=(
             "band",
@@ -133,11 +113,11 @@ STAGES: tuple[Stage, ...] = (
         ),
     ),
     Stage(
-        8,
+        5,
         "window_variability",
-        "phase1_discovery",
+        "A_secure_blind",
         "eegtda.temporal.stage",
-        "v2: noise-corrected window-to-window SD of the excess H1 area and of path length.",
+        "Noise-corrected window-to-window SD of the excess H1 area and of log path length.",
         per_patient=True,
         requires=(
             "band",
@@ -149,38 +129,48 @@ STAGES: tuple[Stage, ...] = (
         ),
     ),
     Stage(
-        9,
+        6,
         "patient_benchmarks",
-        "phase1_discovery",
+        "A_secure_blind",
         "eegtda.benchmarks.stage",
-        "v2: nuisance covariates and classical benchmarks on the windows Stage 7 used.",
+        "Nuisance covariates and classical benchmarks on the windows Stage 4 used.",
         per_patient=True,
         requires=("band",),
     ),
     Stage(
-        10,
-        "pipeline_validation",
-        "phase0_pilot",
-        "eegtda.validation.stage",
-        "Spectrum-preserving surrogates + simulated state switching; Gaussian null as sensitivity only.",
+        7,
+        "pilot_diagnostics",
+        "A_secure_blind",
+        "eegtda.pilot.stage",
+        "Outcome-blind pilot diagnostics on the pilot patients (aggregates only): so far the"
+        " electrode-strength gate; the full set of pilot tests and decision rules is next.",
+        entry="run_diagnostics",
     ),
     Stage(
-        11,
+        8,
+        "validation",
+        "B_outside",
+        "eegtda.validation.stage",
+        "Simulations set to the measured pilot levels (planted structure, noise correction);"
+        " informs the locked decisions. Runs outside the secure environment.",
+    ),
+    Stage(
+        9,
         "statistics",
-        "phase1_discovery",
+        "C_secure_outcome",
         "eegtda.stats.stage",
-        "Group comparison of landscapes/Betti curves, joint H0+H1 test, incremental value, held-out "
-        "classification benchmark, secondary temporal, sensitivities.",
+        "Group comparison of the topology readouts, incremental value over the benchmarks,"
+        " held-out classification, secondary variability, sensitivities; then one confirmation.",
         entry="run_discovery",
         outcome_blind=False,
         requires=("outcome_coding", "covariate_set", "h0_h1_weighting", "landscape_n_components"),
     ),
     Stage(
-        12,
+        10,
         "interpretation",
-        "phase3_interpretation",
+        "C_secure_outcome",
         "eegtda.interpretation.stage",
-        "Quantitative description of the windows/patients driving differences; outcome-blind Mapper atlas.",
+        "Quantitative description of the windows/patients driving differences (Mapper deferred).",
         outcome_blind=False,
     ),
 )

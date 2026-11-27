@@ -2,7 +2,7 @@
 
 Stages flagged `outcome_blind` run inside `with outcome_blind():`. Any attempt to read the
 outcome-linked table inside that context raises OutcomeAccessError. This makes the pilot
-(Stages 4-5, 10) and all feature extraction (Stages 1-9) incapable of peeking at CPC.
+(Stages 7-7, 8) and all feature extraction (Stages 1-6) incapable of peeking at CPC.
 """
 
 from __future__ import annotations

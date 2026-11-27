@@ -1,4 +1,4 @@
-"""The locked Stage 11 analysis, written against `StatsData` so it can run on the real cohort, on a
+"""The locked Stage 9 analysis, written against `StatsData` so it can run on the real cohort, on a
 subset, or on synthetic data in tests.
 
 Order of work (each block is reported separately, nothing is selected on the outcome):

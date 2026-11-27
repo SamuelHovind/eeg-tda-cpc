@@ -1,4 +1,4 @@
-"""Weighted graph measures of one window's 19-electrode dwPLI^2 graph (Stage 9 comparators). Numpy only.
+"""Weighted graph measures of one window's 19-electrode dwPLI^2 graph (Stage 6 comparators). Numpy only.
 
 Conventions are the standard ones of the Brain Connectivity Toolbox (Rubinov & Sporns 2010), as
 used in post-arrest connectivity studies (Kustermann et al. 2020; Carrasco-Gomez et al. 2021):
@@ -77,7 +77,7 @@ def log_path_length(w: np.ndarray, d: np.ndarray | None = None) -> float:
 
     The log is what the comparators use. Path length scales as 1/c when every weight is multiplied
     by c, so on the log scale the overall coupling level is an additive offset: the across-window
-    SD of the log (Stage 8) does not grow just because coupling is weak, and the right tail from
+    SD of the log (Stage 5) does not grow just because coupling is weak, and the right tail from
     near-zero weights (1/w is large) is compressed.
     """
     pl = characteristic_path_length(w, d)

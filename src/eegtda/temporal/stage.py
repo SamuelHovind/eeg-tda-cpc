@@ -1,9 +1,9 @@
-"""Stage 8 entry point (per patient), pipeline v2: window-to-window variability.
+"""Stage 5 entry point (per patient), pipeline v2: window-to-window variability.
 
 Uses the variability-scale arrays of Stage 3 (`z_{band}_var`, `z_{band}_var_halves`,
 `usable_{band}_var`, `window_id_var`; primary band), whose windows Stage 2 cut at
 `variability_window_s`. Exactly analysis_minutes x 60 / variability_window_s usable windows are
-taken (seeded random subset, independent of Stage 7's choice); a patient with fewer gets no row,
+taken (seeded random subset, independent of Stage 4's choice); a patient with fewer gets no row,
 only `<file>.excluded.json` with counts. Readouts and the noise correction: temporal/variability.py.
 
 Output `Paths.temporal(pid)` (.parquet), one row: patient_id, n_windows, window_s, and per readout
@@ -51,7 +51,7 @@ def variability_for_patient(cfg: Config, patient_id: str) -> pd.DataFrame | dict
         usable = np.asarray(npz[f"usable_{band}_var"], dtype=bool)
         z_all, h_all, ids = npz[f"z_{band}_var"], npz[f"z_{band}_var_halves"], npz["window_id_var"]
     avail = np.flatnonzero(usable)
-    pick = select_windows(avail.size, n_needed, make_rng(cfg.project.seed, "stage8", patient_id))
+    pick = select_windows(avail.size, n_needed, make_rng(cfg.project.seed, "stage5", patient_id))
     if pick is None:
         return {"excluded": {"usable_windows": int(avail.size), "required": n_needed}}
     idx = avail[pick]
@@ -73,7 +73,7 @@ def variability_for_patient(cfg: Config, patient_id: str) -> pd.DataFrame | dict
         "window_s": window_s,
     }
     row.update(res)
-    log.debug("Stage 8 %s: windows %s", patient_id, ids[idx].tolist())
+    log.debug("Stage 5 %s: windows %s", patient_id, ids[idx].tolist())
     return pd.DataFrame([row])
 
 
@@ -86,12 +86,12 @@ def run(cfg: Config, patient_id: str | None = None) -> None:
     if isinstance(res, dict):
         out.unlink(missing_ok=True)
         marker.write_text(json.dumps(res["excluded"]), encoding="utf-8")
-        log.info("Stage 8 %s: excluded (%s)", patient_id, res["excluded"])
+        log.info("Stage 5 %s: excluded (%s)", patient_id, res["excluded"])
         return
     marker.unlink(missing_ok=True)
     res.to_parquet(out, index=False)
     log.info(
-        "Stage 8 %s: %d window(s) of %g s -> %s",
+        "Stage 5 %s: %d window(s) of %g s -> %s",
         patient_id,
         int(res["n_windows"].iloc[0]),
         float(res["window_s"].iloc[0]),

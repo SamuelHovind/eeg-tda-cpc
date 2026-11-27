@@ -1,4 +1,4 @@
-"""Decision `edge_ranking`: electrode-level fit, node_residual ranking, its null, Stage 7 outputs and
+"""Decision `edge_ranking`: electrode-level fit, node_residual ranking, its null, Stage 4 outputs and
 the pilot gate (pilot/electrode_strength.py)."""
 
 from __future__ import annotations
@@ -12,7 +12,7 @@ import pytest
 from eegtda.paths import Paths
 from eegtda.pilot import electrode_strength as es
 from eegtda.topology import graph_topology as gt
-from eegtda.topology import stage as stage7
+from eegtda.topology import stage as stage4
 
 N, E = 19, 171
 IU = np.triu_indices(N, 1)
@@ -93,11 +93,11 @@ def test_check_null_adds_the_other_ranking(nulls):
         gt.window_readouts(z, GRID, 3, nulls["raw"], check_null=nulls["raw"])
 
 
-def test_stage7_stores_both_rankings_and_the_pilot_gate_reads_them(
+def test_stage4_stores_both_rankings_and_the_pilot_gate_reads_them(
     cfg_pilot, tmp_path, monkeypatch
 ):
     monkeypatch.setattr(
-        stage7,
+        stage4,
         "_null",
         lambda *a: gt.rank_null(N, np.array(a[1]), a[2], n_orders=100, seed=1, ranking=a[5]),
     )
@@ -117,13 +117,13 @@ def test_stage7_stores_both_rankings_and_the_pilot_gate_reads_them(
                 for _ in range(4)
             ]
         )
-        res = stage7.topology_for_patient(c, pid, {"z_theta_alpha": z})
+        res = stage4.topology_for_patient(c, pid, {"z_theta_alpha": z})
         assert str(res["edge_ranking"]) == "node_residual"  # the proposed value
         assert "scalar_auc_excess_h1_rawrank" in res and "betti_h1_norm_excess_rawrank" in res
         paths.topology(pid).parent.mkdir(parents=True, exist_ok=True)
         np.savez_compressed(paths.topology(pid), **res)
     report = es.electrode_strength_report(c, ids)
-    assert report["n_patients"] == 8 and report["edge_ranking_in_stage7"] == "node_residual"
+    assert report["n_patients"] == 8 and report["edge_ranking_in_stage4"] == "node_residual"
     assert report["node_r2"]["q75"] > report["node_r2_chance"]
     assert report["spearman_node_sd_vs_auc_raw"] < -0.5  # the bias, across patients
     assert abs(report["spearman_node_sd_vs_auc_node_residual"]) < abs(
