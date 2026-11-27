@@ -24,7 +24,7 @@ from eegtda.preprocessing.edf import EdfFile
 from eegtda.preprocessing.harmonize import harmonize_patient
 from eegtda.schemas import window_benchmark_columns
 from eegtda.topology import graph_topology as gt
-from eegtda.topology import stage as stage7
+from eegtda.topology import stage as stage4
 from eegtda.windows import stage as stage2
 
 from .edf_writer import write_edf
@@ -262,15 +262,15 @@ def test_stage3_refuses_a_grid_that_differs_from_stage2(cfg_pilot, tmp_path):
         stage3.run(_cfg(c, clean_subepoch_fraction=0.95), "P1")
 
 
-def test_stage7_runs_on_stage3_output(run3, monkeypatch):
+def test_stage4_runs_on_stage3_output(run3, monkeypatch):
     c, paths, a, _ = run3
     c = _cfg(c, analysis_minutes=4)
     monkeypatch.setattr(
-        stage7,
+        stage4,
         "_null",
         lambda *x: gt.rank_null(19, np.array(x[1]), x[2], n_orders=100, seed=1, ranking=x[5]),
     )
-    stage7.run(c, "P1")
+    stage4.run(c, "P1")
     with np.load(paths.topology("P1")) as npz:
         assert int(npz["n_windows"]) == 4
         assert set(npz["selected_window_id"].tolist()) <= set(

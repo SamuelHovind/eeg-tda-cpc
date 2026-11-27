@@ -70,7 +70,7 @@ These change the plan as written; they need a decision.
    full. CPC timing should be stated in any write-up.
 5. **Several EDFs per patient, gaps unknown.** Stages 1-3 run per recording (patient stages loop
    over a patient's recordings). Time between files is only known at day resolution, so lagged
-   pairs in the temporal endpoint (Stage 8) must never span a file boundary.
+   pairs in the temporal endpoint (Stage 5) must never span a file boundary.
 6. **Two durations.** `adf_duration_seconds` vs `recording_duration_seconds` (and the JSON-derived
    `json_duration_s`) are all stored; what the difference means (pauses, EDF+D gaps, wall-clock
    vs. recorded time) should be confirmed before using them for coverage rules.
@@ -110,8 +110,9 @@ Open decisions this raises (Stage 1/2 are blocked on the first two):
   natural superset; day 1 alone cannot stand in for it. Narrower than that needs the arrest time
   of day, which the metadata does not have.
 - Only recordings with all 19 scalp channels are analysed (no imputation, no common-8 analysis).
-  Stage 1 skips the rest and counts them. Patients without enough full-layout data are excluded
-  by the Stage 6 `min_coverage_rule`, and the exclusions are reported by CPC.
+  Stage 1 skips the rest and counts them. Patients without enough usable windows are excluded in
+  Stage 4 (`analysis_minutes`), and every exclusion step is counted by CPC group in
+  results/cohort_flow.csv.
 - `scripts/coverage_counts.py` is a single-file, numpy-only, strictly read-only script for the
   secure side. It reads `metadata.csv` and the JSON sidecars (never the EDFs) and prints counts
   only (cells under 5 as `<5`): patients and recorded minutes of full-layout data per day and day
@@ -142,7 +143,7 @@ the pipeline end to end. It is converted to the VIKING layout, so nothing in `sr
 python scripts/npz_to_viking_layout.py <...>/EEG-250Hz_train/train <...>/EEG-250Hz_valid/valid \
     --out <folder outside the repo> --max-minutes 30 --write-config configs/local_npz.yaml
 eegtda run 0 --config configs/local_npz.yaml
-eegtda run 1 --config configs/local_npz.yaml --allow-proposed      # then 2, 3, 7, 8, 9
+eegtda run 1 --config configs/local_npz.yaml --allow-proposed      # then 2, 3, 4, 5, 6 (and 7 for the pilot gate)
 ```
 
 - Source: 225 recordings (200 train, 25 valid), 30-84 min each, 250 Hz, 38 channels in volts
@@ -154,19 +155,19 @@ eegtda run 1 --config configs/local_npz.yaml --allow-proposed      # then 2, 3, 
   `--files-per-patient 2` cuts recordings into consecutive EDFs.
 - Synthetic, seeded, independent of the signal: `cpc_discharge` (a post-arrest-like mix, ~2 %
   blank), `days_from_arrest` (mostly 1-2, a few 0 or 3), header start time. CPC differences on this
-  data are false positives by construction; it can serve as a null check for Stage 11, never as a
+  data are false positives by construction; it can serve as a null check for Stage 9, never as a
   result.
 - `configs/local_npz.yaml` (git-ignored) sends all outputs to `*/npz_test/` folders, so they never
   mix with real-data runs and the Stage 0 split lock is separate.
 
 What a first run on 6 patients (30 min each) showed:
 
-- Stages 0-3 and 7-9 run unchanged; 250 Hz resamples to 128 Hz by the 64/125 polyphase filter.
+- Stages 0-6 run unchanged; 250 Hz resamples to 128 Hz by the 64/125 polyphase filter.
 - The signals are low-amplitude (about 5 uV) and continuous: every window is "continuous", no
   suppression.
 - There is essentially no lagged phase coupling: mean dwPLI^2 is about 0.001 in theta-alpha, and
   under 1 % of edges exceed the surrogate null. The data exercise the code but carry no coupling
-  structure, so they cannot show whether the topology readouts work; that is Stage 10's job
+  structure, so they cannot show whether the topology readouts work; that is Stage 8's job
   (planted structure).
 - A property of the method that this data exposed: the raw-ranking Betti-1 excess is negative on
   this coupling-free data (mean auc_excess_h1 about -0.79 over 27 checked patients, all

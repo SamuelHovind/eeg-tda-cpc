@@ -1,4 +1,4 @@
-"""Stage 8 (pipeline v2): noise-corrected window-to-window variability, and analysis_minutes."""
+"""Stage 5 (pipeline v2): noise-corrected window-to-window variability, and analysis_minutes."""
 
 import json
 
@@ -8,10 +8,10 @@ import pytest
 
 from eegtda.connectivity import stage as stage3
 from eegtda.paths import Paths
-from eegtda.temporal import stage as stage8
+from eegtda.temporal import stage as stage5
 from eegtda.temporal import variability as tv
 from eegtda.topology import graph_topology as gt
-from eegtda.topology import stage as stage7
+from eegtda.topology import stage as stage4
 from eegtda.windows.windowing import windows_for_minutes
 
 from .test_stage3 import _cfg, _dataset
@@ -26,8 +26,8 @@ def through_stage3(cfg_pilot, tmp_path, monkeypatch):
     def small_null(*x):
         return gt.rank_null(19, np.array(x[1]), x[2], n_orders=100, seed=1, ranking=x[5])
 
-    monkeypatch.setattr(stage7, "_null", small_null)
-    monkeypatch.setattr(stage8, "_null", small_null)
+    monkeypatch.setattr(stage4, "_null", small_null)
+    monkeypatch.setattr(stage5, "_null", small_null)
     c = _cfg(_dataset(tmp_path, cfg_pilot), analysis_minutes=4)
     stage3.run(c, "P1")
     return c, Paths.from_config(c)
@@ -77,39 +77,39 @@ def test_noise_correction_recovers_the_true_spread():
     assert np.mean(corr) == pytest.approx(tau**2, rel=0.15)
 
 
-def test_stage8_row_on_the_variability_windows(through_stage3):
+def test_stage5_row_on_the_variability_windows(through_stage3):
     c, paths = through_stage3
-    stage8.run(c, "P1")
+    stage5.run(c, "P1")
     r = pd.read_parquet(paths.temporal("P1")).iloc[0]
     assert r["n_windows"] == 8 and r["window_s"] == 30.0  # 4 min at 30 s
     for name in tv.READOUTS:
         assert np.isfinite([r[f"sd_{name}"], r[f"sd_raw_{name}"], r[f"noise_var_{name}"]]).all()
         assert r[f"sd_{name}"] <= r[f"sd_raw_{name}"] and r[f"noise_var_{name}"] > 0
     # same seed, same windows, same row
-    stage8.run(c, "P1")
+    stage5.run(c, "P1")
     pd.testing.assert_series_equal(pd.read_parquet(paths.temporal("P1")).iloc[0], r)
 
 
-def test_stage8_uses_only_usable_windows_and_excludes_short_patients(through_stage3):
+def test_stage5_uses_only_usable_windows_and_excludes_short_patients(through_stage3):
     c, paths = through_stage3
     with np.load(paths.connectivity("P1")) as npz:
         assert int(npz["usable_theta_alpha_var"].sum()) == 11
-    stage8.run(_cfg(c, analysis_minutes=6), "P1")  # needs 12 windows of 30 s
+    stage5.run(_cfg(c, analysis_minutes=6), "P1")  # needs 12 windows of 30 s
     assert not paths.temporal("P1").exists()
     marker = json.loads(paths.temporal("P1").with_suffix(".excluded.json").read_text())
     assert marker == {"usable_windows": 11, "required": 12}
 
 
-def test_stage8_refuses_windows_cut_at_another_length(through_stage3):
+def test_stage5_refuses_windows_cut_at_another_length(through_stage3):
     c, _ = through_stage3
     with pytest.raises(ValueError, match="rerun Stages 2 and 3"):
-        stage8.run(_cfg(c, variability_window_s=60), "P1")
+        stage5.run(_cfg(c, variability_window_s=60), "P1")
 
 
-def test_stage7_and_stage8_share_the_minutes(through_stage3):
+def test_stage4_and_stage5_share_the_minutes(through_stage3):
     c, paths = through_stage3
-    stage7.run(c, "P1")
-    stage8.run(c, "P1")
+    stage4.run(c, "P1")
+    stage5.run(c, "P1")
     with np.load(paths.topology("P1")) as t:
         n7 = int(t["n_windows"])
     n8 = int(pd.read_parquet(paths.temporal("P1"))["n_windows"].iloc[0])

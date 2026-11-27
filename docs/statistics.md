@@ -1,4 +1,8 @@
-# Stage 11: comparing the CPC groups
+# Stage 9: comparing the CPC groups
+
+> Describes the current (v1-based) statistics machinery, now Stage 9 after the 2026-11-26
+> renumbering. It will be rewritten with the Stage 9 v2 work (CPC 1-2 / 3 / 4-5, the readout chosen
+> in the pilot, incremental value over the benchmarks including clustering).
 
 Two jobs, both patient-level (one landscape vector per patient; the patient is the unit of inference).
 There is **no human EEG review** in this project; the group comparisons and the held-out benchmark
@@ -49,23 +53,23 @@ and whether topology adds to the classical benchmarks.
   taking the one-shot lock, so a missing artefact cannot spend it.
 * Sensitivities re-run the joint test and the incremental value with one change: continuous
   background only, occupancy-equalised, raw scale, CPC 1-2 vs 4-5, Gaussian-null excess, alternative
-  window length / band. Variants that Stage 7 did not compute (and non-neurological CPC 5, which
+  window length / band. Variants that Stage 4 did not compute (and non-neurological CPC 5, which
   needs a cause-of-death column the metadata lacks) are listed as unavailable with the reason.
 
 ## What the upstream stages must provide
 
-Stage 11 cannot run on real data until these exist (contract in `stats/inputs.py`):
+Stage 9 cannot run on real data until these exist (contract in `stats/inputs.py`):
 
 | From | Needed |
 |---|---|
-| Stage 6-7 | per patient `processed/topology/{pid}.npz` with `{landscape,betti}_h{0,1}_{norm|raw}[_variant]` arrays (n_levels, n_grid) averaged over subsamples; variants `cont`, `occ`, `excess`, `altwin`, `altband` for the sensitivities |
-| Stage 9 | `processed/benchmarks.parquet` (patient_id + numeric benchmark columns, no missing values) |
-| Stage 8 | per patient `recurrence_scalar`, `leave_and_return`, `autocorr_scalar` (secondary endpoint; without them it is reported as unavailable) |
+| Stage 4 | per patient `processed/topology/{pid}.npz` with `{landscape,betti}_h{0,1}_{norm|raw}[_variant]` arrays (n_levels, n_grid) averaged over subsamples; variants `cont`, `occ`, `excess`, `altwin`, `altband` for the sensitivities |
+| Stage 6 | `processed/benchmarks.parquet` (patient_id + numeric benchmark columns, no missing values) |
+| Stage 5 | per patient `recurrence_scalar`, `leave_and_return`, `autocorr_scalar` (secondary endpoint; without them it is reported as unavailable) |
 | Stage 0 | patients / recordings / outcomes / split tables (exist) |
 | Decisions | `landscape_grid`, `landscape_n_levels`, `h0_h1_weighting`, `landscape_n_components`, `outcome_coding`, `covariate_set` |
 
-`topology.persistence.patient_topology` (Stage 7) is implemented for `use_pca: false`; Stage 6
-sampling and the Stage 7/8/9 orchestration are not.
+Stages 4-6 (v2) now write these files in their own formats; adapting the inputs is part of the
+Stage 9 v2 rewrite.
 
 ## Validation on synthetic cohorts (`tests/synth_stats.py`)
 

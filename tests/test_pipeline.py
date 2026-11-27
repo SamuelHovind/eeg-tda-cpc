@@ -8,8 +8,12 @@ from eegtda.decisions import DecisionNotLocked
 from eegtda.utils.outcome_guard import OutcomeAccessError, assert_outcome_access_allowed
 
 
-def test_stage_ids_are_0_to_12():
-    assert [s.id for s in pipeline.STAGES] == list(range(13))
+def test_stage_ids_are_0_to_10_in_run_order():
+    assert [s.id for s in pipeline.STAGES] == list(range(11))
+    phases = [s.phase for s in pipeline.STAGES]
+    assert phases == sorted(phases)  # A (secure, blind) -> B (outside) -> C (secure, outcomes)
+    assert all(s.outcome_blind for s in pipeline.STAGES if s.phase == "A_secure_blind" and s.id > 0)
+    assert not any(s.outcome_blind for s in pipeline.STAGES if s.phase == "C_secure_outcome")
 
 
 def test_every_stage_entry_exists():
@@ -31,7 +35,7 @@ def test_every_decision_belongs_to_a_stage_that_exists(cfg: Config):
 
 def test_stage_refuses_without_locked_decisions(cfg: Config):
     with pytest.raises(DecisionNotLocked):
-        pipeline.run_stage(6, cfg)
+        pipeline.run_stage(4, cfg)  # topology needs locked decisions
 
 
 def test_blind_stages_cannot_read_outcomes(cfg: Config, monkeypatch):
@@ -39,8 +43,8 @@ def test_blind_stages_cannot_read_outcomes(cfg: Config, monkeypatch):
         pipeline, "resolve", lambda stage: lambda cfg, patient_id=None: assert_outcome_access_allowed()
     )
     with pytest.raises(OutcomeAccessError):
-        pipeline.run_stage(4, cfg)  # reliability pilot: outcome-blind
-    pipeline.run_stage(12, cfg)  # interpretation: outcome-linked, allowed
+        pipeline.run_stage(7, cfg)  # pilot diagnostics: outcome-blind
+    pipeline.run_stage(10, cfg)  # interpretation: outcome-linked, allowed
 
 
 def test_per_patient_fan_out(cfg_pilot: Config, monkeypatch):
@@ -55,5 +59,5 @@ def test_per_patient_fan_out(cfg_pilot: Config, monkeypatch):
     pipeline.run_stage(1, cfg_pilot, patient_id="b")
     assert calls == ["b"]
     calls.clear()
-    pipeline.run_stage(4, cfg_pilot)  # global stage runs once
+    pipeline.run_stage(7, cfg_pilot)  # global stage runs once
     assert calls == [None]

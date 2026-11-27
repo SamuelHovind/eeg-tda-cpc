@@ -1,1 +1,1 @@
-"""Stage 11: statistics (outcome-linked). Patient is the unit of inference throughout."""
+"""Stage 9: statistics (outcome-linked). Patient is the unit of inference throughout."""

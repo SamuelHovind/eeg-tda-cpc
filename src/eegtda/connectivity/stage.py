@@ -6,7 +6,7 @@ For every window of the Stage 2 table (both scales) and every band in `connectiv
   2. if the window is usable for the band, take its clean sub-epochs (decision
      `subepoch_count_rule`: all clean ones, or exactly K as a seeded random subset);
   3. debiased wPLI^2 from them -> 171-edge vector; the same from the odd and the even used
-     sub-epochs (split halves, for Stage 7's noise estimate);
+     sub-epochs (split halves, for Stage 4's noise estimate);
   4. primary band, primary scale only: within-window surrogate null (connectivity/surrogate_null.py),
      -> share of edges above the pooled 95th percentile;
   5. window benchmarks (connectivity/window_benchmarks.py) from the same sub-epochs.
@@ -16,7 +16,7 @@ Output `Paths.connectivity(pid)` (.npz), rows aligned with the window table, NaN
     variability scale: window_id_var, z_{band}_var, z_{band}_var_halves, usable_{band}_var,
                        n_used_{band}_var
 and the window table rewritten with `schemas.window_benchmark_columns(bands)` appended.
-Stage 7 reads the primary-scale keys; Stage 8 the `_var` ones.
+Stage 4 reads the primary-scale keys; Stage 5 the `_var` ones.
 """
 
 from __future__ import annotations

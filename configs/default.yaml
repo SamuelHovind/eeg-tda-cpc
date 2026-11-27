@@ -3,7 +3,7 @@
 # Everything that is a *pre-specified design decision fixed by the pilot* lives in
 # decisions.yaml (and is frozen in decisions.locked.yaml), NOT here.
 # Values below marked "proposed" are working defaults that were not fixed in the plan;
-# calibrate them outcome-blind in the pilot (Stages 4-5/10).
+# calibrate them outcome-blind in the pilot (Stages 7-7/8).
 
 project:
   name: eeg-tda-cpc
@@ -38,9 +38,6 @@ cohort:
   analysis_days: [1, 2]      # days_from_arrest analysed (day 0 = arrest date; days 1-2 hold the
                              # 24-48 h epoch; decided 2026-11-24, docs/dataset.md). Stage 0 marks
                              # the rest, Stage 1 skips them, the flow table counts them by CPC.
-  comatose_at_h: 24          # inclusion: comatose at 24 h post-ROSC
-  epoch_start_h: 24          # primary epoch (hours since ROSC). NOTE: metadata.csv only has
-  epoch_end_h: 48            # days_from_arrest (day resolution); see docs/dataset.md
   split:
     strategy: stratified_random   # by_site is NOT possible: metadata.csv has no site column
     discovery_fraction: 0.5       # stratified by CPC
@@ -84,20 +81,11 @@ connectivity:
   # which band is primary is a locked decision (plan default: theta_alpha)
   n_surrogates: 10           # within-window surrogates (primary band, 60 s windows); 0 = off
 
-pilot:
-  reliability_ratio_floor: null   # PRE-REGISTER before looking at pilot results
-  candidate_window_lengths_s: [30, 60]
-  candidate_references: [average, laplacian]
-
 topology:
   maxdim: 1
   coeff: 2
   normalize: median_pairwise_distance   # v1 clouds only
   rank_null_orders: 2000                # v2: random edge orders for the rank-filtration null
-
-temporal:
-  autocorrelation_comparator: true
-  time_shuffle_sanity_check: true
 
 validation:
   n_surrogates_per_segment: 20      # proposed
@@ -114,7 +102,7 @@ stats:
   multiplicity: holm
   strata: [sex, layout_id]          # permutations never cross these; layout_id is the hardware proxy (also used for leave-one-layout-out CV)
   min_stratum_size: 10              # smaller strata are pooled
-  classification:                   # held-out benchmark, run in Stage 11 only (needs outcomes)
+  classification:                   # held-out benchmark, run in Stage 9 only (needs outcomes)
     models: [logistic, rbf_svm]
     n_splits: 5
     n_repeats: 3

@@ -24,19 +24,19 @@ from eegtda.utils.outcome_guard import outcome_blind
 def build_atlas(cfg: Config, patient_ids: list[str], variant: str = "raw") -> Any:
     """variant in cfg.mapper.variants; runs a small cover grid with bootstrapped atlases."""
     with outcome_blind():
-        raise NotImplementedError("Stage 12")
+        raise NotImplementedError("Stage 10")
 
 
 def assign_windows(atlas: Any, z: np.ndarray) -> np.ndarray:
     """Frozen assignment of windows to nodes (-1 = unassigned)."""
-    raise NotImplementedError("Stage 12")
+    raise NotImplementedError("Stage 10")
 
 
 def node_purity(atlas: Any, patient_of_window: np.ndarray) -> np.ndarray:
     """Share of each node's windows from its dominant patient."""
-    raise NotImplementedError("Stage 12")
+    raise NotImplementedError("Stage 10")
 
 
 def compare_with_clustering(cfg: Config, atlas: Any, z: np.ndarray) -> dict[str, float]:
     """Agreement/information of the atlas relative to k-means (cfg.mapper.compare_with)."""
-    raise NotImplementedError("Stage 12")
+    raise NotImplementedError("Stage 10")

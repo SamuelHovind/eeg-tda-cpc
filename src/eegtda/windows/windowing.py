@@ -1,7 +1,7 @@
 """Non-overlapping windows at two scales (pipeline v2, docs/pipeline_v2.md).
 
-  * "primary":     decision `window_length_s` (proposed 60 s): topology and benchmarks (Stages 7, 9)
-  * "variability": decision `variability_window_s` (proposed 30 s): window-to-window SD (Stage 8)
+  * "primary":     decision `window_length_s` (proposed 60 s): topology and benchmarks (Stages 4, 6)
+  * "variability": decision `variability_window_s` (proposed 30 s): window-to-window SD (Stage 5)
 
 Windows of one scale never overlap, never span two files and never extend past the end of a
 recording; the tail shorter than a window is dropped. (v1's between-window overlap, decision

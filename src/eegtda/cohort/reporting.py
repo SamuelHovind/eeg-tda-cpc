@@ -1,7 +1,7 @@
 """Stage 0 deliverables: flow diagram counts and CPC distribution tables.
 
 The flow table (results/cohort_flow.csv) is for export from the secure side: CPC grouped
-1-2 / 3 / 4-5 / missing, cells 1-4 masked. Rerun Stage 0 after Stage 7 to add the window-count step.
+1-2 / 3 / 4-5 / missing, cells 1-4 masked. Rerun Stage 0 after Stage 4 to add the window-count step.
 """
 
 from __future__ import annotations
@@ -38,7 +38,7 @@ def flow_counts(cfg: Config) -> pd.DataFrame:
     """Unmasked counts by CPC group at each inclusion step (patients and recordings).
 
     Steps: everyone in metadata.csv -> a recording on the analysis days -> a 19-channel recording
-    there (= eligible) -> enough usable windows for Stage 7 (only once Stage 7 has run for every
+    there (= eligible) -> enough usable windows for Stage 4 (only once Stage 4 has run for every
     eligible patient). Recording rows show what the day, layout and duplicate rules removed.
     Outcome-linked; counts only.
     """
@@ -67,7 +67,7 @@ def flow_counts(cfg: Config) -> pd.DataFrame:
     ]
     if eligible and len(topo) + len(excluded) == len(eligible):
         steps.append(
-            ("patients", "with enough usable windows (Stage 7)", group[group.index.isin(topo)])
+            ("patients", "with enough usable windows (Stage 4)", group[group.index.isin(topo)])
         )
     r_on = rec[rec["in_analysis_days"]]
     r_full = r_on[r_on["eeg_complete"].astype(bool)]

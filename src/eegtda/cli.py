@@ -9,7 +9,7 @@ from collections.abc import Sequence
 import yaml
 
 from eegtda.config import Config
-from eegtda.pipeline import STAGES, run_stage
+from eegtda.pipeline import PHASES, STAGES, run_stage
 
 
 def _add_config(p: argparse.ArgumentParser) -> None:
@@ -63,10 +63,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
 
     if args.cmd == "stages":
-        for s in STAGES:
-            kind = "per-patient" if s.per_patient else "global"
-            blind = "blind" if s.outcome_blind else "outcome-linked"
-            print(f"{s.id:>2}  {s.phase:<22} {s.name:<24} {kind:<12} {blind:<15} {s.summary}")
+        for phase, label in PHASES.items():
+            print(f"{phase} ({label})")
+            for s in (s for s in STAGES if s.phase == phase):
+                kind = "per-patient" if s.per_patient else "global"
+                blind = "blind" if s.outcome_blind else "outcome-linked"
+                print(f"  {s.id:>2}  {s.name:<22} {kind:<12} {blind:<15} {s.summary}")
         return 0
 
     cfg = Config.load(args.config, allow_proposed=args.allow_proposed)

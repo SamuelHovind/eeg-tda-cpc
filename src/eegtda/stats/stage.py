@@ -1,4 +1,4 @@
-"""Stage 11 entry points (global, outcome-linked).
+"""Stage 9 entry points (global, outcome-linked).
 
 Discovery fits what must be frozen (block scales, landscape PCA) and writes its results under
 ``results/stats/discovery``. Confirmation loads the frozen features and runs the same analysis once
@@ -64,7 +64,7 @@ class _Encoder(json.JSONEncoder):
 def analyse(
     data: StatsData, settings: AnalysisSettings, out_dir: Path, fit: bool, n_jobs: int = 1
 ) -> dict[str, Any]:
-    """Everything Stage 11 reports, on `data`, into `out_dir` (results.json + figures)."""
+    """Everything Stage 9 reports, on `data`, into `out_dir` (results.json + figures)."""
     out_dir.mkdir(parents=True, exist_ok=True)
     frozen_dir = out_dir.parent / "discovery"  # confirmation reads what discovery froze
     frozen = get_frozen(data, settings, "norm", "", frozen_dir, fit)
@@ -86,17 +86,17 @@ def analyse(
             d.temporal, y, d.benchmarks, d.covariates, settings.ordinal, settings.alpha
         )
     else:
-        results["secondary_temporal"] = {"available": False, "reason": "Stage 8 outputs missing"}
+        results["secondary_temporal"] = {"available": False, "reason": "Stage 5 outputs missing"}
 
     (out_dir / "results.json").write_text(json.dumps(results, indent=2, cls=_Encoder))
-    log.info("Stage 11 results written to %s", out_dir)
+    log.info("Stage 9 results written to %s", out_dir)
     return results
 
 
 def _locked_analysis(cfg: Config, subset: Subset, fit: bool) -> None:
     paths = Paths.from_config(cfg)
     data = load_stats_data(cfg, subset)
-    log.info("Stage 11 on %d %s patients (%s)", data.n, subset, data.meta)
+    log.info("Stage 9 on %d %s patients (%s)", data.n, subset, data.meta)
     analyse(data, settings_from_config(cfg), paths.stats_dir / subset, fit)
 
 

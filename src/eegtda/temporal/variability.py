@@ -1,10 +1,10 @@
-"""Window-to-window variability with the estimation noise removed (Stage 8, pipeline v2). Numpy only.
+"""Window-to-window variability with the estimation noise removed (Stage 5, pipeline v2). Numpy only.
 
 For each selected variability window (decision `variability_window_s`) two readouts are computed,
 on the full estimate and on its odd / even split halves (Stage 3):
 
-  auc_excess_h1   area under the excess Betti-1 curve of the rank filtration (Stage 7 readout)
-  log_path_length log of the characteristic path length, edge length 1 / dwPLI^2 (Stage 9
+  auc_excess_h1   area under the excess Betti-1 curve of the rank filtration (Stage 4 readout)
+  log_path_length log of the characteristic path length, edge length 1 / dwPLI^2 (Stage 6
                   comparator). Kustermann et al. 2020 use the variance of the path length itself;
                   on the raw scale that variance grows as 1/coupling^2, so weakly coupled
                   patients look more variable for that reason alone. The SD of the log is a

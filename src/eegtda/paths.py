@@ -72,16 +72,13 @@ class Paths:
     def connectivity(self, pid: str) -> Path:  # Stage 3: Z (n_windows x 171) + window_ids
         return self.interim / "connectivity" / f"{pid}.npz"
 
-    def clouds(self, pid: str) -> Path:  # Stage 6: subsample indices into Z
-        return self.processed / "clouds" / f"{pid}.npz"
-
-    def topology(self, pid: str) -> Path:  # Stage 7: landscapes + Betti curves (mean over subsamples)
+    def topology(self, pid: str) -> Path:  # Stage 4: landscapes + Betti curves (mean over subsamples)
         return self.processed / "topology" / f"{pid}.npz"
 
-    def temporal(self, pid: str) -> Path:  # Stage 8: R_i(lag), summary scalar, comparators
+    def temporal(self, pid: str) -> Path:  # Stage 5: R_i(lag), summary scalar, comparators
         return self.processed / "temporal" / f"{pid}.parquet"
 
-    def patient_benchmarks(self, pid: str) -> Path:  # Stage 9
+    def patient_benchmarks(self, pid: str) -> Path:  # Stage 6
         return self.processed / "benchmarks" / f"{pid}.parquet"
 
     # --- Aggregates and reports -------------------------------------------------------------
@@ -90,15 +87,15 @@ class Paths:
         return self.processed / "benchmarks.parquet"
 
     @property
-    def pilot_dir(self) -> Path:  # Stages 4-5
+    def pilot_dir(self) -> Path:  # Stage 7
         return self.results / "pilot"
 
     @property
-    def validation_dir(self) -> Path:  # Stage 10
+    def validation_dir(self) -> Path:  # Stage 8
         return self.results / "validation"
 
     @property
-    def stats_dir(self) -> Path:  # Stage 11
+    def stats_dir(self) -> Path:  # Stage 9
         return self.results / "stats"
 
     @property
@@ -106,7 +103,7 @@ class Paths:
         return self.stats_dir / "confirmation.lock"
 
     @property
-    def interpretation_dir(self) -> Path:  # Stage 12
+    def interpretation_dir(self) -> Path:  # Stage 10
         return self.results / "interpretation"
 
     def ensure(self, *paths: Path) -> None:

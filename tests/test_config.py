@@ -14,7 +14,6 @@ def test_default_config_loads(cfg: Config, tmp_path: Path):
     assert cfg.dataset.columns["cpc"] == "cpc_discharge"
     assert cfg.dataset.channel_aliases["T3"] == "T7"
     assert cfg.connectivity.bands_hz["theta_alpha"] == [4.0, 13.0]
-    assert cfg.pilot.reliability_ratio_floor is None  # must be pre-registered by the user
     assert cfg.root == tmp_path.resolve()
 
 

@@ -1,4 +1,4 @@
-"""Stage 9 -> Stage 11: the cohort table is rebuilt from the patient rows, nu_ columns enter only as
+"""Stage 6 -> Stage 9: the cohort table is rebuilt from the patient rows, nu_ columns enter only as
 named covariates, bm_ columns are the comparators, incomplete rows are dropped and counted."""
 
 import numpy as np
@@ -10,11 +10,11 @@ from eegtda.paths import Paths
 from eegtda.stats.inputs import load_stats_data
 
 from .synth_stats import make_cohort
-from .test_stage11 import LOCKS, _small
+from .test_statistics import LOCKS, _small
 
 
 @pytest.fixture
-def stage9_project(cfg: Config):
+def stage6_project(cfg: Config):
     cfg = _small(cfg)
     d = make_cohort("shape", n_per_cpc=12, n_pts=60, seed=5, strength=1.4)
     paths = Paths.from_config(cfg)
@@ -47,8 +47,8 @@ def stage9_project(cfg: Config):
     return cfg, d, paths, ids
 
 
-def test_stage11_reads_stage9_rows(stage9_project):
-    cfg, d, paths, ids = stage9_project
+def test_stage9_reads_stage6_rows(stage6_project):
+    cfg, d, paths, ids = stage6_project
     data = load_stats_data(cfg, "discovery")
     assert paths.benchmarks_table.exists()  # rebuilt from the patient rows
     assert data.n == len(ids) - 1 and data.meta["n_incomplete_benchmarks"] == 1  # the NaN row
@@ -66,8 +66,8 @@ def test_stage11_reads_stage9_rows(stage9_project):
     assert data.covariates.loc[pid, "nu_edge_noise_sd"] == pytest.approx(noise)
 
 
-def test_stage11_counts_patients_without_a_stage9_row(stage9_project):
-    cfg, d, paths, ids = stage9_project
+def test_stage9_counts_patients_without_a_stage6_row(stage6_project):
+    cfg, d, paths, ids = stage6_project
     paths.patient_benchmarks(ids[0]).unlink()
     data = load_stats_data(cfg, "discovery")
     assert data.meta["n_without_benchmarks"] == 1 and data.n == len(ids) - 2

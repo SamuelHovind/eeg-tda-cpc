@@ -2,7 +2,7 @@
 
 Sensitivities that need an upstream recomputation (continuous-background clouds, occupancy
 equalisation, Gaussian-null excess, alternative window length / band) read the matching curve
-variant from the Stage 7 files (`landscape_h0_norm_cont`, ...). If a variant was not computed the
+variant from the Stage 4 files (`landscape_h0_norm_cont`, ...). If a variant was not computed the
 sensitivity is reported as unavailable with the reason, never silently skipped.
 """
 

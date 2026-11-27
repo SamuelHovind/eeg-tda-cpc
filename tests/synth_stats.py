@@ -1,4 +1,4 @@
-"""Synthetic patient cohorts with REAL persistence landscapes, for testing Stage 11.
+"""Synthetic patient cohorts with REAL persistence landscapes, for testing Stage 9.
 
 Each patient is a cloud of connectivity-like points; the CPC group shifts a latent property:
 
@@ -10,7 +10,7 @@ Each patient is a cloud of connectivity-like points; the CPC group shifts a late
                   (trace and participation ratio unchanged): a topological difference the classical
                   spread/dimension benchmarks cannot see directly.
 
-Benchmarks are computed from the cloud the way Stage 9 will (trace, participation ratio, mean
+Benchmarks are computed from the cloud the way Stage 6 will (trace, participation ratio, mean
 nearest-neighbour distance, raw H0 total persistence) plus a noisy amplitude proxy.
 """
 

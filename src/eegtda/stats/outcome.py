@@ -29,4 +29,4 @@ def encode_outcome(cpc: pd.Series, scheme: str) -> pd.Series:
 def is_non_neurological_death(cause_of_death: pd.Series) -> pd.Series:
     """Flag CPC 5 deaths from non-neurological causes (cardiac, multi-organ failure, ...).
     Category coding is dataset-specific. Used for the 'exclude non-neurological CPC 5' sensitivity."""
-    raise NotImplementedError("Stage 11: dataset-specific coding")
+    raise NotImplementedError("Stage 9: dataset-specific coding")

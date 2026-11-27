@@ -1,7 +1,7 @@
-"""Stage 9 (pipeline v2): one row per patient of classical benchmarks and nuisance covariates.
+"""Stage 6 (pipeline v2): one row per patient of classical benchmarks and nuisance covariates.
 
-Everything is computed on exactly the windows Stage 7 used (`selected_window_id` in the topology
-file), so topology and benchmarks describe the same data. A patient Stage 7 excluded (too few
+Everything is computed on exactly the windows Stage 4 used (`selected_window_id` in the topology
+file), so topology and benchmarks describe the same data. A patient Stage 4 excluded (too few
 usable windows) is excluded here too. The list is deliberately short (docs/pipeline_v2.md):
 TDA is the main analysis, the benchmarks are the standard comparators of similar studies.
 
@@ -87,20 +87,20 @@ class PatientInputs:
     primary_band: str
     bands: tuple[str, ...]  # connectivity.bands_hz, primary first
     windows: pd.DataFrame  # the full Stage 2/3 window table of the patient
-    selected: pd.DataFrame  # the rows Stage 7 used, in window_id order
+    selected: pd.DataFrame  # the rows Stage 4 used, in window_id order
     connectivity: dict[str, np.ndarray]  # Stage 3 arrays
     recordings: pd.DataFrame  # the patient's rows of the Stage 0 recordings table
 
 
 def load_inputs(cfg: Config, patient_id: str) -> PatientInputs | None:
-    """Inputs for one patient, or None if Stage 7 excluded the patient."""
+    """Inputs for one patient, or None if Stage 4 excluded the patient."""
     paths = Paths.from_config(cfg)
     topo = paths.topology(patient_id)
     if not topo.exists():
         if topo.with_suffix(".excluded.json").exists():
             return None
         raise FileNotFoundError(
-            f"Stage 7 output missing for {patient_id}: run Stage 7 first ({topo})"
+            f"Stage 4 output missing for {patient_id}: run Stage 4 first ({topo})"
         )
     with np.load(topo) as npz:
         selected_ids = np.asarray(npz["selected_window_id"], dtype=np.int64)
@@ -110,14 +110,14 @@ def load_inputs(cfg: Config, patient_id: str) -> PatientInputs | None:
     missing = [c for c in window_benchmark_columns(bands) if c not in windows.columns]
     if missing:
         raise ValueError(
-            f"{patient_id}: the window table lacks Stage 3 columns {missing}; rerun Stage 3 (and Stage 7)"
+            f"{patient_id}: the window table lacks Stage 3 columns {missing}; rerun Stage 3 (and Stage 4)"
         )
     with np.load(paths.connectivity(patient_id)) as npz:
         conn = {k: npz[k] for k in npz.files}
     sel = windows[windows["window_id"].isin(selected_ids)].sort_values("window_id")
     if len(sel) != selected_ids.size or not (sel["scale"] == "primary").all():
         raise ValueError(
-            f"{patient_id}: Stage 7 selected windows that are not primary windows of the table"
+            f"{patient_id}: Stage 4 selected windows that are not primary windows of the table"
         )
     rec = pd.read_parquet(paths.recordings_table)
     rec = rec[rec["patient_id"] == patient_id]
@@ -199,7 +199,7 @@ def graph_benchmarks(inp: PatientInputs) -> dict[str, float]:
 
 
 def build_patient_benchmarks(cfg: Config, patient_id: str) -> pd.DataFrame | dict:
-    """One-row frame (patient_id + nu_* [+ bm_*]), or {'excluded': ...} if Stage 7 excluded the patient."""
+    """One-row frame (patient_id + nu_* [+ bm_*]), or {'excluded': ...} if Stage 4 excluded the patient."""
     inp = load_inputs(cfg, patient_id)
     if inp is None:
         marker = Paths.from_config(cfg).topology(patient_id).with_suffix(".excluded.json")

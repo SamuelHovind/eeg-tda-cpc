@@ -56,9 +56,6 @@ class PilotSelectionCfg:
 @dataclass(frozen=True)
 class CohortCfg:
     analysis_days: list[int]  # days_from_arrest values that are analysed (decided: days 1-2)
-    comatose_at_h: float
-    epoch_start_h: float
-    epoch_end_h: float
     split: SplitCfg
     pilot: PilotSelectionCfg
 
@@ -109,24 +106,11 @@ class ConnectivityCfg:
 
 
 @dataclass(frozen=True)
-class PilotCfg:
-    reliability_ratio_floor: Optional[float]  # noqa: UP045
-    candidate_window_lengths_s: list[int]
-    candidate_references: list[str]
-
-
-@dataclass(frozen=True)
 class TopologyCfg:
     maxdim: int
     coeff: int
     normalize: str
     rank_null_orders: int  # random edge orders for the v2 rank-filtration null (computed once)
-
-
-@dataclass(frozen=True)
-class TemporalCfg:
-    autocorrelation_comparator: bool
-    time_shuffle_sanity_check: bool
 
 
 @dataclass(frozen=True)
@@ -193,9 +177,7 @@ class Config:
     preprocessing: PreprocessingCfg
     windows: WindowsCfg
     connectivity: ConnectivityCfg
-    pilot: PilotCfg
     topology: TopologyCfg
-    temporal: TemporalCfg
     validation: ValidationCfg
     stats: StatsCfg
     mapper: MapperCfg

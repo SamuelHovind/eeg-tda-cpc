@@ -1,4 +1,4 @@
-"""Pipeline v2 Stage 7: within-window flag-complex topology of the 19-electrode graph."""
+"""Pipeline v2 Stage 4: within-window flag-complex topology of the 19-electrode graph."""
 
 import ast
 import json
@@ -11,7 +11,7 @@ from eegtda.connectivity.vectorize import edges_to_matrix, matrix_to_edges
 from eegtda.paths import Paths
 from eegtda.stats.inputs import curve_key
 from eegtda.topology import graph_topology as gt
-from eegtda.topology import stage as stage7
+from eegtda.topology import stage as stage4
 
 GRID = np.linspace(0.0, 1.0, 101)
 
@@ -158,7 +158,7 @@ def test_module_is_numpy_only():
     }
 
 
-# ---- Stage 7 runner ---------------------------------------------------------------------------------
+# ---- Stage 4 runner ---------------------------------------------------------------------------------
 def _write_conn(cfg_pilot, pid, n_windows, n_usable, rng):
     paths = Paths.from_config(cfg_pilot)
     paths.connectivity(pid).parent.mkdir(parents=True, exist_ok=True)
@@ -174,14 +174,14 @@ def _write_conn(cfg_pilot, pid, n_windows, n_usable, rng):
     return paths
 
 
-def test_stage7_writes_topology_with_altband_and_noise(cfg_pilot, monkeypatch):
+def test_stage4_writes_topology_with_altband_and_noise(cfg_pilot, monkeypatch):
     monkeypatch.setattr(
-        stage7,
+        stage4,
         "_null",
         lambda *a: gt.rank_null(19, np.array(a[1]), a[2], n_orders=200, seed=1, ranking=a[5]),
     )
     paths = _write_conn(cfg_pilot, "P1", 14, 12, np.random.default_rng(2))
-    stage7.run(cfg_pilot, "P1")
+    stage4.run(cfg_pilot, "P1")
     with np.load(paths.topology("P1")) as npz:
         keys = set(npz.files)
         assert {
@@ -194,25 +194,25 @@ def test_stage7_writes_topology_with_altband_and_noise(cfg_pilot, monkeypatch):
         assert "noise_var_auc_excess_h1" in keys and "noise_var_mean_w_altband" in keys
     # same seed -> same windows
     first = np.load(paths.topology("P1"))["selected_window_id"].copy()
-    stage7.run(cfg_pilot, "P1")
+    stage4.run(cfg_pilot, "P1")
     np.testing.assert_array_equal(np.load(paths.topology("P1"))["selected_window_id"], first)
 
 
-def test_stage7_excludes_patients_with_too_few_windows(cfg_pilot, monkeypatch):
+def test_stage4_excludes_patients_with_too_few_windows(cfg_pilot, monkeypatch):
     monkeypatch.setattr(
-        stage7,
+        stage4,
         "_null",
         lambda *a: gt.rank_null(19, np.array(a[1]), a[2], n_orders=50, seed=1, ranking=a[5]),
     )
     paths = _write_conn(cfg_pilot, "P2", 14, 7, np.random.default_rng(3))
-    stage7.run(cfg_pilot, "P2")
+    stage4.run(cfg_pilot, "P2")
     assert not paths.topology("P2").exists()
     marker = json.loads(paths.topology("P2").with_suffix(".excluded.json").read_text())
     assert marker == {"usable_windows": 7, "required": 8}
     with pytest.raises(FileNotFoundError):
-        stage7.run(cfg_pilot, "nobody")
+        stage4.run(cfg_pilot, "nobody")
 
 
-def test_stage7_needs_locked_decisions(cfg):
+def test_stage4_needs_locked_decisions(cfg):
     with pytest.raises(Exception, match="not locked"):
-        stage7.settings(cfg)
+        stage4.settings(cfg)
