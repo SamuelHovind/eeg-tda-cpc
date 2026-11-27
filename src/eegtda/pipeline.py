@@ -110,6 +110,7 @@ STAGES: tuple[Stage, ...] = (
             "window_length_s",
             "persistent_laplacian_pairs",
             "edge_ranking",
+            "residual_terms",
         ),
     ),
     Stage(
@@ -126,6 +127,7 @@ STAGES: tuple[Stage, ...] = (
             "landscape_grid",
             "landscape_n_levels",
             "edge_ranking",
+            "residual_terms",
         ),
     ),
     Stage(

@@ -269,11 +269,19 @@ docs/pipeline.md.
 
 ## Stage 4 edge ranking (2026-11-26)
 
-Decision `edge_ranking` (`raw` | `node_residual`, proposed node_residual): the raw-ranking Betti-1
+Decision `edge_ranking` (`raw` | `node_residual` | `residual_perm`, proposed node_residual): the raw-ranking Betti-1
 excess is lowered by uneven electrode strength alone; node_residual ranks the electrode-level
 residuals of the edges' normal scores, against a matching null. Both rankings are stored so the
 pilot can choose outcome-blind (pilot/electrode_strength.py). Details and numbers in
 docs/pipeline.md and decisions.yaml.
+
+## Stage 4 candidate readouts (2026-11-27)
+
+Every combination of ranking (raw, noderes, noderes_dist, residperm, residperm_dist), null (own,
+surrogate), aggregation (window mean, patient-mean matrix) and readout (excess AUC, longest bar,
+bars above the null) is stored as `cand_*`, so the pilot decides `edge_ranking`, `residual_terms`,
+`topology_null`, `topology_aggregation` and `primary_readout` without rerunning. Stage 3 stores the
+surrogate edge vectors this needs. Details in docs/pipeline.md.
 
 ## Stage 4 as built (2026-11-24)
 

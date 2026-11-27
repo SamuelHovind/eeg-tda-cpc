@@ -86,6 +86,8 @@ topology:
   coeff: 2
   normalize: median_pairwise_distance   # v1 clouds only
   rank_null_orders: 2000                # v2: random edge orders for the rank-filtration null
+  perm_null_orders: 100                 # shuffles per edge vector, residual_perm null (per window)
+  static_surrogate_draws: 200           # patient-mean surrogates for the static surrogate null
 
 validation:
   n_surrogates_per_segment: 20      # proposed

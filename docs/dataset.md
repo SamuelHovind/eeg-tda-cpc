@@ -176,7 +176,7 @@ What a first run on 6 patients (30 min each) showed:
   alone give -0.73: ordering edges by a_i + a_j builds threshold-like graphs, which have almost no
   loops. How large this effect is in the real recordings is unknown (the synthetic generator may
   have made it); it is plausible there (a bad electrode, regional power, the reference) and could
-  differ by CPC. Response: decision `edge_ranking` (docs/pipeline.md), with both rankings stored
+  differ by CPC. Response: decision `edge_ranking` (docs/pipeline.md), with every candidate ranking stored
   and an outcome-blind pilot gate that measures the electrode effect on real data.
 - Also on this data: dwPLI^2 noise is skewed (residual skewness about 1), and the surrogate null
   flagged about 0.4 % of edges, not the nominal 5 % (possibly the strong zero-lag shared signal);
