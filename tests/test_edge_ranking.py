@@ -58,7 +58,7 @@ def test_electrode_strength_biases_raw_ranking_but_not_node_residual(nulls):
     auc = {"raw": [], "node_residual": []}
     for _ in range(60):
         z = rng.normal(size=E) + _node(rng.normal(size=N))  # electrode levels dominate
-        for r in gt.EDGE_RANKINGS:
+        for r in auc:  # residual_perm: tests/test_topology_candidates.py
             auc[r].append(float(gt.window_readouts(z, GRID, 3, nulls[r])["auc_excess_h1"]))
     assert np.mean(auc["raw"]) < -1.5  # threshold-like graphs: far fewer loops than random
     assert abs(np.mean(auc["node_residual"])) < 0.25  # null-calibrated after removing the levels
@@ -81,26 +81,9 @@ def test_node_residual_null_differs_from_random_order(nulls):
     )  # residuals have more loops
 
 
-def test_check_null_adds_the_other_ranking(nulls):
-    z = np.random.default_rng(4).normal(size=E)
-    out = gt.window_readouts(z, GRID, 3, nulls["node_residual"], check_null=nulls["raw"])
-    for k in ("betti_h1_norm_rawrank", "betti_h1_norm_excess_rawrank", "auc_excess_h1_rawrank",
-              "max_pers_h1_rawrank", "n_bars_above_null_rawrank", "node_r2", "node_sd"):  # fmt: skip
-        assert k in out
-    alone = gt.window_readouts(z, GRID, 3, nulls["raw"])
-    assert float(out["auc_excess_h1_rawrank"]) == pytest.approx(float(alone["auc_excess_h1"]))
-    with pytest.raises(ValueError):
-        gt.window_readouts(z, GRID, 3, nulls["raw"], check_null=nulls["raw"])
-
-
-def test_stage4_stores_both_rankings_and_the_pilot_gate_reads_them(
-    cfg_pilot, tmp_path, monkeypatch
+def test_stage4_stores_every_ranking_and_the_pilot_gate_reads_them(
+    cfg_pilot, tmp_path, fast_topology
 ):
-    monkeypatch.setattr(
-        stage4,
-        "_null",
-        lambda *a: gt.rank_null(N, np.array(a[1]), a[2], n_orders=100, seed=1, ranking=a[5]),
-    )
     root = tmp_path / "proj"
     (root / "configs").mkdir(parents=True)
     c = dataclasses.replace(
@@ -119,14 +102,18 @@ def test_stage4_stores_both_rankings_and_the_pilot_gate_reads_them(
         )
         res = stage4.topology_for_patient(c, pid, {"z_theta_alpha": z})
         assert str(res["edge_ranking"]) == "node_residual"  # the proposed value
-        assert "scalar_auc_excess_h1_rawrank" in res and "betti_h1_norm_excess_rawrank" in res
+        for tag in ("raw", "noderes", "residperm"):
+            assert f"cand_{tag}_own_win_auc" in res and f"cand_{tag}_own_win_excess" in res
+        assert not bool(res["cand_has_surrogates"])  # no surrogates passed -> surr nulls NaN
+        assert np.isnan(float(res["cand_raw_surr_win_auc"]))
         paths.topology(pid).parent.mkdir(parents=True, exist_ok=True)
         np.savez_compressed(paths.topology(pid), **res)
     report = es.electrode_strength_report(c, ids)
     assert report["n_patients"] == 8 and report["edge_ranking_in_stage4"] == "node_residual"
     assert report["node_r2"]["q75"] > report["node_r2_chance"]
     assert report["spearman_node_sd_vs_auc_raw"] < -0.5  # the bias, across patients
-    assert abs(report["spearman_node_sd_vs_auc_node_residual"]) < abs(
-        report["spearman_node_sd_vs_auc_raw"]
-    )
+    for r in ("node_residual", "residual_perm"):
+        assert abs(report[f"spearman_node_sd_vs_auc_{r}"]) < abs(
+            report["spearman_node_sd_vs_auc_raw"]
+        )
     json.dumps(report)  # serialisable, aggregates only

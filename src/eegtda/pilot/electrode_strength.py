@@ -6,8 +6,9 @@ Reads the Stage 4 files of the given patients (primary band) and reports, across
     level (n - 1) / (E - 1) = 0.106 for 19 electrodes. Near chance: electrode strength is even
     and the two rankings should agree. Well above: the raw ranking is at risk.
   * Spearman correlation of node_sd (spread of the electrode levels) with the excess area under
-    each ranking. A strong negative correlation under the raw ranking, and none under
-    node_residual, is the bias the node_residual ranking removes.
+    each ranking (candidates cand_{raw|noderes|residperm}_own_win_auc). A strong negative
+    correlation under the raw ranking, and none under the residual rankings, is the bias they
+    remove.
   * Correlation between the two rankings' excess areas, and their means.
 
 No outcome is read. Output: results/pilot/electrode_strength.json (aggregates only; no IDs).
@@ -24,7 +25,7 @@ import numpy as np
 from eegtda.cohort.split import load_patient_ids
 from eegtda.config import Config
 from eegtda.paths import Paths
-from eegtda.topology.graph_topology import RANKING_TAG, node_r2_chance
+from eegtda.topology.graph_topology import node_r2_chance
 from eegtda.utils.outcome_guard import outcome_blind
 
 
@@ -49,7 +50,9 @@ def _quantiles(v: np.ndarray) -> dict[str, float]:
 
 def electrode_strength_report(cfg: Config, patient_ids: list[str]) -> dict:
     paths = Paths.from_config(cfg)
-    rows: dict[str, list[float]] = {"node_r2": [], "node_sd": [], "auc_raw": [], "auc_noderes": []}
+    rows: dict[str, list[float]] = {
+        "node_r2": [], "node_sd": [], "auc_raw": [], "auc_noderes": [], "auc_residperm": []
+    }  # fmt: skip
     n_missing = 0
     ranking = None
     with outcome_blind():
@@ -59,25 +62,14 @@ def electrode_strength_report(cfg: Config, patient_ids: list[str]) -> dict:
                 n_missing += 1
                 continue
             with np.load(f) as t:
-                chosen = str(t["edge_ranking"]) if "edge_ranking" in t.files else "raw"
-                if ranking is None:
-                    ranking = chosen
-                elif chosen != ranking:
-                    raise ValueError(
-                        "Stage 4 files were made with different edge_ranking values; rerun Stage 4"
-                    )
-                other = "node_residual" if chosen == "raw" else "raw"
-                tag = RANKING_TAG[other]
-                if f"scalar_auc_excess_h1_{tag}" not in t.files or "scalar_node_r2" not in t.files:
-                    raise ValueError(
-                        "Stage 4 files predate the edge-ranking readouts; rerun Stage 4"
-                    )
-                primary = float(t["scalar_auc_excess_h1"])
-                alt = float(t[f"scalar_auc_excess_h1_{tag}"])
+                ranking = str(t["edge_ranking"]) if "edge_ranking" in t.files else None
+                if "cand_raw_own_win_auc" not in t.files or "scalar_node_r2" not in t.files:
+                    raise ValueError("Stage 4 files predate the candidate readouts; rerun Stage 4")
                 rows["node_r2"].append(float(t["scalar_node_r2"]))
                 rows["node_sd"].append(float(t["scalar_node_sd"]))
-                rows["auc_raw"].append(primary if chosen == "raw" else alt)
-                rows["auc_noderes"].append(alt if chosen == "raw" else primary)
+                rows["auc_raw"].append(float(t["cand_raw_own_win_auc"]))
+                rows["auc_noderes"].append(float(t["cand_noderes_own_win_auc"]))
+                rows["auc_residperm"].append(float(t["cand_residperm_own_win_auc"]))
     v = {k: np.asarray(x, dtype=float) for k, x in rows.items()}
     return {
         "n_patients": int(v["node_r2"].size),
@@ -91,8 +83,10 @@ def electrode_strength_report(cfg: Config, patient_ids: list[str]) -> dict:
         "node_sd": _quantiles(v["node_sd"]),
         "auc_excess_h1_raw": _quantiles(v["auc_raw"]),
         "auc_excess_h1_node_residual": _quantiles(v["auc_noderes"]),
+        "auc_excess_h1_residual_perm": _quantiles(v["auc_residperm"]),
         "spearman_node_sd_vs_auc_raw": _spearman(v["node_sd"], v["auc_raw"]),
         "spearman_node_sd_vs_auc_node_residual": _spearman(v["node_sd"], v["auc_noderes"]),
+        "spearman_node_sd_vs_auc_residual_perm": _spearman(v["node_sd"], v["auc_residperm"]),
         "spearman_auc_raw_vs_node_residual": _spearman(v["auc_raw"], v["auc_noderes"]),
     }
 

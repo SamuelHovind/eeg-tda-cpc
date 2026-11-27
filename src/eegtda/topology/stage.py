@@ -8,13 +8,16 @@ Input contract (written by Stage 3, `Paths.connectivity(pid)`, .npz):
 for every band in `connectivity.bands_hz`. The primary band is decision `band`; the other band's
 outputs carry the variant suffix `_altband` (Stage 9 contract).
 
+Stage 3 also writes `surrogates_{primary band}` (n_windows, n_surrogates, 171), the surrogate
+edge vectors for the surrogate null; `run` refuses a Stage 3 file without it (rerun Stage 3).
+
 Output (`Paths.topology(pid)`, .npz): curves `{betti|landscape}_h{0|1}_{norm|raw}[_variant]`
 (variants: excess, static, static_excess, and `_altband` versions), `scalar_*`, `window_*`,
-`noise_var_*` (with halves), `n_windows`, `selected_window_id`, `edge_ranking`. The rank
-filtration uses decision `edge_ranking`; the other ranking's H1 readouts are stored too, suffixed
-`_rawrank` or `_noderes` (Betti-1 curve and excess, auc_excess_h1, max_pers_h1,
-n_bars_above_null), with the electrode-level diagnostics `node_r2` / `node_sd`, so the pilot can
-compare the two without rerunning. A patient with fewer than
+`noise_var_*` (with halves), `n_windows`, `selected_window_id`, `edge_ranking`,
+`residual_terms`. These use decisions `edge_ranking` and `residual_terms` (rank filtration and its
+null; residual_perm builds each window's own shuffle null). Plus, for the primary band, every
+candidate ranking x null x aggregation x readout (`cand_*`, topology/candidates.py), so the pilot
+can compare them without rerunning; Stage 9 takes its primary readout from them. A patient with fewer than
 analysis_minutes x 60 / window_length_s usable windows in the primary band gets no topology file, only
 `<file>.excluded.json` with counts; Stage 9 then counts it as "without topology".
 """
@@ -28,8 +31,10 @@ import numpy as np
 
 from eegtda.config import Config
 from eegtda.paths import Paths
+from eegtda.topology.candidates import fixed_nulls, patient_candidates
 from eegtda.topology.graph_topology import (
     EDGE_RANKINGS,
+    RESIDUAL_TERMS,
     RankNull,
     patient_graph_topology,
     rank_null,
@@ -43,11 +48,25 @@ from eegtda.windows.windowing import windows_for_minutes
 log = get_logger("topology.stage")
 
 
-@lru_cache(maxsize=8)
+@lru_cache(maxsize=16)
 def _null(
-    n: int, grid: tuple[float, ...], n_levels: int, n_orders: int, seed: int, ranking: str = "raw"
+    n: int,
+    grid: tuple[float, ...],
+    n_levels: int,
+    n_orders: int,
+    seed: int,
+    ranking: str = "raw",
+    distance: bool = False,
 ) -> RankNull:
-    return rank_null(n, np.array(grid), n_levels, n_orders=n_orders, seed=seed, ranking=ranking)
+    """Null of one ranking (n_orders = random orders, or shuffles per window for residual_perm)."""
+    return rank_null(
+        n, np.array(grid), n_levels, n_orders=n_orders, seed=seed, ranking=ranking, distance=distance
+    )
+
+
+@lru_cache(maxsize=4)
+def _fixed_nulls(n: int, grid: tuple[float, ...], n_levels: int, n_orders: int, seed: int) -> dict:
+    return fixed_nulls(n, np.array(grid), n_levels, n_orders, seed)
 
 
 def edge_ranking(cfg: Config) -> str:
@@ -55,6 +74,20 @@ def edge_ranking(cfg: Config) -> str:
     if ranking not in EDGE_RANKINGS:
         raise ValueError(f"edge_ranking {ranking!r} not in {EDGE_RANKINGS}")
     return ranking
+
+
+def residual_distance(cfg: Config) -> bool:
+    terms = str(cfg.decisions.get("residual_terms"))
+    if terms not in RESIDUAL_TERMS:
+        raise ValueError(f"residual_terms {terms!r} not in {RESIDUAL_TERMS}")
+    return terms == "node_distance"
+
+
+def decision_null(cfg: Config, n: int, grid: np.ndarray, n_levels: int) -> RankNull:
+    """The null of the decided ranking (Stage 4 unsuffixed readouts and Stage 5)."""
+    ranking = edge_ranking(cfg)
+    orders = cfg.topology.perm_null_orders if ranking == "residual_perm" else cfg.topology.rank_null_orders
+    return _null(n, tuple(grid), n_levels, orders, cfg.project.seed, ranking, residual_distance(cfg))
 
 
 def settings(cfg: Config) -> dict:
@@ -70,6 +103,7 @@ def settings(cfg: Config) -> dict:
         "n_windows": windows_for_minutes(cfg, float(cfg.decisions.get("window_length_s"))),
         "pl_pairs": pairs,
         "edge_ranking": edge_ranking(cfg),
+        "distance": residual_distance(cfg),
     }
 
 
@@ -101,21 +135,30 @@ def topology_for_patient(
         idx = avail[pick]
         halves = conn.get(f"z_{band}_halves")
         n = int(round((1 + np.sqrt(1 + 8 * z.shape[1])) / 2))
-        nulls = {
-            r: _null(n, tuple(s["grid"]), s["n_levels"], cfg.topology.rank_null_orders, cfg.project.seed, r)
-            for r in EDGE_RANKINGS
-        }  # fmt: skip
-        other = next(r for r in EDGE_RANKINGS if r != s["edge_ranking"])
+        half_sel = None if halves is None else np.asarray(halves, dtype=float)[idx]
         res = patient_graph_topology(
-            z[idx], s["grid"], s["n_levels"], nulls[s["edge_ranking"]], s["pl_pairs"],
-            halves=None if halves is None else np.asarray(halves, dtype=float)[idx],
-            check_null=nulls[other],
+            z[idx], s["grid"], s["n_levels"], decision_null(cfg, n, s["grid"], s["n_levels"]),
+            s["pl_pairs"], halves=half_sel,
         )  # fmt: skip
+        if band == s["band"]:
+            surr = conn.get(f"surrogates_{band}")
+            res.update(
+                patient_candidates(
+                    z[idx], s["grid"], s["n_levels"],
+                    _fixed_nulls(n, tuple(s["grid"]), s["n_levels"], cfg.topology.rank_null_orders, cfg.project.seed),
+                    make_rng(cfg.project.seed, "stage4", patient_id, "candidates"),
+                    cfg.topology.perm_null_orders,
+                    halves=half_sel,
+                    surrogates=None if surr is None else np.asarray(surr, dtype=float)[idx],
+                    n_static_draws=cfg.topology.static_surrogate_draws,
+                )
+            )  # fmt: skip
         wid = np.asarray(conn.get("window_id", np.arange(len(z))))[idx]
         res["selected_window_id"] = wid
         suffix = "" if band == s["band"] else "_altband"
         out.update({k + suffix: v for k, v in res.items()})
     out["edge_ranking"] = np.array(s["edge_ranking"])
+    out["residual_terms"] = np.array("node_distance" if s["distance"] else "node")
     return out
 
 
@@ -127,6 +170,12 @@ def run(cfg: Config, patient_id: str | None = None) -> None:
         raise FileNotFoundError(f"Stage 3 output missing for {patient_id}: {src}")
     with np.load(src) as npz:
         conn = {k: npz[k] for k in npz.files}
+    band = str(cfg.decisions.get("band"))
+    if cfg.connectivity.n_surrogates > 0 and f"surrogates_{band}" not in conn:
+        raise ValueError(
+            f"{patient_id}: Stage 3 output has no surrogates_{band} (made before 2026-11-27); "
+            "rerun Stage 3"
+        )
     res = topology_for_patient(cfg, patient_id, conn)
     dst = paths.topology(patient_id)
     dst.parent.mkdir(parents=True, exist_ok=True)

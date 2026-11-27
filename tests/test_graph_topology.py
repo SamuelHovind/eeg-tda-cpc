@@ -152,6 +152,7 @@ def test_module_is_numpy_only():
         "dataclasses",
         "functools",
         "statistics",
+        "zlib",
         "typing",
         "numpy",
         "eegtda.topology.landscapes",
@@ -159,7 +160,7 @@ def test_module_is_numpy_only():
 
 
 # ---- Stage 4 runner ---------------------------------------------------------------------------------
-def _write_conn(cfg_pilot, pid, n_windows, n_usable, rng):
+def _write_conn(cfg_pilot, pid, n_windows, n_usable, rng, surrogates=True):
     paths = Paths.from_config(cfg_pilot)
     paths.connectivity(pid).parent.mkdir(parents=True, exist_ok=True)
     arrays = {"window_id": np.arange(n_windows) + 100}
@@ -170,16 +171,15 @@ def _write_conn(cfg_pilot, pid, n_windows, n_usable, rng):
         arrays[f"z_{band}"] = z
         arrays[f"usable_{band}"] = usable
         arrays[f"z_{band}_halves"] = np.stack([z + 0.01, z - 0.01], axis=1)
+    if surrogates:  # Stage 3 stores them for the primary band; NaN where a window was unusable
+        s = np.full((n_windows, cfg_pilot.connectivity.n_surrogates, 171), np.nan, np.float32)
+        s[:n_usable] = rng.normal(0, 0.02, (n_usable, s.shape[1], 171))
+        arrays[f"surrogates_{cfg_pilot.decisions.get('band')}"] = s
     np.savez(paths.connectivity(pid), **arrays)
     return paths
 
 
-def test_stage4_writes_topology_with_altband_and_noise(cfg_pilot, monkeypatch):
-    monkeypatch.setattr(
-        stage4,
-        "_null",
-        lambda *a: gt.rank_null(19, np.array(a[1]), a[2], n_orders=200, seed=1, ranking=a[5]),
-    )
+def test_stage4_writes_topology_with_altband_and_noise(cfg_pilot, fast_topology):
     paths = _write_conn(cfg_pilot, "P1", 14, 12, np.random.default_rng(2))
     stage4.run(cfg_pilot, "P1")
     with np.load(paths.topology("P1")) as npz:
@@ -192,18 +192,22 @@ def test_stage4_writes_topology_with_altband_and_noise(cfg_pilot, monkeypatch):
         sel = npz["selected_window_id"]
         assert sel.size == 8 and sel.max() < 112  # only usable windows (ids 100-111)
         assert "noise_var_auc_excess_h1" in keys and "noise_var_mean_w_altband" in keys
+        assert bool(npz["cand_has_surrogates"])
+        assert np.isfinite(float(npz["cand_residperm_surr_static_auc"]))
+        assert not any(k.startswith("cand_") and k.endswith("_altband") for k in keys)
     # same seed -> same windows
     first = np.load(paths.topology("P1"))["selected_window_id"].copy()
     stage4.run(cfg_pilot, "P1")
     np.testing.assert_array_equal(np.load(paths.topology("P1"))["selected_window_id"], first)
 
 
-def test_stage4_excludes_patients_with_too_few_windows(cfg_pilot, monkeypatch):
-    monkeypatch.setattr(
-        stage4,
-        "_null",
-        lambda *a: gt.rank_null(19, np.array(a[1]), a[2], n_orders=50, seed=1, ranking=a[5]),
-    )
+def test_stage4_refuses_stage3_output_without_surrogates(cfg_pilot, fast_topology):
+    _write_conn(cfg_pilot, "P3", 14, 12, np.random.default_rng(4), surrogates=False)
+    with pytest.raises(ValueError, match="rerun Stage 3"):
+        stage4.run(cfg_pilot, "P3")
+
+
+def test_stage4_excludes_patients_with_too_few_windows(cfg_pilot, fast_topology):
     paths = _write_conn(cfg_pilot, "P2", 14, 7, np.random.default_rng(3))
     stage4.run(cfg_pilot, "P2")
     assert not paths.topology("P2").exists()

@@ -11,20 +11,14 @@ from eegtda.benchmarks import patient_level as pl
 from eegtda.benchmarks import stage as stage6
 from eegtda.connectivity import stage as stage3
 from eegtda.paths import Paths
-from eegtda.topology import graph_topology as gt
 from eegtda.topology import stage as stage4
 
 from .test_stage3 import _cfg, _dataset
 
 
 @pytest.fixture
-def through_stage4(cfg_pilot, tmp_path, monkeypatch):
+def through_stage4(cfg_pilot, tmp_path, fast_topology):
     """6 min recording (one artifact window), Stages 1-3, then Stage 4 with 4 windows per patient."""
-    monkeypatch.setattr(
-        stage4,
-        "_null",
-        lambda *x: gt.rank_null(19, np.array(x[1]), x[2], n_orders=100, seed=1, ranking=x[5]),
-    )
     c = _cfg(_dataset(tmp_path, cfg_pilot), analysis_minutes=4)
     stage3.run(c, "P1")
     stage4.run(c, "P1")

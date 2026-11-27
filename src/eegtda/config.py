@@ -111,6 +111,8 @@ class TopologyCfg:
     coeff: int
     normalize: str
     rank_null_orders: int  # random edge orders for the v2 rank-filtration null (computed once)
+    perm_null_orders: int  # shuffles per edge vector for the residual_perm (own) null
+    static_surrogate_draws: int  # patient-mean surrogate draws for the static surrogate null
 
 
 @dataclass(frozen=True)

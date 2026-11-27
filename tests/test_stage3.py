@@ -23,7 +23,6 @@ from eegtda.paths import Paths
 from eegtda.preprocessing.edf import EdfFile
 from eegtda.preprocessing.harmonize import harmonize_patient
 from eegtda.schemas import window_benchmark_columns
-from eegtda.topology import graph_topology as gt
 from eegtda.topology import stage as stage4
 from eegtda.windows import stage as stage2
 
@@ -203,7 +202,7 @@ def test_stage3_arrays_align_with_the_window_table(run3):
 
 
 def test_stage3_finds_the_planted_coupling(run3):
-    _, _, a, t = run3
+    c, _, a, t = run3
     ok = a["usable_theta_alpha"]
     w = a["z_theta_alpha"][ok]
     pair = lambda i, j: int(np.flatnonzero((IU[0] == i) & (IU[1] == j))[0])  # noqa: E731
@@ -219,6 +218,12 @@ def test_stage3_finds_the_planted_coupling(run3):
     )  # primary scale only
     h = a["z_theta_alpha_halves"][ok]
     assert np.corrcoef(h[:, 0].ravel(), h[:, 1].ravel())[0, 1] > 0.5  # halves see the same coupling
+    # surrogates stored for Stage 4: one row per primary window, NaN where unusable
+    s = a["surrogates_theta_alpha"]
+    assert s.shape == (ok.size, c.connectivity.n_surrogates, 171) and s.dtype == np.float32
+    assert np.isfinite(s[ok]).all() and np.isnan(s[~ok]).all()
+    assert abs(float(s[ok][..., coupled].mean())) < 0.05  # coupling destroyed in the surrogates
+    assert "surrogates_delta" not in a  # primary band only
 
 
 def test_stage3_rewrites_the_window_table_with_benchmarks(run3):
@@ -262,14 +267,9 @@ def test_stage3_refuses_a_grid_that_differs_from_stage2(cfg_pilot, tmp_path):
         stage3.run(_cfg(c, clean_subepoch_fraction=0.95), "P1")
 
 
-def test_stage4_runs_on_stage3_output(run3, monkeypatch):
+def test_stage4_runs_on_stage3_output(run3, fast_topology):
     c, paths, a, _ = run3
     c = _cfg(c, analysis_minutes=4)
-    monkeypatch.setattr(
-        stage4,
-        "_null",
-        lambda *x: gt.rank_null(19, np.array(x[1]), x[2], n_orders=100, seed=1, ranking=x[5]),
-    )
     stage4.run(c, "P1")
     with np.load(paths.topology("P1")) as npz:
         assert int(npz["n_windows"]) == 4
@@ -279,6 +279,8 @@ def test_stage4_runs_on_stage3_output(run3, monkeypatch):
         assert np.isfinite(npz["noise_var_auc_excess_h1"]) and npz[
             "betti_h1_norm_excess"
         ].shape == (1, 101)
+        assert bool(npz["cand_has_surrogates"])
+        assert np.isfinite(float(npz["cand_noderes_surr_win_auc"]))
 
 
 def test_spectral_entropy_flat_versus_peaked():

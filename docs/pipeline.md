@@ -14,15 +14,15 @@ runs inside the outcome guard. "Needs" = decisions that must be locked (or propo
 | 0 | Cohort: analysis set, split, pilot, exclusion flow | `cohort.stage` | global | counts only | - | metadata.csv, JSON sidecars, EDF headers | `interim/cohort/{recordings,patients,outcomes,coverage,split,pilot}.parquet`, `results/cohort_flow.csv` |
 | 1 | Signal harmonisation | `preprocessing.stage` | patient | yes | - | EDFs (analysed recordings only) | `interim/harmonized/{recording_id}.npy` (19 x T, float32 uV, 128 Hz) + `.json` |
 | 2 | Windows (2 scales), sub-epoch QC, background | `windows.stage` | patient | yes | window_length_s, variability_window_s, reference, band, sub_epoch_design, clean_subepoch_fraction | harmonised EEG | `interim/windows/{pid}.parquet` |
-| 3 | Connectivity per window and band | `connectivity.stage` | patient | yes | reference, band, sub_epoch_design, clean_subepoch_fraction, subepoch_count_rule | harmonised EEG, window table | `interim/connectivity/{pid}.npz` (z, halves, usable, n_used per band and scale); window table + benchmark columns |
-| 4 | Within-window graph topology | `topology.stage` | patient | yes | band, landscape_grid, landscape_n_levels, analysis_minutes, window_length_s, persistent_laplacian_pairs, edge_ranking | Stage 3 `z_{band}`, halves, usable | `processed/topology/{pid}.npz` (or `.excluded.json`) |
-| 5 | Window-to-window variability | `temporal.stage` | patient | yes | band, variability_window_s, analysis_minutes, landscape_grid, landscape_n_levels, edge_ranking | Stage 3 `_var` arrays, window table | `processed/temporal/{pid}.parquet` (or `.excluded.json`) |
+| 3 | Connectivity per window and band | `connectivity.stage` | patient | yes | reference, band, sub_epoch_design, clean_subepoch_fraction, subepoch_count_rule | harmonised EEG, window table | `interim/connectivity/{pid}.npz` (z, halves, usable, n_used per band and scale; surrogate edge vectors for the primary band); window table + benchmark columns |
+| 4 | Within-window graph topology | `topology.stage` | patient | yes | band, landscape_grid, landscape_n_levels, analysis_minutes, window_length_s, persistent_laplacian_pairs, edge_ranking, residual_terms | Stage 3 `z_{band}`, halves, usable, `surrogates_{band}` | `processed/topology/{pid}.npz` (or `.excluded.json`) |
+| 5 | Window-to-window variability | `temporal.stage` | patient | yes | band, variability_window_s, analysis_minutes, landscape_grid, landscape_n_levels, edge_ranking, residual_terms | Stage 3 `_var` arrays, window table | `processed/temporal/{pid}.parquet` (or `.excluded.json`) |
 | 6 | Benchmarks and nuisance covariates | `benchmarks.stage` | patient | yes | band | Stage 4 selected windows, Stage 2/3 window table and arrays, Stage 0 recordings | `processed/benchmarks/{pid}.parquet` (or `.excluded.json`) |
 | 7 | Pilot diagnostics (so far: electrode-strength gate) | `pilot.stage:run_diagnostics` | global (pilot patients) | yes | - | Stage 4 topology files | `results/pilot/` (aggregates only) |
 | | **B. Outside (your machine)** | | | | | | |
 | 8 | Validation (simulations at measured pilot levels) | `validation.stage` | global | yes | - | exported pilot aggregates | `results/validation/` |
 | | **C. Secure side, outcome-linked, after the lock** | | | | | | |
-| 9 | Statistics (group curves, incremental value, held-out classification) | `stats.stage:run_discovery` / `run_confirmation` | global | no | outcome_coding, covariate_set, h0_h1_weighting, landscape_n_components (+ all, for confirmation) | topology + benchmarks + temporal tables, outcomes | `results/stats/{discovery,confirmation}/` (see docs/statistics.md) |
+| 9 | Statistics (group curves, incremental value, held-out classification) | `stats.stage:run_discovery` / `run_confirmation` | global | no | outcome_coding, covariate_set, h0_h1_weighting, landscape_n_components, topology_null, topology_aggregation, primary_readout (+ all, for confirmation) | topology + benchmarks + temporal tables, outcomes | `results/stats/{discovery,confirmation}/` (see docs/statistics.md) |
 | 10 | Interpretation (quantitative; Mapper deferred) | `interpretation.stage` | global | no | - | all | `results/interpretation/` |
 
 ## Typical session
@@ -46,8 +46,8 @@ eegtda run 10
 - [x] 0. Cohort: ingestion, channel mapping, analysis set (days, layout, duplicates), split, pilot, flow table
 - [x] 1. EDF reader, resampling, harmonisation
 - [x] 2. Windows, sub-epoch QC, background
-- [x] 3. dwPLI^2, window benchmarks, surrogate null, split halves
-- [x] 4. Within-window topology (both edge rankings, electrode diagnostics)
+- [x] 3. dwPLI^2, window benchmarks, surrogate null (edge vectors stored for Stage 4), split halves
+- [x] 4. Within-window topology (all candidate readouts: 5 rankings x 2 nulls x 2 aggregations x 3 readouts; electrode diagnostics)
 - [x] 5. Window-to-window variability (log path length)
 - [x] 6. Nuisance covariates and benchmarks
 - [~] 7. Pilot diagnostics: electrode-strength gate done; the other pilot tests and decision rules next
@@ -242,9 +242,36 @@ excess negative, because graphs ordered by a_i + a_j are threshold-like and have
 node_residual about 0 in both). Planted 4-electrode loops: bars above the null 0.16 per window
 with node_residual vs 0.07 raw, and 0.31 vs 0.01 when electrode effects are added. Residuals of the
 raw values (no normal scores) found more (0.41) but their Gaussian null is biased for skewed noise.
-Stage 4 writes the chosen ranking unsuffixed and the other one's H1 readouts suffixed
-`_rawrank` / `_noderes` (Betti-1 curve and excess, auc_excess_h1, max_pers_h1,
-n_bars_above_null), plus `node_r2` (chance 0.106) and `node_sd` per window and patient, and
-`edge_ranking`. Stage 5 uses the same ranking. Pilot gate: `python -m eegtda.pilot.electrode_strength
---config ... --subset pilot` writes results/pilot/electrode_strength.json (node_r2 against chance,
-Spearman of node_sd with each ranking's excess, agreement of the two rankings).
+Stage 4 writes the decided ranking unsuffixed (Stage 5 uses the same), plus `node_r2` (chance
+0.106) and `node_sd` per window and patient, `edge_ranking` and `residual_terms`. Pilot gate:
+`python -m eegtda.pilot.electrode_strength --config ... --subset pilot` writes
+results/pilot/electrode_strength.json (node_r2 against chance, Spearman of node_sd with the
+raw, node_residual and residual_perm excess, agreement of the rankings).
+
+## Stage 4 candidate readouts (2026-11-27)
+
+The pilot chooses the primary readout by decisions only, without rerunning, so Stage 4 computes
+every candidate for the primary band (`topology/candidates.py`, keys
+`cand_{ranking}_{null}_{agg}_{readout}`):
+
+| Part | Options | Decision |
+|---|---|---|
+| ranking | `raw`; `noderes` (normal scores minus a_i + a_j, fixed null); `residperm` (raw values minus a_i + a_j, each vector's own shuffle null); `_dist` variants add distance-quartile terms from approximate 10-20 scalp positions | `edge_ranking`, `residual_terms` |
+| null | `own` (random-order null, or the shuffle null for residperm); `surr` (the patient's Stage 3 surrogates through the same ranking: matched to the recording's noise, coupling destroyed) | `topology_null` |
+| aggregation | `win` (mean of per-window readouts); `static` (readout of the patient-mean edge vector, about sqrt(n_windows) less noise) | `topology_aggregation` |
+| readout | `auc` (excess Betti-1 area); `maxpers` (longest H1 bar); `bars` (H1 bars above the null's 95th percentile of the longest bar) | `primary_readout` |
+
+Also stored: the excess curve of each combination, per-window values (`_windows`, reliability) and
+static readouts of the odd/even half means (`_h1`/`_h2`, split-half reliability);
+`cand_has_surrogates`. `candidates.primary_key(decisions)` gives the key Stage 9 uses. Stage 3 now
+stores `surrogates_{band}` (primary windows x n_surrogates x 171, float32, NaN where unusable);
+Stage 4 refuses older Stage 3 files. Settings: `topology.perm_null_orders` (100 shuffles per
+vector) and `topology.static_surrogate_draws` (200).
+
+The residperm shuffle null permutes the residuals, not the raw values: with skewed noise plus
+electrode levels, 6.5-8 % of windows had a bar above the null (100 shuffles), against 10-13 % when
+the raw values were shuffled. Toy checks (tests/test_topology_candidates.py): the distance term
+removes a distance gradient (correlation -0.76 to -0.12); a planted chordless 4-loop at 6 SD gets
+a bar in 57-72 % of windows with residperm against 5-7 % raw; with electrode levels the raw/own
+excess is about -2.3 while raw/surr stays near 0. On the npz test data (no real coupling) every
+candidate except raw/own was near 0. Cost about 6 s per patient (8 windows, 10 surrogates).

@@ -23,7 +23,7 @@ from eegtda.paths import Paths
 from eegtda.temporal.variability import patient_variability
 from eegtda.topology.graph_topology import select_windows
 from eegtda.topology.landscapes import make_grid
-from eegtda.topology.stage import _null, edge_ranking
+from eegtda.topology.stage import decision_null
 from eegtda.utils.logging import get_logger
 from eegtda.utils.seeds import make_rng
 from eegtda.windows.windowing import windows_for_minutes
@@ -58,14 +58,7 @@ def variability_for_patient(cfg: Config, patient_id: str) -> pd.DataFrame | dict
     grid = make_grid(cfg.decisions.get("landscape_grid"))
     n_levels = int(cfg.decisions.get("landscape_n_levels"))
     n_ch = int(round((1 + np.sqrt(1 + 8 * z_all.shape[1])) / 2))
-    null = _null(
-        n_ch,
-        tuple(grid),
-        n_levels,
-        cfg.topology.rank_null_orders,
-        cfg.project.seed,
-        edge_ranking(cfg),
-    )
+    null = decision_null(cfg, n_ch, np.asarray(grid, dtype=float), n_levels)
     res = patient_variability(z_all[idx], h_all[idx], grid, n_levels, null)
     row: dict[str, object] = {
         "patient_id": patient_id,

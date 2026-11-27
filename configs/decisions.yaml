@@ -165,18 +165,59 @@ persistent_laplacian_pairs:
 edge_ranking:
   stage: 4
   description: >
-    Pipeline v2: what the rank (edge-density) filtration ranks in Stages 4-5. raw = the dwPLI^2
-    values; node_residual = their normal scores minus the best fit of a_i + a_j (one level per
-    electrode), each against its own random-order null (exact for any noise distribution).
-    Uneven electrode strength alone makes the raw-ranking Betti-1 excess negative (threshold-like
-    graphs have few loops): -0.7 when electrode levels explain 20 % of edge variance, -2.3 when
-    they dominate; node_residual stays at 0 (toy, 200 windows per case). On planted 4-electrode
-    loops node_residual also found more bars above the null (0.16 vs 0.07 per window; 0.31 vs
-    0.01 with electrode effects). Cost: the normal-score step compresses strong edges, so small
-    loops are found less often than by residuals of the raw values (0.41), whose null is wrong for
-    skewed dwPLI^2 noise. Stage 4 stores both rankings (`_rawrank` / `_noderes` readouts) and
-    `node_r2` / `node_sd`, so the pilot decides outcome-blind from pilot/electrode_strength.py:
-    node_r2 against its chance level (0.106 for 19 electrodes) and how strongly the raw-ranking
-    excess tracks node_sd. Stage 8 should confirm the sensitivity on planted structure.
-  options: [raw, node_residual]
+    What the rank (edge-density) filtration ranks, for the unsuffixed Stage 4 readouts and Stage 5.
+    raw = the dwPLI^2 values; node_residual = their normal scores minus the best fit of a_i + a_j
+    (one level per electrode), against a matching random-order null; residual_perm = the values
+    minus that fit (strong edges keep their size), against each window's own shuffle null. Uneven
+    electrode strength alone lowers the raw-ranking Betti-1 excess; both residual rankings remove
+    that. In the toy, planted 4-electrode loops at 6 noise SD gave a bar above the null in 7 % of
+    windows (raw), 10 % (node_residual) and 49 % (residual_perm), with false loops at the nominal
+    rate for all three; scalp geometry and modules lower the excess area under every ranking, so
+    the area is a general non-randomness index (it tracks clustering, Spearman -0.76). Every
+    ranking x null x aggregation x readout is stored as cand_* (topology/candidates.py); Stage 7
+    chooses outcome-blind. Proposed value is a placeholder until the pilot rules are fixed.
+  options: [raw, node_residual, residual_perm]
   proposed: node_residual
+
+residual_terms:
+  stage: 4
+  description: >
+    Terms removed by the residual rankings: node = one level per electrode; node_distance = plus
+    the scalp-distance quartile of each pair (approximate 2-D 10-20 positions), to separate
+    distance-dependent coupling (volume conduction) from arrangement. Both are stored as
+    candidates (cand_noderes*, cand_residperm*); Stage 7 test 4 measures how much coupling depends
+    on distance. Placeholder until the pilot.
+  options: [node, node_distance]
+  proposed: node
+
+topology_null:
+  stage: 9
+  description: >
+    Null the primary topology readout is judged against: own = random-order null (raw,
+    node_residual) or the window's own shuffle null (residual_perm); surrogate = the patient's
+    Stage 3 surrogate edge vectors passed through the same ranking (matched to the recording's
+    noise). Both are stored (cand_*_own_*, cand_*_surr_*). Placeholder until the pilot.
+  options: [own, surrogate]
+  proposed: own
+
+topology_aggregation:
+  stage: 9
+  description: >
+    How the patient's selected windows are combined for the primary readout: window_mean = mean
+    of the per-window readouts; patient_mean = readout of the patient-mean edge vector (about
+    sqrt(n_windows) less estimation noise, loses within-patient variability, which Stage 5
+    covers). Both are stored (cand_*_win_*, cand_*_static_*). Placeholder until the pilot.
+  options: [window_mean, patient_mean]
+  proposed: window_mean
+
+primary_readout:
+  stage: 9
+  description: >
+    The primary topology readout: auc_excess = area under the excess Betti-1 curve (sensitive to
+    any non-random arrangement, close to clustering); n_bars_above_null = H1 bars longer than the
+    null's 95th percentile of the longest bar (specific: no false loops from loop-free structure
+    in the toy, but rare unless loops have weak cross-links); max_pers = longest H1 bar.
+    Stage 9 reads cand_{ranking}_{null}_{aggregation}_{readout} (candidates.primary_key).
+    Placeholder until the pilot.
+  options: [auc_excess, n_bars_above_null, max_pers]
+  proposed: auc_excess

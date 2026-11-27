@@ -8,11 +8,13 @@ For every window of the Stage 2 table (both scales) and every band in `connectiv
   3. debiased wPLI^2 from them -> 171-edge vector; the same from the odd and the even used
      sub-epochs (split halves, for Stage 4's noise estimate);
   4. primary band, primary scale only: within-window surrogate null (connectivity/surrogate_null.py),
-     -> share of edges above the pooled 95th percentile;
+     -> share of edges above the pooled 95th percentile, and the surrogate edge vectors kept;
   5. window benchmarks (connectivity/window_benchmarks.py) from the same sub-epochs.
 
 Output `Paths.connectivity(pid)` (.npz), rows aligned with the window table, NaN where unusable:
-    primary scale:     window_id, z_{band}, z_{band}_halves, usable_{band}, n_used_{band}
+    primary scale:     window_id, z_{band}, z_{band}_halves, usable_{band}, n_used_{band},
+                       surrogates_{primary band} (n_windows, n_surrogates, n_edges) float32:
+                       the surrogate edge vectors, for Stage 4's surrogate null
     variability scale: window_id_var, z_{band}_var, z_{band}_var_halves, usable_{band}_var,
                        n_used_{band}_var
 and the window table rewritten with `schemas.window_benchmark_columns(bands)` appended.
@@ -102,6 +104,8 @@ def connectivity_for_patient(
     z = {b: np.full((n, n_edges), np.nan) for b in bands}
     zh = {b: np.full((n, 2, n_edges), np.nan) for b in bands}
     n_used = {b: np.zeros(n, dtype=np.int64) for b in bands}
+    n_surr = int(cfg.connectivity.n_surrogates)
+    surr = np.full((n, n_surr, n_edges), np.nan, dtype=np.float32)  # primary band, primary scale
     bench: list[dict[str, float]] = [{} for _ in range(n)]
     cache: dict[str, tuple[np.ndarray, float]] = {}
 
@@ -140,6 +144,7 @@ def connectivity_for_patient(
                 )
                 res = surrogate_null(spec, cfg.connectivity.n_surrogates, srng, designs[b].overlap)
                 frac, gap_ok = fraction_above(zz, float(res["q95"])), float(bool(res["gap_ok"]))
+                surr[pos] = np.asarray(res["null"], dtype=np.float32)
         rec = window_benchmarks(x, sfreq, lims, designs, used_idx, mean_w, primary)
         rec["frac_edges_above_null"], rec["null_gap_ok"] = frac, gap_ok
         for b in bands:
@@ -163,6 +168,9 @@ def connectivity_for_patient(
             arrays[f"z_{b}{suffix}_halves"] = zh[b][m]
             arrays[f"usable_{b}{suffix}"] = table[f"usable_{b}"].to_numpy(dtype=bool)[m]
             arrays[f"n_used_{b}{suffix}"] = n_used[b][m]
+    # the surrogate edge vectors themselves (Stage 4 surrogate null): primary band, 60 s windows
+    m = (table["scale"] == "primary").to_numpy()
+    arrays[f"surrogates_{primary}"] = surr[m]
     return arrays, out_table
 
 
