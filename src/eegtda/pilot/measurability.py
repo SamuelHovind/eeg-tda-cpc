@@ -12,6 +12,18 @@ signal_above_noise  (tests 1-2). Stage 3's share of edges above the window's sur
     clearly more than the nominal 5 % (> 7.5 %, the upper end of Bradley's liberal band, and
     > 10 %) is the share with measurable coupling; the rest are "low-coupling exposure".
 
+signal_vs_surrogates  (tests 1-2, chance reference). "x % of patients above 7.5 %" means little
+    without the share expected with no coupling. On the windows Stage 4 selected, per window the
+    share of data edges above the surrogates' 95th percentile (upper) and below their 5th
+    (lower). Coupling raises dwPLI^2, so it moves edges into the upper tail and never into the
+    lower one; without coupling the two tails behave alike, including the extra spread that
+    comes from edges sharing noise within a window. Per patient d = mean(upper - lower); a
+    patient counts as coupled if d > margin (0.025: 7.5 % against 5 %), and the no-coupling
+    reference is the mirror share with -d > margin. Excess = coupled share - mirror share.
+    (A reference from surrogates against surrogates is also reported, but it understates the
+    chance spread: sign-flip surrogate edges are independent across pairs, data edges are not.
+    On 4 npz patients it gave 75 % vs 0 % where the pooled rate was a null-like 5.8 %.)
+
 geometry  (test 4, decision residual_terms). On each patient-mean edge vector: the share of the
     variance left after the electrode-level fit that distance-quartile terms explain, against its
     chance level 3 / (E - n) = 0.020, and the Spearman correlation of coupling with scalp distance.
@@ -138,6 +150,42 @@ def signal_above_noise(tables: list[pd.DataFrame], rule: str) -> dict:
         "by_amplitude_band": {b: summary(g) for b, g in pat.groupby("amp_band")},
         "by_background_class": {c: summary(g) for c, g in pat.groupby("cls")},
     }
+
+
+def signal_vs_surrogates(inputs, margin: float = 0.025) -> dict:  # noqa: ANN001
+    diff, upper_w, lower_w, surr_means = [], [], [], []
+    for inp in inputs:
+        s = inp.surrogates
+        if s is None or s.ndim != 3 or s.shape[1] < 2 or not np.isfinite(s).all():
+            continue
+        w, n_s, _ = s.shape
+        pooled = s.reshape(w, -1)
+        hi, lo = np.quantile(pooled, 0.95, axis=1), np.quantile(pooled, 0.05, axis=1)
+        up = (inp.z > hi[:, None]).mean(axis=1)
+        dn = (inp.z < lo[:, None]).mean(axis=1)
+        upper_w.append(up)
+        lower_w.append(dn)
+        diff.append(float(np.mean(up - dn)))
+        for j in range(n_s):  # secondary reference: each surrogate against the others
+            others = np.delete(s, j, axis=1).reshape(w, -1)
+            surr_means.append(float((s[:, j] > np.quantile(others, 0.95, axis=1)[:, None]).mean()))
+    d = np.array(diff)
+    if not d.size:
+        return {"available": False, "n_patients": 0}
+    coupled, mirror = rate(d > margin), rate(-d > margin)
+    return {
+        "available": True,
+        "n_patients": int(d.size),
+        "margin": margin,
+        "upper_minus_lower": quantiles(d),
+        "pooled_upper": float(np.concatenate(upper_w).mean()),
+        "pooled_lower": float(np.concatenate(lower_w).mean()),
+        "share_coupled": coupled,
+        "share_mirror": mirror,
+        "excess_share": float(coupled["rate"] - mirror["rate"]),
+        "surrogate_reference": {"share_above_7.5pct": rate(np.array(surr_means) > 0.05 + margin),
+                                "note": "understates chance spread (independent surrogate edges)"},
+    }  # fmt: skip
 
 
 def geometry(inputs) -> dict:  # noqa: ANN001 (iterable of PatientInputs)

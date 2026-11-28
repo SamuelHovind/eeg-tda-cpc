@@ -8,8 +8,11 @@ candidate (topology/candidates.py keys cand_{ranking}_{null}_{agg}_{readout}):
 Across patients r = corr(half A, half B); Spearman-Brown 2r / (1 + r) is the reliability of the
 full-data readout (95 % CI from Fisher's z). Split-half reliability alone passes pure noise
 whose level differs between patients (the noise level is itself reliable), so the same is
-computed after regressing both halves on the patient's estimation noise and recorded minutes
-(Stage 6 nu_edge_noise_sd, log nu_recorded_min): what is left is reliable and not just noise.
+computed after regressing both halves on the patient's estimation noise, recorded minutes and
+the skewness of the edge residuals (Stage 6 nu_edge_noise_sd, log nu_recorded_min; mean over
+windows of the skewness of the electrode-fit residuals): what is left is reliable and not just
+noise. Skewness is there because residual_perm builds its null from each vector's own values, so
+its readouts could track the shape of the edge distribution rather than topology.
 
 loop_presence (test 9, data side). Share of windows (win) and of patients (static) with at least
 one H1 bar above the null's 95th percentile of the longest bar. pilot/decide.py compares it with
@@ -23,8 +26,20 @@ import math
 
 import numpy as np
 
-from eegtda.pilot.common import mean_se, quantiles, rate
+from eegtda.pilot.common import PatientInputs, mean_se, quantiles, rate
 from eegtda.topology.candidates import AGGREGATIONS, CANDIDATE_RANKINGS, NULLS, READOUTS
+from eegtda.topology.graph_topology import residual
+
+
+def residual_skewness(inp: PatientInputs) -> float:
+    """Mean over the patient's windows of the skewness of the electrode-fit residuals."""
+    vals = []
+    for z in inp.z:
+        r = residual(np.asarray(z, dtype=float))
+        sd = r.std()
+        if sd > 0:
+            vals.append(float(np.mean(((r - r.mean()) / sd) ** 3)))
+    return float(np.mean(vals)) if vals else math.nan
 
 
 def _halves(t: dict, base: str, agg: str, readout: str) -> tuple[float, float]:
@@ -72,13 +87,14 @@ def candidate_reliability(inputs) -> dict:  # noqa: ANN001 (iterable of PatientI
             [
                 p.noise.get("nu_edge_noise_sd", np.nan),
                 np.log(max(p.noise.get("nu_recorded_min", np.nan), 1e-9)),
+                residual_skewness(p),
             ]
             if p.noise
-            else [np.nan, np.nan]
+            else [np.nan, np.nan, np.nan]
             for p in pats
         ],
         dtype=float,
-    ).reshape(len(pats), 2)
+    ).reshape(len(pats), 3)
     out: dict = {"n_patients": len(pats), "candidates": {}}
     for tag in CANDIDATE_RANKINGS:
         for null in NULLS:

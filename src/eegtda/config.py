@@ -125,6 +125,9 @@ class PilotTestsCfg:
     calibration_perm_draws_per_window: int = 2  # the same for residual_perm (own shuffle null)
     calibration_static_draws: int = 10  # pseudo patient means per patient, fixed-null rankings
     calibration_static_perm_draws: int = 5  # the same for residual_perm
+    # planted-loop sensitivity (pilot/planted.py): a chordless 4-electrode ring added to real windows
+    planted_strengths_sd: list[float] = field(default_factory=lambda: [1.0, 2.0, 4.0, 6.0])
+    planted_windows_per_patient: int = 2  # per strength, for the per-window readouts
 
 
 @dataclass(frozen=True)

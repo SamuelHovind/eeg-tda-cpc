@@ -31,6 +31,7 @@ class PatientInputs:
     windows: object | None = None  # Stage 2/3 window table rows of these windows (pandas), if read
     patient_id: str = ""  # internal only (joins Stage 6 covariates); never written to results
     noise: dict[str, float] | None = None  # Stage 6 nu_* covariates, if read
+    benchmarks: dict[str, float] | None = None  # Stage 6 bm_* classical measures, if read
 
 
 def pilot_inputs(
@@ -60,12 +61,13 @@ def pilot_inputs(
             windows = table.set_index("window_id").loc[
                 [int(w) for w in topology["selected_window_id"]]
             ]
-        noise = None
+        noise = benchmarks = None
         if with_noise and paths.patient_benchmarks(pid).exists():
             import pandas as pd
 
             bm = pd.read_parquet(paths.patient_benchmarks(pid)).iloc[0]
             noise = {str(k): float(bm[k]) for k in bm.index if str(k).startswith("nu_")}
+            benchmarks = {str(k): float(bm[k]) for k in bm.index if str(k).startswith("bm_")}
         yield PatientInputs(
             z=np.asarray(conn[f"z_{band}"], dtype=float)[idx],
             halves=None if halves is None else np.asarray(halves, dtype=float)[idx],
@@ -74,6 +76,7 @@ def pilot_inputs(
             windows=windows,
             patient_id=pid,
             noise=noise,
+            benchmarks=benchmarks,
         )
 
 

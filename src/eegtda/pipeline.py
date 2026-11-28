@@ -145,8 +145,8 @@ STAGES: tuple[Stage, ...] = (
         "pilot_diagnostics",
         "A_secure_blind",
         "eegtda.pilot.stage",
-        "Outcome-blind pilot diagnostics on the pilot patients (aggregates only): electrode"
-        " strength, channel rule, signal above noise, geometry, reliability, loops, null calibration.",
+        "Outcome-blind pilot diagnostics on the pilot patients (aggregates only), then the"
+        " pre-registered rules (configs/pilot_rules.yaml) propose locks; nothing is locked.",
         entry="run_diagnostics",
     ),
     Stage(

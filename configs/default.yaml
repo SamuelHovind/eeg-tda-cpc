@@ -103,6 +103,11 @@ pilot_tests:                 # Stage 7, outcome-blind (docs/pipeline.md "Stage 7
   calibration_perm_draws_per_window: 2
   calibration_static_draws: 10
   calibration_static_perm_draws: 5
+  # planted-loop sensitivity: a chordless 4-electrode ring is added to real pilot windows, its four
+  # edges raised by k x the window's estimation-noise SD (from the split halves). Detection = a bar
+  # above the own null; compared with the same windows unplanted.
+  planted_strengths_sd: [1.0, 2.0, 4.0, 6.0]
+  planted_windows_per_patient: 2
 
 validation:
   n_surrogates_per_segment: 20      # proposed

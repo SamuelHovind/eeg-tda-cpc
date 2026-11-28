@@ -15,9 +15,9 @@ Pipeline v2 (`docs/pipeline_v2.md`): within-window topology of the 19-electrode 
 Stages are numbered in run order (`eegtda stages`): 0-7 run on the secure side, outcome-blind,
 before the lock (cohort, harmonisation, windows, connectivity, topology, variability, benchmarks,
 pilot diagnostics); 8 runs outside (validation simulations, then the lock); 9-10 run on the secure
-side after the lock (statistics with one confirmation run, interpretation). Stages 0-6 are built
-and tested end to end; Stage 7 has the electrode-strength gate; Stages 8 and 9 (v2) are next. See
-`docs/pipeline.md` for the stage map and status.
+side after the lock (statistics with one confirmation run, interpretation). Stages 0-7 are built
+and tested end to end, including the pre-registered pilot decision rules and the masked export;
+Stages 8 and 9 (v2) are next. See `docs/pipeline.md` for the stage map and status.
 
 ## Install
 
@@ -58,16 +58,15 @@ src/eegtda/
   config.py decisions.py paths.py schemas.py pipeline.py cli.py
   cohort/          S0   metadata (covariates vs outcomes), coverage, split, reporting
   preprocessing/   S1   channel map, units, filter, re-reference
-  windows/         S2   windowing, artifact QC, ACNS-style background
-  connectivity/    S3   dwPLI, edge vectorisation, window benchmarks
-  pilot/           S4-5 split-half reliability, decision rules, metric/PCA check
-  sampling/        S6   equal-size clouds, occupancy-equalised and continuous-only variants
-  topology/        S7   Rips (maxdim=1), landscapes/Betti curves, scale normalisation, readouts
-  temporal/        S8   recurrence R_i(lag), autocorrelation comparators
-  benchmarks/      S9   patient-level classical benchmarks
-  validation/      S10  spectrum-preserving surrogates, simulation, Gaussian null (sensitivity)
-  stats/           S11  group curves, joint landscape test, incremental value, held-out classification, sensitivities, confirmation guard
-  interpretation/  S12  quantitative driver description, windows of interest, Mapper atlas
+  windows/         S2   windowing, artifact QC, background (three suppression channel rules), amplitude
+  connectivity/    S3   dwPLI^2, edge vectorisation, window benchmarks, sign-flip surrogate null
+  topology/        S4   within-window graph topology, every candidate readout (candidates.py)
+  temporal/        S5   window-to-window variability
+  benchmarks/      S6   nuisance covariates and patient-level classical benchmarks
+  pilot/           S7   pilot tests, decision rules (decide.py, configs/pilot_rules.yaml), masked export
+  validation/      S8   simulations (outside the secure side)
+  stats/           S9   statistics, confirmation guard (v2 rewrite pending)
+  interpretation/  S10  quantitative driver description, windows of interest
   utils/                outcome guard, seeded RNGs, logging
 tests/
 data/{raw,interim,processed}/    not committed
@@ -78,10 +77,13 @@ results/                         not committed
 
 1. Copy `configs/default.yaml` to `configs/local.yaml` (git-ignored), set `dataset.metadata_csv`, then
    `eegtda run 0 --config configs/local.yaml` - ingest, audit coverage by CPC, lock the split and pilot sample.
-2. Run S1-S3, then S4/S5/S10 on the pilot subset with `--allow-proposed` (outcome-blind).
-3. `eegtda decisions lock <name> <value> --rationale "..."` for each pilot decision.
-4. Run S1-S3 on everyone, then S6-S9, then S11 on discovery; lock the remaining choices.
-5. `eegtda confirm` - **once**. Then `eegtda run 10` for interpretation.
+2. Commit `configs/pilot_rules.yaml` (the pre-registered rules). Run S1-S7 on the pilot subset with
+   `--allow-proposed` (outcome-blind); S7 writes `results/pilot/proposed_locks.yaml`.
+3. `python -m eegtda.pilot.export --config configs/local.yaml --allow-proposed`: only
+   `results/export/pilot/` (counts under 5 masked, identifiers refused) leaves the secure side.
+4. `eegtda decisions lock <name> <value> --rationale "..."` for each proposal (the file lists the
+   commands); Stage 8 runs outside on the export.
+5. Run S1-S6 on everyone, then S9 on discovery; `eegtda confirm` - **once**. Then `eegtda run 10`.
 
 `eegtda decisions status` shows what is still unlocked.
 
