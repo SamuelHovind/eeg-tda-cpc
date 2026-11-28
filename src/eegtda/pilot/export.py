@@ -1,0 +1,151 @@
+"""Export check: the masked copy of the Stage 7 results that may leave the secure side.
+
+    python -m eegtda.pilot.export --config configs/local.yaml [--allow-proposed]
+
+Reads results/pilot/ and writes results/export/pilot/ (pilot_report.json, proposed_locks.yaml,
+decide_trace.json and MANIFEST.txt with SHA-256 sums). Nothing else is copied.
+
+Masking (counts below 5, as everywhere in the project):
+  * an integer from 1 to 4 becomes "<5" (0 stays: "none" reveals no one)
+  * a dict whose `n` is 1-4 (a rate or summary resting on fewer than 5 cases) keeps "n": "<5"
+    and loses every other number in it (set to null)
+  * in free text (the rationales), a number from 1 to 4 directly before "window(s)" or
+    "patient(s)" becomes "<5"
+
+Refusal: the export is not written if any string anywhere contains a patient or recording ID from
+the Stage 0 tables, an EDF or JSON file name, or a date or clock time. The check runs on the
+masked output, so it inspects exactly what would leave.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import re
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+from eegtda.config import Config
+from eegtda.paths import Paths
+
+FILES = ("pilot_report.json", "proposed_locks.yaml", "decide_trace.json")
+SMALL_IN_TEXT = re.compile(r"\b([1-4])(\s+(?:windows?|patients?)\b)")
+FORBIDDEN = (
+    (re.compile(r"\.(edf|json|csv|parquet)\b", re.I), "file name"),
+    (re.compile(r"\b(19|20)\d\d[-./](0?[1-9]|1[0-2])[-./](0?[1-9]|[12]\d|3[01])\b"), "date"),
+    (re.compile(r"\b(0?[1-9]|[12]\d|3[01])[./](0?[1-9]|1[0-2])[./](\d\d|\d{4})\b"), "date"),
+    (re.compile(r"\b([01]?\d|2[0-3])[:.][0-5]\d[:.][0-5]\d\b"), "clock time"),
+)
+
+
+class ExportRefused(ValueError):
+    pass
+
+
+def _small(v: Any) -> bool:
+    return isinstance(v, int) and not isinstance(v, bool) and 0 < v < 5
+
+
+def mask(x: Any) -> Any:
+    if isinstance(x, dict):
+        if _small(x.get("n")):
+            return {k: ("<5" if k == "n" else (None if isinstance(v, (int, float)) and not isinstance(v, bool) else mask(v)))
+                    for k, v in x.items()}  # fmt: skip
+        return {k: mask(v) for k, v in x.items()}
+    if isinstance(x, list):
+        return [mask(v) for v in x]
+    if _small(x):
+        return "<5"
+    if isinstance(x, str):
+        return SMALL_IN_TEXT.sub(r"<5\2", x)
+    return x
+
+
+def _strings(x: Any):
+    if isinstance(x, dict):
+        for k, v in x.items():
+            yield str(k)
+            yield from _strings(v)
+    elif isinstance(x, list):
+        for v in x:
+            yield from _strings(v)
+    elif isinstance(x, str):
+        yield x
+
+
+def identifiers(cfg: Config) -> set[str]:
+    """Patient and recording IDs from the Stage 0 tables (empty if they are not there)."""
+    import pandas as pd
+
+    paths = Paths.from_config(cfg)
+    ids: set[str] = set()
+    for table, cols in (
+        (paths.patients_table, ("patient_id",)),
+        (paths.recordings_table, ("patient_id", "recording_id")),
+    ):
+        if table.exists():
+            t = pd.read_parquet(table)
+            for c in cols:
+                if c in t:
+                    ids |= {str(v) for v in t[c].dropna().unique() if len(str(v)) >= 3}
+    return ids
+
+
+def check(obj: Any, ids: set[str], name: str) -> None:
+    for s in _strings(obj):
+        for pat, what in FORBIDDEN:
+            if pat.search(s):
+                raise ExportRefused(f"{name}: a {what} appears in the output")
+        for i in ids:
+            if i in s:
+                raise ExportRefused(f"{name}: a patient or recording ID appears in the output")
+
+
+def export(cfg: Config) -> Path:
+    paths = Paths.from_config(cfg)
+    src, out = paths.pilot_dir, paths.results / "export" / "pilot"
+    ids = identifiers(cfg)
+    masked: dict[str, tuple[Any, str]] = {}
+    for f in FILES:
+        p = src / f
+        if not p.exists():
+            continue
+        raw = (
+            yaml.safe_load(p.read_text(encoding="utf-8"))
+            if f.endswith(".yaml")
+            else json.loads(p.read_text(encoding="utf-8"))
+        )
+        m = mask(raw)
+        check(m, ids, f)
+        text = (
+            yaml.safe_dump(m, sort_keys=False, width=100)
+            if f.endswith(".yaml")
+            else json.dumps(m, indent=1)
+        )
+        masked[f] = (m, text)
+    if "pilot_report.json" not in masked:
+        raise ExportRefused("results/pilot/pilot_report.json not found: run Stage 7 first")
+    out.mkdir(parents=True, exist_ok=True)
+    lines = []
+    for f, (_, text) in masked.items():
+        (out / f).write_text(text, encoding="utf-8")
+        lines.append(f"{hashlib.sha256(text.encode('utf-8')).hexdigest()}  {f}")
+    (out / "MANIFEST.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return out
+
+
+def main(argv: list[str] | None = None) -> int:
+    p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    p.add_argument("--config", default="configs/default.yaml")
+    p.add_argument("--allow-proposed", action="store_true")
+    a = p.parse_args(argv)
+    out = export(Config.load(a.config, allow_proposed=a.allow_proposed))
+    print(f"masked export written to {out}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

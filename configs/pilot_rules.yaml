@@ -1,0 +1,61 @@
+# Pre-registered decision rules: the Stage 7 pilot report -> proposed locks (pilot/decide.py).
+#
+# Fix and commit this file BEFORE Stage 7 runs on real pilot data. decide.py records its SHA-256 in
+# every proposal, so a later change is visible. Nothing here reads outcomes, and nothing is locked
+# automatically: each proposal is locked by hand with `eegtda decisions lock ... --rationale`.
+#
+# Order of the gates matters (npz dress run, 2026-11-28): the raw ranking was the most reliable
+# readout of all (0.87) because what it measures reliably is electrode strength. So candidates are
+# first removed by the electrode, geometry and calibration gates, and only then compared on
+# reliability, uniqueness, loops and sensitivity.
+
+version: 1
+
+electrode:                       # decision edge_ranking (the raw ranking stays only without this)
+  node_r2_over_chance: 1.5       # median electrode-fit R^2 / its chance level (0.106) above this ...
+  max_abs_spearman_raw: 0.3      # ... or |rho(electrode spread, raw excess)| above this: raw excluded
+
+geometry:                        # decision residual_terms
+  r2_over_chance: 2.0            # median distance R^2 beyond the electrode fit / chance (0.020)
+
+background:                      # decision background_channel_rule
+  min_low_amplitude_windows: 50  # fewer windows below 2.5 uV RMS: untestable, keep the proposed rule
+  min_called_suppressed: 0.8     # share of those windows a rule must call suppressed / burst-suppr.
+  min_active_called_continuous: 0.9  # share of >= 10 uV windows it must leave continuous
+  preference: [all, 75pct, median]   # the strictest rule that passes both
+
+signal:                          # tests 1-2: is there lagged coupling to measure?
+  min_excess_share: 0.10         # share of patients with >= 2.5 points more edges above the
+                                 # surrogates' 95th percentile than below their 5th, minus the
+                                 # share with the reverse (no-coupling mirror); below: RED
+  min_patients: 20
+
+calibration:                     # test 10, decision topology_null
+  false_positive_band: [0.025, 0.075]   # Bradley (1978) liberal criterion at nominal 5 %
+  max_area_bias_in_between_sd: 0.2      # area readouts: |mean excess on surrogates-as-data| /
+                                        # between-patient SD of the readout (npz: patient-mean
+                                        # matrix biased by -0.11 for node_residual)
+  surrogate_lower_tail_max: 0.075       # surrogate null only if the own null fails AND at most
+                                        # this share of data edges falls below its 5th percentile
+
+reliability:                     # test 7 (Spearman-Brown corrected split-half)
+  floor: 0.5                     # Koo & Li (2016) "moderate"
+  floor_noise_adjusted: 0.4      # Cicchetti (1994) "fair", after noise level, minutes, skewness
+
+redundancy:                      # tests 8/8b
+  min_unique_vs_all: 0.10        # reliability - R^2_cv(classical + clique counts + regional)
+
+loops:                           # test 9; a bars readout needs loops in the data
+  min_ratio_to_false_rate: 2.0   # data share with a bar / calibrated false-positive rate
+  alpha: 0.05                    # and a one-sided binomial test against that rate
+
+sensitivity:                     # test 11; a bars readout must see a planted ring
+  min_detection: 0.8             # Cohen's 80 % convention
+  at_strength_sd: 4              # ring edges raised by 4 x the window's estimation-noise SD
+
+readout_preference: [n_bars_above_null, auc_excess, max_pers]
+# within a readout: the largest unique reliable variance, then the higher noise-adjusted reliability
+
+amendment:                       # the one pre-registered amendment (AMBER), used at most once
+  analysis_minutes: 16           # if coupling is measurable but no candidate passes reliability or
+                                 # uniqueness, rerun Stages 4-7 with 16 minutes per patient

@@ -14,6 +14,21 @@ reference:
   options: [average, laplacian]
   proposed: average
 
+background_channel_rule:
+  stage: 2
+  description: >
+    Which channels must be below the suppression threshold (windows.background,
+    suppression_threshold_uv) for a moment to count as suppressed. all = every channel (the
+    original rule): with ECG on a few electrodes at a heart rate of ~110/min an isoelectric EEG
+    comes out continuous, because every stretch is shorter than suppression_min_duration_s. On the
+    first 75 real recordings (47 patients, counts only) it found no suppressed patient although 1-4
+    had a median-channel RMS below 2.5 uV. 75pct = at least 15 of 19 channels (tolerates ECG on up
+    to 4 electrodes, still near-generalized). median = at least 10 of 19 (would call activity
+    in fewer than half the channels suppressed). Stage 2 stores all three; Stage 7 checks which one
+    calls the lowest-amplitude patients suppressed and leaves the >= 10 uV patients continuous.
+  options: [all, 75pct, median]
+  proposed: 75pct
+
 window_length_s:
   stage: 2
   description: >

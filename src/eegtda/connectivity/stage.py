@@ -142,7 +142,10 @@ def connectivity_for_patient(
                 srng = make_rng(
                     cfg.project.seed, "stage3", patient_id, int(row.window_id), b, "surrogate"
                 )
-                res = surrogate_null(spec, cfg.connectivity.n_surrogates, srng, designs[b].overlap)
+                res = surrogate_null(
+                    spec, cfg.connectivity.n_surrogates, srng, designs[b].overlap,
+                    cfg.connectivity.surrogate_method,
+                )  # fmt: skip
                 frac, gap_ok = fraction_above(zz, float(res["q95"])), float(bool(res["gap_ok"]))
                 surr[pos] = np.asarray(res["null"], dtype=np.float32)
         rec = window_benchmarks(x, sfreq, lims, designs, used_idx, mean_w, primary)

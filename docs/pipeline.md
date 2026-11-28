@@ -45,12 +45,12 @@ eegtda run 10
 
 - [x] 0. Cohort: ingestion, channel mapping, analysis set (days, layout, duplicates), split, pilot, flow table
 - [x] 1. EDF reader, resampling, harmonisation
-- [x] 2. Windows, sub-epoch QC, background
-- [x] 3. dwPLI^2, window benchmarks, surrogate null (edge vectors stored for Stage 4), split halves
+- [x] 2. Windows, sub-epoch QC, background (three channel rules for suppression, amplitude)
+- [x] 3. dwPLI^2, window benchmarks, block sign-flip surrogate null (edge vectors stored for Stage 4), split halves
 - [x] 4. Within-window topology (all candidate readouts: 5 rankings x 2 nulls x 2 aggregations x 3 readouts; electrode diagnostics)
 - [x] 5. Window-to-window variability (log path length)
 - [x] 6. Nuisance covariates and benchmarks
-- [~] 7. Pilot diagnostics: electrode-strength gate done; the other pilot tests and decision rules next
+- [x] 7. Pilot diagnostics (10 tests), pre-registered decision rules (configs/pilot_rules.yaml, pilot/decide.py), masked export (pilot/export.py); tests 5-6 (descriptive) not built
 - [ ] 8. Validation simulations (surrogate and Gaussian-null tools exist)
 - [~] 9. Statistics: v1 machinery tested on synthetic cohorts; v2 rewrite pending (CPC 1-2/3/4-5, chosen readout, incremental value incl. clustering, sensitivities)
 - [~] 10. Interpretation: driver description and windows of interest done; Mapper deferred
@@ -275,3 +275,87 @@ removes a distance gradient (correlation -0.76 to -0.12); a planted chordless 4-
 a bar in 57-72 % of windows with residperm against 5-7 % raw; with electrode levels the raw/own
 excess is about -2.3 while raw/surr stays near 0. On the npz test data (no real coupling) every
 candidate except raw/own was near 0. Cost about 6 s per patient (8 windows, 10 surrogates).
+
+## Stage 2 channel rule and Stage 3 surrogates (2026-11-28)
+
+**Suppression channel rule** (decision `background_channel_rule`, proposed `75pct`). The original
+rule called a moment suppressed only if every channel was below 10 uV. With ECG on a few
+electrodes at a heart rate of ~110/min an isoelectric EEG then comes out continuous, because every
+stretch is shorter than the 0.5 s minimum (simulated; tests/test_stage2.py). On the first 75 real
+recordings (47 patients, counts only, `scripts/suppression_counts.py`) it found no suppressed
+patient although 1-4 had a median-channel RMS below 2.5 uV and 8 below 5 uV. Stage 2 now stores
+the class and suppressed share under all three rules (`all`, `75pct` = at least 15 of 19 channels,
+`median`) plus `amplitude_rms_uv` (median-channel RMS); the unsuffixed columns follow the decision.
+Stage 7 `background_rule` checks which rule calls the suppression-amplitude windows (< 2.5 uV RMS)
+suppressed and leaves the active ones (>= 10 uV) continuous.
+
+**Surrogates** (config `connectivity.surrogate_method`, default `signflip`). The first
+construction shifted each channel's sub-epochs by whole sub-epochs. A shared rhythm that keeps its
+phase (a stable oscillation, ECG, periodic discharges) then gets a consistent non-zero lag in the
+surrogate, i.e. the surrogates contain coupling the data lack: with no lagged coupling, 47 %
+(stable rhythm) and 100 % (periodic discharges) of data edges fell below the surrogates' 5th
+percentile, and 49 % on the npz test data (the cause of the earlier "0.4 % of edges above the
+null"). The replacement flips the sign of each pair's imaginary cross-spectrum at random per block
+of 4 sub-epochs (2 x the overlap span; independent flips per sub-epoch make the null too narrow
+because overlapping sub-epochs are correlated): 4.8-6.2 % in both tails for noise, a stable
+rhythm and periodic discharges, the same power for real lagged coupling. On the npz data the
+lower-tail share fell to 6.0 % and the share of edges above the null rose to 5.8 % (no coupling,
+as expected). Details and numbers: connectivity/surrogate_null.py.
+
+## Stage 7 pilot diagnostics (2026-11-28)
+
+`eegtda run 7` runs every test on the pilot patients, outcome-blind, and writes one JSON per test
+plus `pilot_report.json` to results/pilot/ (aggregates; NaN as null; no identifiers):
+
+| File | Test | Feeds |
+|---|---|---|
+| electrode_strength | electrode-level fit vs chance; electrode spread vs raw excess | `edge_ranking` |
+| background_rule | amplitude band x class per channel rule | `background_channel_rule` |
+| signal_above_noise | share of edges above the surrogate threshold per patient, by amplitude band and class (tests 1-2) | measurability, Aim 2 population |
+| signal_vs_surrogates | per patient: share of data edges above the surrogates' 95th percentile minus the share below their 5th; coupled share vs the mirror share (no-coupling reference) | signal gate (RED) |
+| geometry | distance terms' R^2 beyond the electrode fit vs chance 0.020; coupling vs distance (test 4) | `residual_terms` |
+| reliability | split-half Spearman-Brown per candidate, and after regressing on the noise level, minutes and residual skewness (test 7) | `topology_aggregation`, `primary_readout` |
+| redundancy | unique reliable variance = reliability - R^2_cv from the classical set, clique counts (triangles, 4-cliques, Betti-0 area) and regional coupling (tests 8/8b) | `primary_readout` |
+| loop_presence | share of windows / patients with a bar above the null (test 9, data side) | `primary_readout` |
+| null_calibration | own nulls with surrogates as data (false-positive rate, excess); surrogates' lower tail (test 10) | `topology_null` |
+| planted_loops | a chordless 4-electrode ring planted in real windows at 1-6 x the window's noise SD: detection by each candidate vs unplanted (test 11) | `primary_readout` (bars) |
+
+The surrogate null cannot be calibrated against surrogates (they are exchangeable with each other),
+so its check is the lower tail: coupling only raises the debiased dwPLI^2, so more than 5 % of data
+edges below the surrogates' 5th percentile means the surrogates are narrower than the noise.
+Split-half reliability alone passes pure noise whose level differs between patients; the
+noise-adjusted value does not (tests/test_pilot_tests.py). On the npz data Stage 7 takes ~40 s for
+4 pilot patients (the calibration ~8 s per patient). Settings: config `pilot_tests`.
+
+## Stage 7 decision rules and export (2026-11-28)
+
+`configs/pilot_rules.yaml` is the pre-registration: fix and commit it before Stage 7 runs on real
+pilot data. At the end of Stage 7, `pilot/decide.py` applies it (also `python -m
+eegtda.pilot.decide --config ...`) and writes `results/pilot/proposed_locks.yaml` (value, basis,
+rationale and the `eegtda decisions lock` command per decision) and `decide_trace.json` (every
+candidate and the first gate it failed), both with the SHA-256 of the rules and of the report.
+Nothing is locked automatically.
+
+Gate order: ranking (electrode structure excludes raw; geometry decides the distance term) ->
+calibration (own null within Bradley's 2.5-7.5 %, area bias <= 0.2 between-patient SD; surrogate
+null only if the own null fails and the lower tail is <= 7.5 %) -> reliability (>= 0.5, noise-
+adjusted >= 0.4) -> uniqueness (>= 0.10) -> for bars: loops at >= 2 x the calibrated false rate
+(binomial p < 0.05) and >= 80 % detection of a ring planted at 4 x the noise SD -> preference
+(bars, then area, then longest bar; within a readout the most unique). The order matters: on the
+npz data the raw ranking was the most reliable readout (0.87) because it measures electrode strength.
+
+Verdict: RED = no measurable coupling (excess share < 0.10, with >= 20 patients) or nothing
+reliable after the amendment; AMBER = measurable but no candidate passes: the one pre-registered
+amendment (analysis_minutes 16), used once; GREEN = a candidate passes every gate.
+
+The chance reference for "measurable" is the data's own lower tail, not surrogates against
+surrogates: sign-flip surrogate edges are independent across pairs while data edges in a window
+share noise, so surrogate pseudo-patients understate the spread (on 4 npz patients: 75 % of
+patients "coupled" vs 0 % of surrogates, at a null-like pooled rate of 5.8 %).
+
+`python -m eegtda.pilot.export --config ...` writes `results/export/pilot/` (pilot_report.json,
+proposed_locks.yaml, decide_trace.json, MANIFEST.txt with SHA-256): counts 1-4 become "<5", a rate
+or summary resting on fewer than 5 cases loses its numbers, small counts in rationales are masked,
+and nothing is written if a patient or recording ID, a file name, a date or a clock time appears.
+Only this folder leaves the secure side. Stage 7 takes about 8 s per patient for the calibration
+and 8 s for the planted loops on the npz data (about 25 min for 95 pilot patients).
