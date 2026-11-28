@@ -127,6 +127,16 @@ WINDOW_COLUMNS: tuple[str, ...] = (  # pipeline v2; band-specific columns: windo
     "background_class",  # one of BACKGROUND_CLASSES (absolute uV rules, whole window)
     "suppression_fraction",  # share of the window in suppression (<threshold, >= min duration)
     "n_bursts",
+    # the three columns above follow decision `background_channel_rule`; every rule is also kept so
+    # the pilot can choose without rerunning Stage 2 (windows/background.py CHANNEL_RULES)
+    "background_channel_rule",
+    "background_class_all",
+    "background_class_75pct",
+    "background_class_median",
+    "suppression_fraction_all",
+    "suppression_fraction_75pct",
+    "suppression_fraction_median",
+    "amplitude_rms_uv",  # median over channels of the window RMS (re-referenced, filtered)
     "sedation_status",  # "unknown": not in metadata.csv
 )
 

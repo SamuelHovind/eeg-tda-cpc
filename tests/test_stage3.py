@@ -16,6 +16,7 @@ from eegtda.connectivity.surrogate_null import (
     fraction_above,
     min_gap_for,
     min_pair_distance,
+    signflip_null,
     surrogate_null,
 )
 from eegtda.connectivity.window_benchmarks import amplitude_uv, band_power
@@ -98,25 +99,72 @@ def test_surrogate_shifts_keep_overlapping_subepochs_apart():
         channel_shifts(10, 19, rng)
 
 
-def test_surrogate_null_false_positive_rate_and_power():
+@pytest.mark.parametrize("method", ["signflip", "shift"])
+def test_surrogate_null_false_positive_rate_and_power(method):
     rng = np.random.default_rng(1)
     d = SubEpochDesign(2.0, 0.5)
     n = 60 * FS
     fr = []
     for _ in range(15):
         spec = subepoch_spectra(_pink(rng, 19, n, FS), FS, (4.0, 13.0), d)
-        res = surrogate_null(spec, 10, rng, 0.5)
+        res = surrogate_null(spec, 10, rng, 0.5, method)
         assert res["gap_ok"] and res["null"].shape == (10, 171)
         fr.append(fraction_above(dwpli_from_spectra(spec)[IU], res["q95"]))
     assert 0.02 < np.mean(fr) < 0.09  # about the nominal 5 %
     spec = subepoch_spectra(_coupled(rng, n, FS, 3), FS, (4.0, 13.0), d)
     w = dwpli_from_spectra(spec)
-    res = surrogate_null(spec, 10, rng, 0.5)
+    res = surrogate_null(spec, 10, rng, 0.5, method)
     coupled = np.array([w[i, j] for i in COUPLED for j in COUPLED if i < j])
     assert (coupled > res["q95"]).all()  # every planted pair is above the null
     assert fraction_above(w[IU], res["q95"]) > 15 / 171  # 9 % true pairs plus a few false positives
     spec4 = subepoch_spectra(_coupled(rng, n, FS, 3), FS, (1.0, 4.0), SubEpochDesign(4.0, 0.5))
-    assert not surrogate_null(spec4, 5, rng, 0.5)["gap_ok"]  # flagged, not hidden
+    # shift cannot keep every pair 2 sub-epochs apart at K=29: flagged, not hidden
+    assert surrogate_null(spec4, 5, rng, 0.5, method)["gap_ok"] == (method == "signflip")
+
+
+def test_signflip_with_all_signs_kept_is_the_estimator():
+    rng = np.random.default_rng(4)
+    spec = subepoch_spectra(_pink(rng, 19, 60 * FS, FS), FS, (4.0, 13.0), SubEpochDesign(2.0, 0.5))
+
+    class Plus:  # a "random" generator that never flips
+        def choice(self, a, size):
+            return np.ones(size)
+
+        def integers(self, n):
+            return 0
+
+    for block in (1, 4):
+        assert np.allclose(signflip_null(spec, 1, Plus(), block)[0], dwpli_from_spectra(spec)[IU])
+
+
+def _zero_lag(rng, kind, n):
+    """No lagged coupling: one shared source at zero lag (volume conduction) plus noise."""
+    t = np.arange(n) / FS
+    if kind == "stable rhythm":
+        src = np.sin(2 * np.pi * 7.3 * t)
+    else:  # periodic discharges, 0.9 / s
+        src = sum(np.exp(-(((t - b) / 0.03) ** 2)) for b in np.arange(0.2, n / FS, 1.1))
+        src = src / src.std()
+    return 3 * rng.uniform(0.5, 1.5, (19, 1)) * src + rng.normal(0, 1, (19, n))
+
+
+@pytest.mark.parametrize("kind", ["stable rhythm", "periodic discharges"])
+def test_signflip_stays_calibrated_where_shift_leaks_coupling(kind):
+    rng = np.random.default_rng(5)
+    d = SubEpochDesign(2.0, 0.5)
+    low = {"signflip": [], "shift": []}
+    high = {"signflip": [], "shift": []}
+    for _ in range(4):
+        spec = subepoch_spectra(_zero_lag(rng, kind, 60 * FS), FS, (4.0, 13.0), d)
+        z = dwpli_from_spectra(spec)[IU]
+        for m in low:
+            null = surrogate_null(spec, 10, rng, 0.5, m)["null"]
+            low[m].append(np.mean(z < np.quantile(null, 0.05)))
+            high[m].append(np.mean(z > np.quantile(null, 0.95)))
+    assert 0.02 < np.mean(low["signflip"]) < 0.09 and 0.02 < np.mean(high["signflip"]) < 0.09
+    assert np.mean(low["shift"]) > 0.3  # the shifted surrogates contain coupling the data lack
+    with pytest.raises(ValueError, match="surrogate_method"):
+        surrogate_null(spec, 2, rng, 0.5, "phase")
 
 
 def test_benchmarks_have_physical_units():

@@ -80,6 +80,11 @@ connectivity:
     delta: [1.0, 4.0]
   # which band is primary is a locked decision (plan default: theta_alpha)
   n_surrogates: 10           # within-window surrogates (primary band, 60 s windows); 0 = off
+  surrogate_method: signflip # signflip: random sign of each pair's imaginary cross-spectrum per
+                             # sub-epoch (exact given the data's magnitudes). shift: the first
+                             # construction; a shared rhythm that keeps its phase (stable
+                             # oscillation, ECG, periodic discharges) leaks coupling into it.
+                             # Simulation and npz evidence: connectivity/surrogate_null.py
 
 topology:
   maxdim: 1
@@ -88,6 +93,16 @@ topology:
   rank_null_orders: 2000                # v2: random edge orders for the rank-filtration null
   perm_null_orders: 100                 # shuffles per edge vector, residual_perm null (per window)
   static_surrogate_draws: 200           # patient-mean surrogates for the static surrogate null
+
+pilot_tests:                 # Stage 7, outcome-blind (docs/pipeline.md "Stage 7")
+  # null calibration: each surrogate in turn is treated as data (it has the recording's noise but
+  # no coupling), so the share of windows / patient means with a bar above the null is the false
+  # positive rate. Fixed-null rankings are cheap (every surrogate); residual_perm builds a shuffle
+  # null per vector, so it gets fewer draws.
+  calibration_draws_per_window: 10
+  calibration_perm_draws_per_window: 2
+  calibration_static_draws: 10
+  calibration_static_perm_draws: 5
 
 validation:
   n_surrogates_per_segment: 20      # proposed

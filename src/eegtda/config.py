@@ -103,6 +103,7 @@ class ConnectivityCfg:
     taper: str
     bands_hz: dict[str, list[float]]
     n_surrogates: int  # within-window surrogate null per primary-band 60 s window (0 = off)
+    surrogate_method: str = "signflip"  # signflip | shift (connectivity/surrogate_null.py)
 
 
 @dataclass(frozen=True)
@@ -113,6 +114,17 @@ class TopologyCfg:
     rank_null_orders: int  # random edge orders for the v2 rank-filtration null (computed once)
     perm_null_orders: int  # shuffles per edge vector for the residual_perm (own) null
     static_surrogate_draws: int  # patient-mean surrogate draws for the static surrogate null
+
+
+@dataclass(frozen=True)
+class PilotTestsCfg:
+    """Stage 7 settings (outcome-blind pilot tests). Defaults keep older local configs loadable."""
+
+    # null calibration (pilot/null_calibration.py): surrogates fed in as data
+    calibration_draws_per_window: int = 10  # surrogate draws per window, fixed-null rankings
+    calibration_perm_draws_per_window: int = 2  # the same for residual_perm (own shuffle null)
+    calibration_static_draws: int = 10  # pseudo patient means per patient, fixed-null rankings
+    calibration_static_perm_draws: int = 5  # the same for residual_perm
 
 
 @dataclass(frozen=True)
@@ -184,6 +196,7 @@ class Config:
     stats: StatsCfg
     mapper: MapperCfg
     interpretation: InterpretationCfg
+    pilot_tests: PilotTestsCfg = field(default_factory=PilotTestsCfg)
     root: Path = field(default=Path("."))
     decisions: Decisions = field(default=None)  # type: ignore[assignment]  # set in load()
 

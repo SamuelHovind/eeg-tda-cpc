@@ -15,7 +15,11 @@ from eegtda.preprocessing.harmonize import harmonize_patient
 from eegtda.schemas import BACKGROUND_CLASSES, window_columns
 from eegtda.windows import stage as stage2
 from eegtda.windows.artifacts import detect_artifacts, drop_rates, high_frequency_ratio
-from eegtda.windows.background import background_features, classify_background
+from eegtda.windows.background import (
+    background_features,
+    classify_background,
+    median_channel_rms_uv,
+)
 from eegtda.windows.subepochs import (
     clean_subepochs,
     mask_to_str,
@@ -296,3 +300,39 @@ def test_stage2_lower_fraction_keeps_partly_flagged_windows(cfg_pilot, tmp_path)
     p = _read(c).query("scale == 'primary'")
     assert p["k_theta_alpha"].iloc[0] == 44 and p["n_clean_theta_alpha"].iloc[0] == 57
     assert p["is_valid"].iloc[0] and p["artifact_flags"].iloc[0] == "extreme_amplitude"
+
+
+# ---- channel rule for suppression (decision background_channel_rule) ---------------------------
+def test_channel_rules_tolerate_a_few_active_channels(cfg_pilot):
+    bg = cfg_pilot.windows.background
+    x = _eeg(amp=0.8)
+    x[7] = _eeg(amp=30.0, seed=2)[7]  # one active channel
+    assert classify_background(x, FS, bg, "all") == "continuous"
+    assert classify_background(x, FS, bg, "75pct") == "suppressed"
+    assert classify_background(x, FS, bg, "median") == "suppressed"
+    x[:10] = _eeg(amp=30.0, seed=3)[:10]  # activity in 10 of 19 channels is not suppression
+    assert classify_background(x, FS, bg, "median") == "continuous"
+
+
+def test_ecg_at_a_high_heart_rate_hides_suppression_from_the_all_channel_rule(cfg_pilot):
+    bg = cfg_pilot.windows.background
+    t = np.arange(3840) / FS
+    ecg = sum(15 * np.exp(-(((t - b) / 0.012) ** 2)) for b in np.arange(0.3, 30, 60 / 110))
+    x = _eeg(amp=0.8)
+    x[[7, 11, 12, 16]] += ecg  # T7 T8 P7 P8
+    x = x - x.mean(axis=0, keepdims=True)  # average reference
+    assert classify_background(x, FS, bg, "all") == "continuous"
+    assert classify_background(x, FS, bg, "75pct") == "suppressed"
+    assert median_channel_rms_uv(x) < 2.5
+
+
+def test_stage2_stores_every_channel_rule_and_amplitude(cfg_pilot, tmp_path):
+    c = _dataset(tmp_path, _cfg(cfg_pilot, background_channel_rule="median"), [(60, 15.0), (60, 0.8)])
+    stage2.run(c, "P1")
+    p = _read(c).query("scale == 'primary'")
+    assert (p["background_channel_rule"] == "median").all()
+    assert p["background_class"].tolist() == p["background_class_median"].tolist() == ["continuous", "suppressed"]
+    assert p["suppression_fraction"].tolist() == p["suppression_fraction_median"].tolist()
+    for r in ("all", "75pct", "median"):
+        assert p[f"suppression_fraction_{r}"].iloc[1] > 0.9
+    assert p["amplitude_rms_uv"].iloc[1] < 2.5 < p["amplitude_rms_uv"].iloc[0]

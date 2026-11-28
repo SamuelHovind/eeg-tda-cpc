@@ -179,7 +179,8 @@ What a first run on 6 patients (30 min each) showed:
   differ by CPC. Response: decision `edge_ranking` (docs/pipeline.md), with every candidate ranking stored
   and an outcome-blind pilot gate that measures the electrode effect on real data.
 - Also on this data: dwPLI^2 noise is skewed (residual skewness about 1), and the surrogate null
-  flagged about 0.4 % of edges, not the nominal 5 % (possibly the strong zero-lag shared signal);
-  check `frac_edges_above_null` against 5 % on real pilot data before interpreting it.
+  flagged about 0.4 % of edges, not the nominal 5 %. Cause found 2026-11-28: the shift surrogates
+  leak coupling from shared rhythms that keep their phase; with the block sign-flip surrogates the
+  share is 5.8 % (docs/pipeline.md, "Stage 2 channel rule and Stage 3 surrogates").
 - The test set has patients on days 0 and 3 on purpose; since 2026-11-26 Stage 0 excludes them
   (flow table), so they now test the day filter.

@@ -26,7 +26,12 @@ from eegtda.paths import Paths
 from eegtda.preprocessing.harmonize import apply_reference, load_harmonized, load_qc
 from eegtda.schemas import ARTIFACT_FLAGS, window_columns
 from eegtda.utils.logging import get_logger
-from eegtda.windows.background import background_features
+from eegtda.windows.background import (
+    CHANNEL_RULES,
+    background_features,
+    local_ptp,
+    median_channel_rms_uv,
+)
 from eegtda.windows.subepochs import SubEpochPlan, clean_subepochs, mask_to_str, subepoch_plan
 from eegtda.windows.windowing import SCALES, make_window_table, window_lengths
 
@@ -43,6 +48,7 @@ def _bands(cfg: Config) -> list[str]:
 
 def windows_for_recording(cfg: Config, patient_id: str, row) -> pd.DataFrame:  # noqa: ANN001
     scheme = str(cfg.decisions.get("reference"))
+    rule = str(cfg.decisions.get("background_channel_rule"))
     bands = _bands(cfg)
     data, meta = load_harmonized(cfg, str(row.recording_id))
     qc = load_qc(cfg, str(row.recording_id))
@@ -59,7 +65,8 @@ def windows_for_recording(cfg: Config, patient_id: str, row) -> pd.DataFrame:  #
         }
         cols: dict[str, list] = {
             k: []
-            for k in ("artifact_flags", "background_class", "suppression_fraction", "n_bursts")
+            for k in ("artifact_flags", "background_class", "suppression_fraction", "n_bursts", "amplitude_rms_uv")
+            + tuple(f"{k}_{r}" for k in ("background_class", "suppression_fraction") for r in CHANNEL_RULES)
         }
         for b in bands:
             for k in ("n_clean", "clean_mask"):
@@ -78,10 +85,15 @@ def windows_for_recording(cfg: Config, patient_id: str, row) -> pd.DataFrame:  #
                 cols[f"n_clean_{b}"].append(int(mask.sum()))
                 cols[f"clean_mask_{b}"].append(mask_to_str(mask))
             cols["artifact_flags"].append(";".join(f for f in ARTIFACT_FLAGS if raised[f]))
-            feat = background_features(x, sfreq, cfg.windows.background)
-            cols["background_class"].append(feat["background_class"])
-            cols["suppression_fraction"].append(feat["suppression_fraction"])
-            cols["n_bursts"].append(feat["n_bursts"])
+            ptp = local_ptp(x, sfreq, cfg.windows.background)
+            feats = {r: background_features(x, sfreq, cfg.windows.background, r, ptp) for r in CHANNEL_RULES}
+            for r, feat in feats.items():
+                cols[f"background_class_{r}"].append(feat["background_class"])
+                cols[f"suppression_fraction_{r}"].append(feat["suppression_fraction"])
+            cols["background_class"].append(feats[rule]["background_class"])
+            cols["suppression_fraction"].append(feats[rule]["suppression_fraction"])
+            cols["n_bursts"].append(feats[rule]["n_bursts"])
+            cols["amplitude_rms_uv"].append(median_channel_rms_uv(x))
         for k, v in cols.items():
             table[k] = v
         for b, plan in plans.items():
@@ -92,6 +104,7 @@ def windows_for_recording(cfg: Config, patient_id: str, row) -> pd.DataFrame:  #
         table["is_valid"] = table[f"usable_{bands[0]}"].astype(bool)
         table["patient_id"] = patient_id
         table["file_order"] = int(row.file_order)
+        table["background_channel_rule"] = rule
         table["sedation_status"] = "unknown"
         tables.append(table)
     return pd.concat(tables, ignore_index=True)

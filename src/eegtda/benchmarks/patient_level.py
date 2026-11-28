@@ -25,9 +25,10 @@ Nuisance covariates (all outcome-blind):
 Classical comparators (mean over the selected windows):
     bm_amplitude       Stage 3 amplitude_uv: median over channels of the SD over the used
                        sub-epochs (primary band), in uV
-    bm_suppression     Stage 2 suppression_fraction: share of the window in suppression (every
-                       channel under 10 uV peak-to-peak over 0.25 s, for at least 0.5 s); the
-                       complement of the background continuity index
+    bm_suppression     Stage 2 suppression_fraction: share of the window in suppression (under
+                       10 uV peak-to-peak over 0.25 s, for at least 0.5 s, in the channels the
+                       decision background_channel_rule requires); the complement of the
+                       background continuity index
     bm_rel_{band}      Stage 3 band_power_rel_{band}: power in the band relative to 1-45 Hz, mean
                        over channels; a selected window that is unusable for that band (possible
                        for a secondary band) is skipped for that column only

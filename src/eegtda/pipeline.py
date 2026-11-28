@@ -76,6 +76,7 @@ STAGES: tuple[Stage, ...] = (
             "band",
             "sub_epoch_design",
             "clean_subepoch_fraction",
+            "background_channel_rule",
         ),
     ),
     Stage(
@@ -144,8 +145,8 @@ STAGES: tuple[Stage, ...] = (
         "pilot_diagnostics",
         "A_secure_blind",
         "eegtda.pilot.stage",
-        "Outcome-blind pilot diagnostics on the pilot patients (aggregates only): so far the"
-        " electrode-strength gate; the full set of pilot tests and decision rules is next.",
+        "Outcome-blind pilot diagnostics on the pilot patients (aggregates only): electrode"
+        " strength, channel rule, signal above noise, geometry, reliability, loops, null calibration.",
         entry="run_diagnostics",
     ),
     Stage(
