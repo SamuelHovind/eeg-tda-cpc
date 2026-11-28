@@ -16,6 +16,8 @@ proposed_locks.yaml and decide_trace.json; locking stays a separate, explicit
   loop_presence        test 9 (data side)             pilot/reliability.py
   null_calibration     test 10, decision topology_null   pilot/null_calibration.py
   planted_loops        test 11                        pilot/planted.py
+  excess_curves        mean excess Betti-1 curve per candidate (descriptive, for the plots)
+                                                      pilot/curves.py
 
 Not built: modularity and reference curves (tests 5-6, descriptive). Runtime is dominated by the
 calibration and the planted loops (about 8 s per patient each on the npz data).
@@ -33,6 +35,7 @@ from eegtda.config import Config
 from eegtda.paths import Paths
 from eegtda.pilot import electrode_strength
 from eegtda.pilot.common import pilot_inputs
+from eegtda.pilot.curves import excess_curves
 from eegtda.pilot.measurability import (
     background_rule_check,
     geometry,
@@ -79,6 +82,7 @@ def pilot_report(cfg: Config, patient_ids: list[str]) -> dict:
         reports["loop_presence"] = loop_presence(inputs)
         reports["null_calibration"] = calibration_report(cfg, inputs)
         reports["planted_loops"] = planted_report(cfg, inputs)
+        reports["excess_curves"] = excess_curves(cfg, inputs)
     return {"n_pilot_patients": len(patient_ids), "n_with_topology": len(inputs), **reports}
 
 

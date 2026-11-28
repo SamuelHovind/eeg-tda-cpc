@@ -67,6 +67,7 @@ src/eegtda/
   validation/      S8   simulations (outside the secure side)
   stats/           S9   statistics, confirmation guard (v2 rewrite pending)
   interpretation/  S10  quantitative driver description, windows of interest
+  plots/                core plots from the aggregate exports (python -m eegtda.plots)
   utils/                outcome guard, seeded RNGs, logging
 tests/
 data/{raw,interim,processed}/    not committed
@@ -81,6 +82,7 @@ results/                         not committed
    `--allow-proposed` (outcome-blind); S7 writes `results/pilot/proposed_locks.yaml`.
 3. `python -m eegtda.pilot.export --config configs/local.yaml --allow-proposed`: only
    `results/export/pilot/` (counts under 5 masked, identifiers refused) leaves the secure side.
+   Outside: `python -m eegtda.plots pilot results/export/pilot` draws the core pilot plots.
 4. `eegtda decisions lock <name> <value> --rationale "..."` for each proposal (the file lists the
    commands); Stage 8 runs outside on the export.
 5. Run S1-S6 on everyone, then S9 on discovery; `eegtda confirm` - **once**. Then `eegtda run 10`.

@@ -302,8 +302,8 @@ def decide(rep: dict, rules: dict, cfg: Config) -> dict:
         p["lock_command"] = (
             f'eegtda decisions lock {name} {p["value"]} --rationale "{p["rationale"]}"'
         )
-    return {"verdict": verdict, "reason": reason, "signal": sig, "electrode": e_info,
-            "proposals": proposals, "trace": trace}  # fmt: skip
+    return {"verdict": verdict, "reason": reason, "chosen": chosen["key"] if chosen else None,
+            "signal": sig, "electrode": e_info, "proposals": proposals, "trace": trace}  # fmt: skip
 
 
 def _plain(x: Any) -> Any:

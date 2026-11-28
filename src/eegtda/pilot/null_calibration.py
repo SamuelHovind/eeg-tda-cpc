@@ -19,6 +19,10 @@
    window's surrogate 5th percentile is <= 5 % if the surrogates are as wide as the noise or wider,
    and above it if they are narrower. Reported per window and pooled.
 
+Each own-null entry also has `excess_curve`: the mean excess Betti-1 curve of the surrogates fed in
+as data (per patient the mean over its replicates, then mean, SE and n over patients), the
+coupling-free reference for the data curves in excess_curves.json.
+
 Output: results/pilot/null_calibration.json. Cost: the residual_perm rankings build a shuffle null
 per vector, so they use fewer draws (configs pilot_tests.*).
 """
@@ -29,6 +33,7 @@ import numpy as np
 
 from eegtda.config import Config
 from eegtda.pilot.common import PatientInputs, mean_se, quantiles, rate
+from eegtda.pilot.curves import curve_summary
 from eegtda.topology import stage as stage4
 from eegtda.topology.candidates import CANDIDATE_RANKINGS, h1_readouts
 from eegtda.topology.graph_topology import perm_null, ranking_input
@@ -84,6 +89,7 @@ def patient_calibration(cfg: Config, inp: PatientInputs, rng: np.random.Generato
             out["replicates"][(tag, agg)] = {
                 "bars": np.array([float(r["bars"]) for r in vals]),
                 "auc": np.array([float(r["auc"]) for r in vals]),
+                "excess": np.mean([np.asarray(r["excess"], dtype=float) for r in vals], axis=0),
             }
     q = np.quantile(surr.reshape(w, -1), LOWER_TAIL_Q, axis=1)
     out["lower_tail"] = (inp.z < q[:, None]).mean(axis=1)
@@ -102,9 +108,10 @@ def calibration_report(cfg: Config, inputs) -> dict:  # noqa: ANN001 (iterable o
             continue
         lower.append(res["lower_tail"])
         for key, r in res["replicates"].items():
-            d = reps.setdefault(key, {"bars": [], "auc": []})
+            d = reps.setdefault(key, {"bars": [], "auc": [], "excess": []})
             d["bars"].append(r["bars"])
             d["auc"].append(r["auc"])
+            d["excess"].append(r["excess"])
     own = {}
     for (tag, agg), d in sorted(reps.items()):
         bars, auc = np.concatenate(d["bars"]), np.concatenate(d["auc"])
@@ -113,6 +120,7 @@ def calibration_report(cfg: Config, inputs) -> dict:  # noqa: ANN001 (iterable o
             "false_positive_rate": fpr,
             "within_bradley_liberal": bool(BRADLEY_LIBERAL[0] <= fpr["rate"] <= BRADLEY_LIBERAL[1]),
             "auc_excess": mean_se(auc),
+            "excess_curve": curve_summary(d["excess"]),  # per patient mean, then over patients
         }
     lt = np.concatenate(lower) if lower else np.array([])
     return {

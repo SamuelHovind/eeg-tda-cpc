@@ -158,7 +158,8 @@ def test_stage7_end_to_end_on_the_pipeline_dataset(cfg_pilot, tmp_path, fast_top
     stage7.run_diagnostics(c)
     out = Paths.from_config(c).pilot_dir
     names = {"electrode_strength", "background_rule", "signal_above_noise", "signal_vs_surrogates", "geometry",
-             "reliability", "redundancy", "loop_presence", "null_calibration", "planted_loops"}  # fmt: skip
+             "reliability", "redundancy", "loop_presence", "null_calibration", "planted_loops",
+             "excess_curves"}  # fmt: skip
     assert {f.stem for f in out.glob("*.json")} == names | {"pilot_report", "decide_trace"}
     assert (out / "proposed_locks.yaml").exists()  # the rules ran; nothing was locked
     rep = json.loads((out / "pilot_report.json").read_text())
@@ -170,6 +171,14 @@ def test_stage7_end_to_end_on_the_pipeline_dataset(cfg_pilot, tmp_path, fast_top
     text = (out / "pilot_report.json").read_text()
     assert "P1" not in text and "NaN" not in text  # no identifiers; NaN written as null
     assert rep["background_rule"]["available"] and rep["signal_above_noise"]["available"]
+    ec = rep["excess_curves"]
+    grid_n = len(ec["grid"])
+    assert ec["candidates"]["noderes_own_win"]["n"] == 1
+    assert len(ec["candidates"]["noderes_own_win"]["mean"]) == grid_n
+    ref = rep["null_calibration"]["own_null_with_surrogates_as_data"]["noderes_win"]["excess_curve"]
+    assert ref["n"] == 1 and len(ref["mean"]) == grid_n
+    trace = json.loads((out / "decide_trace.json").read_text())
+    assert "chosen" in trace
 
 
 # ---- tests 8/8b, 11 and the chance reference ----------------------------------------------------

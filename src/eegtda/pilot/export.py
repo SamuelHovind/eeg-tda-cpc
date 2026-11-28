@@ -6,9 +6,10 @@ Reads results/pilot/ and writes results/export/pilot/ (pilot_report.json, propos
 decide_trace.json and MANIFEST.txt with SHA-256 sums). Nothing else is copied.
 
 Masking (counts below 5, as everywhere in the project):
-  * an integer from 1 to 4 becomes "<5" (0 stays: "none" reveals no one)
-  * a dict whose `n` is 1-4 (a rate or summary resting on fewer than 5 cases) keeps "n": "<5"
-    and loses every other number in it (set to null)
+  * an integer from 1 to 4 becomes "<5" (0 stays: "none" reveals no one), except under the keys in
+    NOT_COUNTS, which are design constants from the configuration (ring size, rules version)
+  * a dict whose `n` is 1-4 (a rate, summary or curve resting on fewer than 5 cases) keeps
+    "n": "<5" and loses every number and list of numbers in it (set to null)
   * in free text (the rationales), a number from 1 to 4 directly before "window(s)" or
     "patient(s)" becomes "<5"
 
@@ -41,6 +42,9 @@ FORBIDDEN = (
 )
 
 
+NOT_COUNTS = frozenset({"ring_size", "rules_version", "version", "at_strength_sd"})
+
+
 class ExportRefused(ValueError):
     pass
 
@@ -49,15 +53,24 @@ def _small(v: Any) -> bool:
     return isinstance(v, int) and not isinstance(v, bool) and 0 < v < 5
 
 
-def mask(x: Any) -> Any:
+def _numeric(v: Any) -> bool:
+    """A number, or a non-empty (nested) list of numbers and nulls (a curve, a CI)."""
+    if isinstance(v, bool):
+        return False
+    if isinstance(v, (int, float)):
+        return True
+    return isinstance(v, list) and len(v) > 0 and all(u is None or _numeric(u) for u in v)
+
+
+def mask(x: Any, key: str | None = None) -> Any:
     if isinstance(x, dict):
         if _small(x.get("n")):
-            return {k: ("<5" if k == "n" else (None if isinstance(v, (int, float)) and not isinstance(v, bool) else mask(v)))
+            return {k: ("<5" if k == "n" else (None if _numeric(v) else mask(v, k)))
                     for k, v in x.items()}  # fmt: skip
-        return {k: mask(v) for k, v in x.items()}
+        return {k: mask(v, k) for k, v in x.items()}
     if isinstance(x, list):
-        return [mask(v) for v in x]
-    if _small(x):
+        return [mask(v, key) for v in x]
+    if _small(x) and key not in NOT_COUNTS:
         return "<5"
     if isinstance(x, str):
         return SMALL_IN_TEXT.sub(r"<5\2", x)

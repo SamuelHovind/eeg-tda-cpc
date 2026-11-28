@@ -50,9 +50,9 @@ eegtda run 10
 - [x] 4. Within-window topology (all candidate readouts: 5 rankings x 2 nulls x 2 aggregations x 3 readouts; electrode diagnostics)
 - [x] 5. Window-to-window variability (log path length)
 - [x] 6. Nuisance covariates and benchmarks
-- [x] 7. Pilot diagnostics (10 tests), pre-registered decision rules (configs/pilot_rules.yaml, pilot/decide.py), masked export (pilot/export.py); tests 5-6 (descriptive) not built
+- [x] 7. Pilot diagnostics (10 tests), pre-registered decision rules (configs/pilot_rules.yaml, pilot/decide.py), masked export (pilot/export.py), core pilot plots (plots/pilot.py); tests 5-6 (descriptive) not built
 - [ ] 8. Validation simulations (surrogate and Gaussian-null tools exist)
-- [~] 9. Statistics: v1 machinery tested on synthetic cohorts; v2 rewrite pending (CPC 1-2/3/4-5, chosen readout, incremental value incl. clustering, sensitivities)
+- [~] 9. Statistics: v1 machinery tested on synthetic cohorts; v2 rewrite pending (CPC 1-2/3/4-5, chosen readout, incremental value incl. clustering, sensitivities); its core plots and their data contract exist (plots/stats.py, stats/plot_data.py)
 - [~] 10. Interpretation: driver description and windows of interest done; Mapper deferred
 
 ## Data layout
@@ -319,6 +319,7 @@ plus `pilot_report.json` to results/pilot/ (aggregates; NaN as null; no identifi
 | loop_presence | share of windows / patients with a bar above the null (test 9, data side) | `primary_readout` |
 | null_calibration | own nulls with surrogates as data (false-positive rate, excess); surrogates' lower tail (test 10) | `topology_null` |
 | planted_loops | a chordless 4-electrode ring planted in real windows at 1-6 x the window's noise SD: detection by each candidate vs unplanted (test 11) | `primary_readout` (bars) |
+| excess_curves | mean excess Betti-1 curve per candidate over the pilot patients (mean, SE, n per grid point); null_calibration has the same curve for surrogates fed in as data | plots only |
 
 The surrogate null cannot be calibrated against surrogates (they are exchangeable with each other),
 so its check is the lower tail: coupling only raises the debiased dwPLI^2, so more than 5 % of data
@@ -359,3 +360,32 @@ or summary resting on fewer than 5 cases loses its numbers, small counts in rati
 and nothing is written if a patient or recording ID, a file name, a date or a clock time appears.
 Only this folder leaves the secure side. Stage 7 takes about 8 s per patient for the calibration
 and 8 s for the planted loops on the npz data (about 25 min for 95 pilot patients).
+
+## Core plots (2026-11-28)
+
+`python -m eegtda.plots pilot <export folder>` and `python -m eegtda.plots stats <plot_data.json>`
+draw PNG and PDF from the aggregate files only, so they run outside on the masked export (they work
+on `results/pilot/` too). Patient-level plots are not made. Masked or missing values are left out and
+named in the subtitle, never drawn as zero; a plot whose data are absent is listed as skipped.
+
+| Plot | From | Shows |
+|---|---|---|
+| candidate_map | decide_trace | noise-adjusted reliability vs unique reliable variance per candidate, one panel per readout, gate region shaded; the chosen candidate (or the one furthest through the gates) ringed; only the decided residual-terms variant |
+| null_calibration | null_calibration | own-null false-positive rate on surrogates-as-data with Wilson CI and Bradley's 2.5-7.5 % band; the surrogate lower-tail check in the subtitle |
+| planted_rings | planted_loops | detection of a planted 4-electrode ring against its strength (0 = unplanted), per window and patient mean, gate at 80 % / 4 SD |
+| loop_presence | loop_presence + trace | share with a bar above the null vs the calibrated false rate and the 2x gate; candidates stopped at an earlier gate are faded |
+| excess_curves | excess_curves + null_calibration | mean excess Betti-1 curve with 95 % band per ranking, against the surrogates-as-data curve |
+| readout_by_group | plot_data | the chosen readout per CPC group (box from 5/25/50/75/95th percentiles, mean), primary test in the subtitle |
+| excess_curve_by_group | plot_data | group mean curves with bands; trend per density with simultaneous band, significant densities shaded |
+| roc_calibration | plot_data | out-of-fold ROC and calibration of M0 (covariates + classical + clique counts) vs M1 (+ topology) |
+| forest | plot_data | primary effect and AUROC gain with CI for the primary and every sensitivity analysis |
+
+`stats/plot_data.py` is the contract Stage 9 v2 must write (`results/stats/{discovery|confirmation}/
+plot_data.json`, aggregates, masked like the pilot export); `problems()` lists shape errors.
+Colours: ranking families fixed per entity (raw blue, node residual orange, residual shuffle aqua;
+"+ distance" dashed or hollow), outcome groups one blue ramp light to dark, comparators grey; the
+palette passes the colour-blind checks for these uses. The excess curves need a Stage 7 run with
+this version (`excess_curves` is new); older exports draw the other four pilot plots.
+
+The export now also nulls lists of numbers (curves, CIs) in a part resting on fewer than 5 cases,
+and leaves design constants (ring size, rules version) unmasked.
