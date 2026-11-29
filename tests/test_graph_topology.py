@@ -9,11 +9,15 @@ import pytest
 
 from eegtda.connectivity.vectorize import edges_to_matrix, matrix_to_edges
 from eegtda.paths import Paths
-from eegtda.stats.inputs import curve_key
 from eegtda.topology import graph_topology as gt
 from eegtda.topology import stage as stage4
 
 GRID = np.linspace(0.0, 1.0, 101)
+
+
+def curve_key(kind: str, h: int, scale: str = "norm", variant: str = "") -> str:
+    """Name of one curve block in a Stage 4 file (the former stats.inputs helper)."""
+    return f"{kind}_h{h}_{scale}" + (f"_{variant}" if variant else "")
 
 
 @pytest.fixture(scope="module")

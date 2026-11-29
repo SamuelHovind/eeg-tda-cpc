@@ -295,6 +295,13 @@ def decide(rep: dict, rules: dict, cfg: Config) -> dict:
                 "basis": "evidence",
                 "rationale": why,
             }
+    proposals["aim2_mode"] = {
+        "value": "confirmatory" if verdict == "GREEN" else "descriptive",
+        "basis": "verdict",
+        "rationale": f"pilot verdict {verdict}: "
+        + ("the outcome tests are confirmatory" if verdict == "GREEN"
+           else "pre-registered pivot, outcome analysis descriptive only"),
+    }  # fmt: skip
     for name, p in proposals.items():
         opts = cfg.decisions.options(name)
         if p["value"] not in opts:
@@ -302,7 +309,7 @@ def decide(rep: dict, rules: dict, cfg: Config) -> dict:
         p["lock_command"] = (
             f'eegtda decisions lock {name} {p["value"]} --rationale "{p["rationale"]}"'
         )
-    return {"verdict": verdict, "reason": reason, "chosen": chosen["key"] if chosen else None,
+    return {"verdict": verdict, "reason": reason, "chosen": chosen["key"] if chosen and verdict == "GREEN" else None,
             "signal": sig, "electrode": e_info, "proposals": proposals, "trace": trace}  # fmt: skip
 
 

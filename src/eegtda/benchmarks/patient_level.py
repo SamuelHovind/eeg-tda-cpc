@@ -21,6 +21,8 @@ Nuisance covariates (all outcome-blind):
                        (each half has half the sub-epochs; approximate, and slightly low because
                        the halves share samples at 50 % sub-epoch overlap)
     nu_day             mean days_from_arrest of the selected windows
+    nu_beta_rel        mean 13-30 Hz relative power of the selected windows: sedation proxy, used
+                       only by the Stage 9 sedation sensitivity analysis
 
 Classical comparators (mean over the selected windows):
     bm_amplitude       Stage 3 amplitude_uv: median over channels of the SD over the used
@@ -62,6 +64,7 @@ NUISANCE_COLUMNS: tuple[str, ...] = (
     "nu_frac_unusable",
     "nu_edge_noise_sd",
     "nu_day",
+    "nu_beta_rel",
 )
 GRAPH_COLUMNS: tuple[str, ...] = (
     "bm_mean_dwpli",
@@ -108,7 +111,9 @@ def load_inputs(cfg: Config, patient_id: str) -> PatientInputs | None:
     windows = pd.read_parquet(paths.windows(patient_id))
     band = str(cfg.decisions.get("band"))
     bands = (band, *(b for b in cfg.connectivity.bands_hz if b != band))
-    missing = [c for c in window_benchmark_columns(bands) if c not in windows.columns]
+    optional = {"power_rel_beta"}  # added later; older Stage 3 tables give nu_beta_rel = NaN
+    missing = [c for c in window_benchmark_columns(bands)
+               if c not in windows.columns and c not in optional]  # fmt: skip
     if missing:
         raise ValueError(
             f"{patient_id}: the window table lacks Stage 3 columns {missing}; rerun Stage 3 (and Stage 4)"
@@ -163,6 +168,12 @@ def nuisance_covariates(inp: PatientInputs) -> dict[str, float]:
         "nu_frac_unusable": float(1.0 - usable.mean()) if len(prim) else float("nan"),
         "nu_edge_noise_sd": edge_noise_sd(halves),
         "nu_day": float(inp.selected["days_from_arrest"].astype(float).mean()),
+        "nu_beta_rel": (
+            float(np.nanmean(inp.selected["power_rel_beta"].astype(float)))
+            if "power_rel_beta" in inp.selected
+            and np.isfinite(inp.selected["power_rel_beta"].astype(float)).any()
+            else float("nan")
+        ),
     }
 
 

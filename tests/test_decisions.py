@@ -4,6 +4,16 @@ from eegtda.config import Config
 from eegtda.decisions import DecisionAlreadyLocked, DecisionNotLocked, Decisions
 
 
+def _with_unproposed(cfg: Config) -> Decisions:
+    """The test's private decisions spec plus one decision that has no proposal."""
+    d = cfg.decisions
+    d.spec_path.write_text(
+        d.spec_path.read_text() + "\nunproposed_example:\n  stage: 9\n  options: [a, b]\n"
+    )
+    d.reload()
+    return d
+
+
 def test_unlocked_get_raises(cfg: Config):
     with pytest.raises(DecisionNotLocked):
         cfg.decisions.get("window_length_s")
@@ -13,7 +23,7 @@ def test_allow_proposed(cfg_pilot: Config):
     assert cfg_pilot.decisions.get("window_length_s") == 60  # pipeline v2 proposal
     # decisions without a proposal still cannot be used
     with pytest.raises(DecisionNotLocked):
-        cfg_pilot.decisions.get("pca_n_components")
+        _with_unproposed(cfg_pilot).get("unproposed_example")
 
 
 def test_lock_persists_and_is_final(cfg: Config):
@@ -53,7 +63,7 @@ def test_assert_available(cfg: Config, cfg_pilot: Config):
         cfg.decisions.assert_available(["window_length_s"])
     cfg_pilot.decisions.assert_available(["window_length_s", "band"])  # proposals suffice
     with pytest.raises(DecisionNotLocked):
-        cfg_pilot.decisions.assert_available(["pca_n_components"])  # no proposal
+        _with_unproposed(cfg_pilot).assert_available(["unproposed_example"])  # no proposal
 
 
 def test_assert_all_locked_ignores_proposals(cfg_pilot: Config):

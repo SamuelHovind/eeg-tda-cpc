@@ -94,6 +94,7 @@ def test_red_when_there_is_no_coupling_to_measure(cfg_pilot):
     res = dec.decide(rep, RULES, cfg_pilot)
     assert res["verdict"] == "RED" and "no measurable lagged coupling" in res["reason"]
     assert "edge_ranking" not in res["proposals"]
+    assert res["proposals"]["aim2_mode"]["value"] == "descriptive" and res["chosen"] is None
 
 
 def test_green_area_readout_when_there_are_no_loops(cfg_pilot):
@@ -101,7 +102,8 @@ def test_green_area_readout_when_there_are_no_loops(cfg_pilot):
     rep = good(rep, "cand_residperm_own_win_auc", rel=0.6, adj=0.5, unique=0.2)
     res = dec.decide(rep, RULES, cfg_pilot)
     p = res["proposals"]
-    assert res["verdict"] == "GREEN"
+    assert res["verdict"] == "GREEN" and p["aim2_mode"]["value"] == "confirmatory"
+    assert res["chosen"] == "cand_noderes_own_win_auc"
     assert (p["edge_ranking"]["value"], p["topology_null"]["value"], p["topology_aggregation"]["value"],
             p["primary_readout"]["value"]) == ("node_residual", "own", "window_mean", "auc_excess")  # fmt: skip
     assert p["residual_terms"]["value"] == "node"  # geometry 0.9 x chance: no distance term

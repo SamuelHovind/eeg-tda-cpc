@@ -1,10 +1,8 @@
 import numpy as np
 import pytest
 
-from eegtda.config import Config
 from eegtda.topology.landscapes import betti_curve, make_grid, persistence_landscape
 from eegtda.topology.normalize import median_pairwise_distance, scale_normalize
-from eegtda.topology.persistence import patient_topology, rips_diagrams
 
 
 def test_landscape_of_one_bar_is_a_tent():
@@ -54,41 +52,3 @@ def test_scale_normalize_gives_unit_median_and_rejects_degenerate():
     assert median_pairwise_distance(scale_normalize(x)) == pytest.approx(1.0)
     with pytest.raises(ValueError):
         scale_normalize(np.ones((5, 3)))
-
-
-def test_circle_has_one_long_h1_bar_and_diagram_scales_linearly():
-    theta = np.linspace(0, 2 * np.pi, 60, endpoint=False)
-    ring = np.c_[np.cos(theta), np.sin(theta)]
-    h1 = rips_diagrams(ring)[1]
-    assert len(h1) >= 1 and (h1[:, 1] - h1[:, 0]).max() > 0.8
-    h1_scaled = rips_diagrams(3.0 * ring)[1]
-    np.testing.assert_allclose(np.sort(h1_scaled[:, 1]), np.sort(3.0 * h1[:, 1]), rtol=1e-6)
-
-
-def test_patient_topology_is_scale_invariant_and_averages_subsamples(cfg: Config):
-    cfg.decisions.lock("landscape_grid", {"start": 0.0, "stop": 1.6, "n_points": 40}, "test")
-    cfg.decisions.lock("landscape_n_levels", 2, "test")
-    cfg.decisions.lock("use_pca", False, "test")
-    rng = np.random.default_rng(1)
-    z = rng.standard_normal((200, 8))
-    idx = np.stack([rng.choice(200, 60, replace=False) for _ in range(3)])
-    a = patient_topology(cfg, z, idx)
-    b = patient_topology(cfg, 5.0 * z, idx)
-    # ripser works in float32, so rescaling changes values at the ~1e-7 level; step functions
-    # (Betti curves) may differ by one bar at a grid point sitting exactly on a birth or death
-    for key in ("landscape_h0_norm", "landscape_h1_norm"):
-        np.testing.assert_allclose(a[key], b[key], atol=1e-6)
-    for key in ("betti_h0_norm", "betti_h1_norm"):
-        assert np.mean(np.abs(a[key] - b[key])) < 0.05
-    assert a["landscape_h1_norm"].shape == (2, 40) and a["betti_h0_norm"].shape == (1, 40)
-    assert b["scale"][0] == pytest.approx(5.0 * a["scale"][0])
-    assert "landscape_h0_raw" not in a  # no raw scale locked
-    cfg.decisions.lock("pca_n_components", 8, "test")
-
-
-def test_patient_topology_refuses_pca_until_projector_exists(cfg: Config):
-    cfg.decisions.lock("landscape_grid", {"start": 0.0, "stop": 1.6, "n_points": 40}, "test")
-    cfg.decisions.lock("landscape_n_levels", 2, "test")
-    cfg.decisions.lock("use_pca", True, "test")
-    with pytest.raises(NotImplementedError):
-        patient_topology(cfg, np.zeros((10, 3)), np.arange(10)[None, :])

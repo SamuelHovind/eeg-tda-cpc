@@ -15,7 +15,6 @@ dependencies = [
     "pyarrow>=14",
     "scikit-learn>=1.4",
     "statsmodels>=0.14",
-    "ripser>=0.6",
     "pyyaml>=5.4",
     "joblib>=1.3",
     "matplotlib>=3.8",
@@ -23,7 +22,8 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest>=8", "ruff>=0.5", "mypy>=1.10", "pandas-stubs", "types-PyYAML", "networkx"]
-giotto = ["giotto-tda>=0.6"]  # optional alternative to GUDHI for landscapes
+giotto = ["giotto-tda>=0.6"]
+tda = ["ripser>=0.6"]  # only Stage 10's representative cycles and a test cross-check use it  # optional alternative to GUDHI for landscapes
 
 [project.scripts]
 eegtda = "eegtda.cli:main"

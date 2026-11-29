@@ -270,7 +270,8 @@ def forest(d: dict, out: Path) -> list[Path]:
                 lo, hi = num(ci[0]), num(ci[1])
                 if not row.get("available", True) or not math.isfinite(est):
                     if ax is ax1:
-                        ax.text(0.0, y, "  " + str(row.get("note") or "not available"),
+                        text = str(row.get("note") or "not available").split(" (")[0]
+                        ax.text(0.0, y, "  " + (text if len(text) <= 60 else text[:57] + "..."),
                                 va="center", fontsize=8, color=INK_2,
                                 transform=ax.get_yaxis_transform())  # fmt: skip
                     continue

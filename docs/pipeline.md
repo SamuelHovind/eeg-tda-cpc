@@ -52,7 +52,7 @@ eegtda run 10
 - [x] 6. Nuisance covariates and benchmarks
 - [x] 7. Pilot diagnostics (10 tests), pre-registered decision rules (configs/pilot_rules.yaml, pilot/decide.py), masked export (pilot/export.py), core pilot plots (plots/pilot.py); tests 5-6 (descriptive) not built
 - [ ] 8. Validation simulations (surrogate and Gaussian-null tools exist)
-- [~] 9. Statistics: v1 machinery tested on synthetic cohorts; v2 rewrite pending (CPC 1-2/3/4-5, chosen readout, incremental value incl. clustering, sensitivities); its core plots and their data contract exist (plots/stats.py, stats/plot_data.py)
+- [x] 9. Statistics v2: trend test across CPC 1-2 / 3 / 4-5 (Freedman-Lane), incremental value over classical measures + clique counts (proportional odds, out-of-fold AUROC, calibration), curve test, sensitivities, plot data, masked export, one-shot confirmation; v1 code removed
 - [~] 10. Interpretation: driver description and windows of interest done; Mapper deferred
 
 ## Data layout
@@ -389,3 +389,37 @@ this version (`excess_curves` is new); older exports draw the other four pilot p
 
 The export now also nulls lists of numbers (curves, CIs) in a part resting on fewer than 5 cases,
 and leaves design constants (ring size, rules version) unmasked.
+
+## Stage 9 v2 (2026-11-28)
+
+`eegtda run 9` (discovery) and `eegtda confirm` (once) read the Stage 0 tables, the Stage 3 edge
+vectors of the selected windows, the Stage 4 primary candidate (`candidates.primary_key`), Stage 5
+and Stage 6, and write `results/stats/<subset>/results.json` and `plot_data.json` (aggregates only).
+`python -m eegtda.stats.export --subset <subset>` writes the masked copy to
+`results/export/stats/<subset>/`; `python -m eegtda.plots stats <plot_data.json>` draws the plots.
+
+| Step | What | Module |
+|---|---|---|
+| Patient table | readout, its two sibling readouts and excess curve; covariates (`covariate_set`); comparators = every bm_ column + three clique-count summaries of the same ranked edge vector (mean triangles and 4-cliques over the redundancy densities, Betti-0 area); strata (sex x layout, small strata pooled); every drop counted | stats/data.py |
+| Population | decision `analysis_population`: non_suppressed = bm_suppression < `stats.suppression_max` (0.5) | stats/report.py |
+| Outcome | decision `outcome_coding`: grouped_3 = CPC 1-2 / 3 / 4-5 -> 0 / 1 / 2 | stats/outcome.py |
+| Primary test | readout ~ group + covariates; t of the group slope; Freedman-Lane permutation within strata, two-sided; effect in SD units per group step with a bootstrap CI | stats/association.py |
+| Incremental value | proportional odds M0 (covariates + comparators, or their frozen PCA: `comparator_reduction`) vs M1 (+ readout): LR test (asymptotic or permutation, `stats.lr_method`), odds ratio per SD; out-of-fold P(CPC 3-5) by repeated stratified K-fold: AUROC of both, gain with bootstrap CI, ROC, calibration | stats/incremental.py, stats/ordinal.py |
+| Family | decision `aim2_mode`: confirmatory = Holm over the two p-values; descriptive = the same numbers, exploratory, no claim (proposed by Stage 7 from the verdict) | stats/report.py |
+| Curve | trend per edge density of the excess Betti-1 curve, max-t family-wise threshold, simultaneous band; group mean curves with bootstrap bands | stats/association.py |
+| Secondary | the candidate's other two readouts; Stage 5 variability (exploratory) | stats/report.py |
+| Sensitivities | other population; CPC 1-2 vs 4-5 and 1-2 vs 3 only if both groups have >= `stats.min_group_n_contrast` (30); sedation proxy nu_beta_rel (13-30 Hz relative power, Stage 3/6) as covariate; day 1 and day 2 patients; `stats.alternative_runs` (e.g. a Laplacian-reference or 16-minute Stages 1-4 run); non-neurological CPC 5 listed as not available | stats/report.py |
+
+The proportional-odds model is our own (numpy/scipy), checked against statsmodels to 1e-3, because
+the permutation LR and the cross-validation refit it hundreds of times. Known answers
+(tests/test_stats_v2.py, synthetic cohorts in tests/stats_cohort.py): a null cohort gives no effect;
+a planted unique effect is found and credited as incremental; an effect that runs through
+bm_clustering is found by the primary test but not credited as incremental; the trend test rejects
+at about 5 % under the null; confirmation refuses unlocked decisions and runs once.
+
+The export now nulls every number inside a part resting on fewer than 5 patients (nested parts
+too) and leaves design constants (df, folds, repeats) unmasked. Removed with the rewrite: the v1
+landscape analysis (stats/analysis, primary, frozen, classification, sensitivity, secondary,
+models, inputs, curves, figures), topology/persistence.py, and the decisions use_pca,
+pca_n_components, h0_h1_weighting, landscape_n_components.
+

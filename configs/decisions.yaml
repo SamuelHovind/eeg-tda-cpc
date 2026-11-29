@@ -93,18 +93,6 @@ subepoch_count_rule:
   options: [all_clean, fixed_k]
   proposed: all_clean
 
-use_pca:
-  stage: 9
-  description: Project edge vectors with a patient-weighted PCA (only if it preserves within-patient distances).
-  options: [true, false]
-  proposed: false
-
-pca_n_components:
-  stage: 9
-  description: Number of PCA components (null if use_pca is false).
-  options: [null, 8]
-  proposed: null
-
 landscape_grid:
   stage: 4
   description: >
@@ -120,30 +108,16 @@ landscape_n_levels:
   options: [3, 5]
   proposed: 5
 
-h0_h1_weighting:
-  stage: 9
-  description: >
-    Relative weight of the H0 and H1 landscape blocks in the joint primary test, e.g.
-    {h0: 1.0, h1: 1.0}. Each block is first divided by its discovery-sample total SD (frozen), so the
-    weights are shares of the squared distance. Fixed in discovery.
-  options: ["{h0: w0, h1: w1}"]
-  proposed: {h0: 1.0, h1: 1.0}
-
-landscape_n_components:
-  stage: 9
-  description: >
-    Number of landscape principal components used by the ordered-logit and incremental-value models
-    (the PCA is fitted on discovery data and frozen). Fixed in discovery, never tuned on confirmation.
-  options: [5, 10, 20]
-  proposed: 10
-
 outcome_coding:
   stage: 9
   description: >
-    Primary outcome coding. 1-2 vs 4-5 is always run as a labelled sensitivity analysis. The
-    held-out classification benchmark always uses 1-2 vs 3-5 (positive class = worse outcome).
-  options: [ordinal_1_5, 1-2_vs_3-5]
-  proposed: ordinal_1_5
+    Primary outcome coding (pipeline v2): grouped_3 = CPC 1-2 / 3 / 4-5 as three ordered groups
+    (primary test: trend across them; incremental value: proportional-odds model). The binary
+    contrasts 1-2 vs 4-5 and 1-2 vs 3 (survivors) are sensitivity analyses, run only if both groups
+    have at least stats.min_group_n_contrast patients; the AUROC gain always uses 1-2 vs 3-5
+    (positive class = worse outcome).
+  options: [grouped_3, 1-2_vs_3-5]
+  proposed: grouped_3
 
 covariate_set:
   stage: 9
@@ -154,6 +128,38 @@ covariate_set:
     estimation noise, day since arrest). nu_ columns not named here are not used at all.
   options: ["free-form list"]
   proposed: [sex, nu_recorded_min, nu_frac_unusable, nu_edge_noise_sd, nu_day]
+
+analysis_population:
+  stage: 9
+  description: >
+    Patients the outcome analysis uses (pipeline v2, design review 2026-11-27). non_suppressed =
+    mean suppression fraction of the selected windows (bm_suppression, decided channel rule) below
+    stats.suppression_max (0.5, the Ruijter et al. 2019 cut for suppressed backgrounds): in
+    suppressed EEG dwPLI^2 is estimation noise, so topology there would only re-measure
+    suppression. The other population is a sensitivity analysis.
+  options: [non_suppressed, all]
+  proposed: non_suppressed
+
+comparator_reduction:
+  stage: 9
+  description: >
+    How the comparator block of the incremental-value model (classical bm_ measures + clique counts)
+    enters it. none = every column (the strictest adjustment; about 13 columns for ~250 patients);
+    pca90 = principal components of the standardised block explaining 90 % of its variance,
+    fitted on discovery and frozen for confirmation. Stage 8 checks whether the likelihood-ratio
+    test stays calibrated with the full block at the real sample size.
+  options: [none, pca90]
+  proposed: none
+
+aim2_mode:
+  stage: 9
+  description: >
+    confirmatory = the primary and incremental tests are the confirmatory family (Holm); only
+    justified by a GREEN pilot verdict. descriptive = the same estimates with CIs, p-values marked
+    exploratory and no confirmatory claim (the pre-registered pivot after a RED or AMBER pilot).
+    Stage 7's decision rules propose the value from the verdict.
+  options: [confirmatory, descriptive]
+  proposed: descriptive
 
 analysis_minutes:
   stage: 4

@@ -165,7 +165,14 @@ class StatsCfg:
     multiplicity: str
     strata: list[str]  # permutation strata: patient columns (e.g. sex) and/or layout_id
     min_stratum_size: int  # smaller strata are pooled into one
-    classification: ClassificationCfg
+    classification: ClassificationCfg  # v2 uses n_splits / n_repeats for the out-of-fold AUROC
+    # pipeline v2 (defaults, so configs written before them still load)
+    min_group_n_contrast: int = 30  # a binary sensitivity contrast runs only if both groups reach it
+    suppression_max: float = 0.5  # decision analysis_population: non_suppressed = bm_suppression below
+    lr_method: str = "asymptotic"  # asymptotic | permutation (incremental LR; Stage 8 decides)
+    n_permutations_lr: int = 1000  # refits for the permutation LR
+    alternative_runs: dict = field(default_factory=dict)  # name -> processed/topology folder of a
+    # separate Stages 1-4 run (e.g. Laplacian reference, 16 minutes): its primary readout replaces ours
 
 
 @dataclass(frozen=True)

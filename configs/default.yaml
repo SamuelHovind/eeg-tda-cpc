@@ -124,6 +124,13 @@ stats:
   multiplicity: holm
   strata: [sex, layout_id]          # permutations never cross these; layout_id is the hardware proxy (also used for leave-one-layout-out CV)
   min_stratum_size: 10              # smaller strata are pooled
+  min_group_n_contrast: 30          # v2: a binary sensitivity contrast (1-2 vs 3, 1-2 vs 4-5) runs only
+                                    # if both groups have at least this many patients; else "not run"
+  suppression_max: 0.5              # v2 analysis_population non_suppressed: bm_suppression below this
+  lr_method: asymptotic             # v2 incremental LR: asymptotic | permutation (Stage 8 decides)
+  n_permutations_lr: 1000
+  alternative_runs: {}              # v2: {name: path to processed/topology of a separate Stages 1-4 run},
+                                    # e.g. {"Laplacian reference": ".../processed_laplacian/topology"}
   classification:                   # held-out benchmark, run in Stage 9 only (needs outcomes)
     models: [logistic, rbf_svm]
     n_splits: 5

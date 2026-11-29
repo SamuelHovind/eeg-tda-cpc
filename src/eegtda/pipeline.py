@@ -162,11 +162,13 @@ STAGES: tuple[Stage, ...] = (
         "statistics",
         "C_secure_outcome",
         "eegtda.stats.stage",
-        "Group comparison of the topology readouts, incremental value over the benchmarks,"
-        " held-out classification, secondary variability, sensitivities; then one confirmation.",
+        "Trend of the chosen readout across CPC 1-2 / 3 / 4-5, its incremental value over"
+        " classical measures and clique counts, sensitivities, plot data; then one confirmation.",
         entry="run_discovery",
         outcome_blind=False,
-        requires=("outcome_coding", "covariate_set", "h0_h1_weighting", "landscape_n_components"),
+        requires=("outcome_coding", "covariate_set", "analysis_population", "comparator_reduction",
+                  "aim2_mode", "edge_ranking", "residual_terms", "topology_null",
+                  "topology_aggregation", "primary_readout", "landscape_grid"),  # fmt: skip
     ),
     Stage(
         10,

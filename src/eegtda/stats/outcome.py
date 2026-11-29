@@ -1,4 +1,12 @@
-"""Outcome coding. All five CPC categories are always shown; the model uses the locked coding."""
+"""Outcome coding (pipeline v2). CPC at discharge, 1-5; every scheme is a function of it.
+
+  grouped_3    CPC 1-2 / 3 / 4-5 -> 0 / 1 / 2 (the primary coding; ordered)
+  1-2_vs_3-5   0 / 1                (the AUROC contrast: worse than CPC 1-2)
+  1-2_vs_4-5   0 / 1, CPC 3 missing (sensitivity; dropping CPC 3 inflates effects)
+  1-2_vs_3     0 / 1, CPC 4-5 missing (survivors; sensitivity, runs only with enough CPC 3)
+
+The non-neurological CPC 5 exclusion is not possible: the metadata has no cause of death.
+"""
 
 from __future__ import annotations
 
@@ -6,12 +14,12 @@ import pandas as pd
 
 from eegtda.schemas import CPC_CATEGORIES
 
-SCHEMES = ("ordinal_1_5", "1-2_vs_3-5", "1-2_vs_4-5")
-SENSITIVITY_SCHEME = "1-2_vs_4-5"  # labelled sensitivity analysis; dropping CPC 3 inflates effects
-
-_BINARY_MAPS = {
+SCHEMES = ("grouped_3", "1-2_vs_3-5", "1-2_vs_4-5", "1-2_vs_3")
+_MAPS = {
+    "grouped_3": {1: 0, 2: 0, 3: 1, 4: 2, 5: 2},
     "1-2_vs_3-5": {1: 0, 2: 0, 3: 1, 4: 1, 5: 1},
-    "1-2_vs_4-5": {1: 0, 2: 0, 4: 1, 5: 1},  # CPC 3 -> missing
+    "1-2_vs_4-5": {1: 0, 2: 0, 4: 1, 5: 1},
+    "1-2_vs_3": {1: 0, 2: 0, 3: 1},
 }
 
 
@@ -22,11 +30,4 @@ def encode_outcome(cpc: pd.Series, scheme: str) -> pd.Series:
     bad = set(cpc.dropna().unique()) - set(CPC_CATEGORIES)
     if bad:
         raise ValueError(f"CPC values outside 1-5: {sorted(bad)}")
-    out = cpc if scheme == "ordinal_1_5" else cpc.map(_BINARY_MAPS[scheme])
-    return out.astype("Int64")
-
-
-def is_non_neurological_death(cause_of_death: pd.Series) -> pd.Series:
-    """Flag CPC 5 deaths from non-neurological causes (cardiac, multi-organ failure, ...).
-    Category coding is dataset-specific. Used for the 'exclude non-neurological CPC 5' sensitivity."""
-    raise NotImplementedError("Stage 9: dataset-specific coding")
+    return cpc.map(_MAPS[scheme]).astype("Int64")

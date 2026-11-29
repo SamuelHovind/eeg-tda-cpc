@@ -9,7 +9,7 @@ Masking (counts below 5, as everywhere in the project):
   * an integer from 1 to 4 becomes "<5" (0 stays: "none" reveals no one), except under the keys in
     NOT_COUNTS, which are design constants from the configuration (ring size, rules version)
   * a dict whose `n` is 1-4 (a rate, summary or curve resting on fewer than 5 cases) keeps
-    "n": "<5" and loses every number and list of numbers in it (set to null)
+    "n": "<5" and loses every number in it, nested parts included (set to null)
   * in free text (the rationales), a number from 1 to 4 directly before "window(s)" or
     "patient(s)" becomes "<5"
 
@@ -42,7 +42,8 @@ FORBIDDEN = (
 )
 
 
-NOT_COUNTS = frozenset({"ring_size", "rules_version", "version", "at_strength_sd"})
+NOT_COUNTS = frozenset({"ring_size", "rules_version", "version", "at_strength_sd",
+                        "df", "folds", "repeats", "stage"})  # design constants, not counts
 
 
 class ExportRefused(ValueError):
@@ -62,11 +63,21 @@ def _numeric(v: Any) -> bool:
     return isinstance(v, list) and len(v) > 0 and all(u is None or _numeric(u) for u in v)
 
 
+def _null_numbers(x: Any) -> Any:
+    """Every number (and list of numbers) inside x set to null; text and flags kept."""
+    if isinstance(x, dict):
+        return {k: _null_numbers(v) for k, v in x.items()}
+    if _numeric(x):  # a number, or a list of numbers (a curve, a CI)
+        return None
+    if isinstance(x, list):
+        return [_null_numbers(v) for v in x]
+    return mask(x)
+
+
 def mask(x: Any, key: str | None = None) -> Any:
     if isinstance(x, dict):
         if _small(x.get("n")):
-            return {k: ("<5" if k == "n" else (None if _numeric(v) else mask(v, k)))
-                    for k, v in x.items()}  # fmt: skip
+            return {k: ("<5" if k == "n" else _null_numbers(v)) for k, v in x.items()}
         return {k: mask(v, k) for k, v in x.items()}
     if isinstance(x, list):
         return [mask(v, key) for v in x]
