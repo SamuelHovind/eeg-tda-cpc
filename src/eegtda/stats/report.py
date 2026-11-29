@@ -151,7 +151,7 @@ def sensitivities(cfg: Config, data: AnalysisData, population: str, scheme: str,
     day = main.nuisance["nu_day"].to_numpy(dtype=float) if "nu_day" in main.nuisance \
         else np.full(main.n, np.nan)  # fmt: skip
     for d_val in (1, 2):
-        label = f"Day {d_val} patients (all selected windows on day {d_val})"
+        label = f"Day {d_val} only (all selected windows on day {d_val})"
         d = main.select(np.isclose(day, d_val))
         _, y, names = outcome(d, scheme)
         if d.n == 0 or min(_counts(y, names).values()) < 5:
