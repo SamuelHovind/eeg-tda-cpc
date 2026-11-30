@@ -159,7 +159,7 @@ def test_stage7_end_to_end_on_the_pipeline_dataset(cfg_pilot, tmp_path, fast_top
     out = Paths.from_config(c).pilot_dir
     names = {"electrode_strength", "background_rule", "signal_above_noise", "signal_vs_surrogates", "geometry",
              "reliability", "redundancy", "loop_presence", "null_calibration", "planted_loops",
-             "excess_curves"}  # fmt: skip
+             "excess_curves", "stage8_inputs"}  # fmt: skip
     assert {f.stem for f in out.glob("*.json")} == names | {"pilot_report", "decide_trace"}
     assert (out / "proposed_locks.yaml").exists()  # the rules ran; nothing was locked
     rep = json.loads((out / "pilot_report.json").read_text())

@@ -16,6 +16,8 @@ proposed_locks.yaml and decide_trace.json; locking stays a separate, explicit
   loop_presence        test 9 (data side)             pilot/reliability.py
   null_calibration     test 10, decision topology_null   pilot/null_calibration.py
   planted_loops        test 11                        pilot/planted.py
+  stage8_inputs        readout distributions and correlations for the Stage 8 simulator
+                                                      pilot/stage8_inputs.py
   excess_curves        mean excess Betti-1 curve per candidate (descriptive, for the plots)
                                                       pilot/curves.py
 
@@ -47,6 +49,7 @@ from eegtda.pilot.null_calibration import calibration_report
 from eegtda.pilot.planted import planted_report
 from eegtda.pilot.redundancy import redundancy_report
 from eegtda.pilot.reliability import candidate_reliability, loop_presence
+from eegtda.pilot.stage8_inputs import stage8_inputs
 from eegtda.utils.logging import get_logger
 from eegtda.utils.outcome_guard import outcome_blind
 
@@ -83,6 +86,7 @@ def pilot_report(cfg: Config, patient_ids: list[str]) -> dict:
         reports["null_calibration"] = calibration_report(cfg, inputs)
         reports["planted_loops"] = planted_report(cfg, inputs)
         reports["excess_curves"] = excess_curves(cfg, inputs)
+        reports["stage8_inputs"] = stage8_inputs(cfg, inputs)
     return {"n_pilot_patients": len(patient_ids), "n_with_topology": len(inputs), **reports}
 
 

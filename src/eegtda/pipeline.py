@@ -154,8 +154,8 @@ STAGES: tuple[Stage, ...] = (
         "validation",
         "B_outside",
         "eegtda.validation.stage",
-        "Simulations set to the measured pilot levels (planted structure, noise correction);"
-        " informs the locked decisions. Runs outside the secure environment.",
+        "Simulated cohorts matched to the masked pilot export run through the real Stage 9 code:"
+        " error rates, power, residual confounding, pre-registered setting rules. Outside only.",
     ),
     Stage(
         9,

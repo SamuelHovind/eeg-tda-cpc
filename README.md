@@ -64,7 +64,7 @@ src/eegtda/
   temporal/        S5   window-to-window variability
   benchmarks/      S6   nuisance covariates and patient-level classical benchmarks
   pilot/           S7   pilot tests, decision rules (decide.py, configs/pilot_rules.yaml), masked export
-  validation/      S8   simulations (outside the secure side)
+  validation/      S8   simulated cohorts matched to the pilot export, run through Stage 9 (outside)
   stats/           S9   trend test, incremental value, sensitivities, plot data, export, confirmation guard
   interpretation/  S10  quantitative driver description, windows of interest
   plots/                core plots from the aggregate exports (python -m eegtda.plots)
@@ -84,7 +84,8 @@ results/                         not committed
    `results/export/pilot/` (counts under 5 masked, identifiers refused) leaves the secure side.
    Outside: `python -m eegtda.plots pilot results/export/pilot` draws the core pilot plots.
 4. `eegtda decisions lock <name> <value> --rationale "..."` for each proposal (the file lists the
-   commands); Stage 8 runs outside on the export.
+   commands); Stage 8 runs outside on the export:
+   `python -m eegtda.validation run results/export/pilot --config configs/local.yaml --jobs 4`.
 5. Run S1-S6 on everyone, then S9 on discovery (`python -m eegtda.stats.export --subset discovery`
    for the masked copy); `eegtda confirm` - **once**. Then `eegtda run 10`.
 

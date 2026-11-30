@@ -51,7 +51,7 @@ eegtda run 10
 - [x] 5. Window-to-window variability (log path length)
 - [x] 6. Nuisance covariates and benchmarks
 - [x] 7. Pilot diagnostics (10 tests), pre-registered decision rules (configs/pilot_rules.yaml, pilot/decide.py), masked export (pilot/export.py), core pilot plots (plots/pilot.py); tests 5-6 (descriptive) not built
-- [ ] 8. Validation simulations (surrogate and Gaussian-null tools exist)
+- [x] 8. Validation outside: simulated cohorts matched to the pilot export through the real Stage 9 code; error rates, power, residual confounding, pre-registered setting rules; chain check on development windows
 - [x] 9. Statistics v2: trend test across CPC 1-2 / 3 / 4-5 (Freedman-Lane), incremental value over classical measures + clique counts (proportional odds, out-of-fold AUROC, calibration), curve test, sensitivities, plot data, masked export, one-shot confirmation; v1 code removed
 - [~] 10. Interpretation: driver description and windows of interest done; Mapper deferred
 
@@ -422,4 +422,41 @@ too) and leaves design constants (df, folds, repeats) unmasked. Removed with the
 landscape analysis (stats/analysis, primary, frozen, classification, sensitivity, secondary,
 models, inputs, curves, figures), topology/persistence.py, and the decisions use_pca,
 pca_n_components, h0_h1_weighting, landscape_n_components.
+
+## Stage 8 v2: validation outside (2026-11-30)
+
+`python -m eegtda.validation run <pilot export> --config <config> --jobs 4` (or `eegtda run 8` on
+`<results>/export/pilot`) needs only the masked export; no outcome is used, only group sizes. It
+writes `results/validation/report.json`, `recommendations.yaml` (text to bring in before locking)
+and two plots. Rules: `configs/validation_rules.yaml`, written before the real export is seen.
+
+What Stage 7 now exports for it (`stage8_inputs` in pilot_report.json, `cohort_groups.json`):
+per candidate the readout's mean, SD, share of zeros and quantiles (2.5 %-97.5 %, no extremes) and
+its correlations with the block (clique counts, bm_ measures, nu_ covariates); per ranking x
+aggregation the block's correlation matrix and split-half reliabilities (clique counts and graph
+measures; null for spectral measures and covariates); the shares of non-suppressed patients and of
+patients with >= 8 / >= 16 usable minutes; CPC 1-2 / 3 / 4-5 counts per subset (masked).
+
+| Part | What | Module |
+|---|---|---|
+| Specification | the candidate Stage 9 will test (chosen, else the configured decisions, or --key); group sizes of the confirmation half x the non-suppressed share; refuses masked numbers it needs | validation/spec.py |
+| Simulator | block ~ N(0, pilot correlations); readout = block part + stable unique part u + noise (1 - reliability); mapped to the pilot marginal (rounded if a count); groups cut from an ordinal latent to the exact sizes | validation/simulate.py |
+| Scenarios | null; nuisance (outcome via nu_ covariates); classical (via the comparator most correlated with the readout); latent (via the TRUE value of that comparator, measured at its split-half reliability: residual confounding); unique (via u, at several sizes) | validation/simulate.py |
+| Experiments | the real `stats.report.run_pair` on every cohort; Wilson CIs; power curve and smallest detectable effect | validation/experiments.py |
+| Rules | stats.lr_method (permutation only if the asymptotic LR leaves 2.5-7.5 % and permutation fixes it); comparator_reduction (pca90 only if the full block is miscalibrated and pca90 is not); analysis_minutes (16 if it gains >= 10 power points; Spearman-Brown reliability, fewer patients); stats.n_permutations (MC SE <= 0.002 at p = 0.025); incremental_interpretation (a reporting rule, below); which binary contrasts pass the 30-patient rule | validation/experiments.py |
+| Chain check | development data only: plant chordless rings or 4-cliques in real Stage 3 windows in a share of patients that rises with the outcome group, recompute readout, clique counts and graph measures, run Stage 9 | validation/chain.py |
+
+Residual confounding, found with the chain check: when 4-cliques (clustering, no loop) were
+planted, the incremental test credited the readout in 3 of 20 independent synthetic cohorts (15 %,
+expected 5 %). A comparator measured with error leaves part of its construct unadjusted, and a
+readout that is a second measure of the same construct then "adds information" (Westfall and
+Yarkoni 2016). The latent scenario measures it: with the comparator at reliability 0.5 / 0.8 / 0.98
+the incremental test rejected 42 % / 10 % / 5.5 % in simulation. Stage 8 runs it at the pilot's
+measured reliability; if the rate exceeds 7.5 %, a significant incremental result is reported as
+"adds information to the measured comparators", not as "beyond the classical construct".
+
+Measured on synthetic specifications (250 patients, reliability 0.5): null 3-4 %, nuisance about
+4 %, classical primary 48 % / incremental 6 %, unique effect 0.5 about 60 % power; 0.13 s per
+simulated cohort (defaults: about 10 minutes with --jobs 4). Removed: the v1 cloud tools
+(validation/gaussian_null, simulation, surrogates and their test).
 

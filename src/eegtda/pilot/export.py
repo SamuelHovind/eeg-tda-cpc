@@ -128,6 +128,29 @@ def check(obj: Any, ids: set[str], name: str) -> None:
                 raise ExportRefused(f"{name}: a patient or recording ID appears in the output")
 
 
+GROUP_OF = {"1": "CPC 1-2", "2": "CPC 1-2", "3": "CPC 3", "4": "CPC 4-5", "5": "CPC 4-5"}
+
+
+def cohort_groups(paths: Paths) -> dict | None:
+    """Patients per CPC group (1-2 / 3 / 4-5) and subset, from Stage 0's cohort_cpc_distribution.csv:
+    the group sizes Stage 8 simulates. Counts only (masked like the rest)."""
+    f = paths.results / "cohort_cpc_distribution.csv"
+    if not f.exists():
+        return None
+    import pandas as pd
+
+    t = pd.read_csv(f, dtype={"cpc": str}).set_index("cpc")
+    out: dict = {}
+    for subset in ("discovery", "confirmation", "pilot"):
+        if subset not in t.columns:
+            continue
+        g: dict[str, int] = {"CPC 1-2": 0, "CPC 3": 0, "CPC 4-5": 0, "missing": 0}
+        for cpc, n in t[subset].items():
+            g[GROUP_OF.get(str(cpc), "missing")] += int(n)
+        out[subset] = g
+    return {"source": "cohort_cpc_distribution.csv", "subsets": out}
+
+
 def export(cfg: Config) -> Path:
     paths = Paths.from_config(cfg)
     src, out = paths.pilot_dir, paths.results / "export" / "pilot"
@@ -150,6 +173,11 @@ def export(cfg: Config) -> Path:
             else json.dumps(m, indent=1)
         )
         masked[f] = (m, text)
+    groups = cohort_groups(paths)
+    if groups is not None:
+        m = mask(groups)
+        check(m, ids, "cohort_groups.json")
+        masked["cohort_groups.json"] = (m, json.dumps(m, indent=1))
     if "pilot_report.json" not in masked:
         raise ExportRefused("results/pilot/pilot_report.json not found: run Stage 7 first")
     out.mkdir(parents=True, exist_ok=True)
