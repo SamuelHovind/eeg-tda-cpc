@@ -148,7 +148,8 @@ def cohort_groups(paths: Paths) -> dict | None:
         for cpc, n in t[subset].items():
             g[GROUP_OF.get(str(cpc), "missing")] += int(n)
         out[subset] = g
-    return {"source": "cohort_cpc_distribution.csv", "subsets": out}
+    # no file extension in the label: the refusal check treats ".csv" etc. as a leaked file name
+    return {"source": "Stage 0 cohort CPC distribution", "subsets": out}
 
 
 def export(cfg: Config) -> Path:
