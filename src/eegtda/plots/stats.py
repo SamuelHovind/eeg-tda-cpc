@@ -10,6 +10,9 @@
                          and M1 (M0 + topology) for CPC 1-2 vs 3-5
   forest                 primary effect and AUROC gain with CIs, for the main analysis and every
                          sensitivity analysis
+  signal_quality         readout mean (+- SE) per quintile of edge-profile reliability and of
+                         amplitude, with the outcome-group mix of each quintile: does the readout
+                         follow signal quality, and is low signal quality mostly CPC 4-5?
 
 Only aggregates go in, so the plots can be drawn outside from the masked export. A group or row that
 is masked (fewer than 5 patients) or missing is left out and named in the subtitle.
@@ -43,7 +46,7 @@ from eegtda.plots.style import (
 )
 from eegtda.stats.plot_data import QUANTILES, validate
 
-PLOTS = ("readout_by_group", "excess_curve_by_group", "roc_calibration", "forest")
+PLOTS = ("readout_by_group", "excess_curve_by_group", "roc_calibration", "forest", "signal_quality")
 
 
 class MissingPart(ValueError):
@@ -83,6 +86,66 @@ def _analysis(d: dict) -> str:
 
 
 # ---- plots -------------------------------------------------------------------------------------
+def signal_quality(d: dict, out: Path) -> list[Path]:
+    sq = d.get("signal_quality")
+    if not sq:
+        raise MissingPart("signal_quality")
+    groups = list(d["groups"])
+    cols = list(sq)
+    with style() as plt:
+        fig, axes = plt.subplots(2, len(cols), figsize=(4.2 * len(cols) + 0.6, 6.4), squeeze=False,
+                                 gridspec_kw={"height_ratios": [1.6, 1.0]})  # fmt: skip
+        fig.subplots_adjust(left=0.10, right=0.97, top=0.82, bottom=0.17, hspace=0.35, wspace=0.30)
+        masked_any = False
+        for j, col in enumerate(cols):
+            part = sq[col]
+            bins = part.get("bins") or []
+            x = np.arange(len(bins))
+            mean = np.array([num(b.get("mean")) for b in bins])
+            se = np.array([num(b.get("se")) for b in bins])
+            ax = axes[0, j]
+            ok = np.isfinite(mean)
+            ax.errorbar(x[ok], mean[ok], yerr=np.where(np.isfinite(se[ok]), se[ok], 0.0),
+                        color=BLUE, marker="o", ms=5, lw=1.6, capsize=3)  # fmt: skip
+            masked_any |= bool((~ok).any())
+            ax.set_xticks(x)
+            ax.set_xticklabels([])
+            ax.set_xlim(-0.5, len(bins) - 0.5)
+            rho = num(part.get("spearman_with_readout"))
+            ax.set_title(f"{part.get('label', col)}  (Spearman {rho:.2f})" if math.isfinite(rho)
+                         else str(part.get("label", col)), loc="left")  # fmt: skip
+            if j == 0:
+                ax.set_ylabel(_readout_label(d))
+            hgrid(ax)
+            ax2 = axes[1, j]
+            bottom = np.zeros(len(bins))
+            for gi, g in enumerate(groups):
+                cnt = np.array([num((b.get("groups") or {}).get(g)) for b in bins])
+                tot = np.array([num(b.get("n")) for b in bins])
+                share = np.where(np.isfinite(cnt) & (tot > 0), cnt / np.where(tot > 0, tot, 1), 0.0)
+                ax2.bar(x, share, bottom=bottom, width=0.7, color=GROUP_COLORS[gi % len(GROUP_COLORS)],
+                        edgecolor=SURFACE, linewidth=1.0, label=g)  # fmt: skip
+                bottom += share
+            ax2.set_xticks(x)
+            ax2.set_xticklabels([f"Q{i + 1}\n{num(b.get('lower')):.2g}-{num(b.get('upper')):.2g}"
+                                 for i, b in enumerate(bins)])  # fmt: skip
+            ax2.set_ylim(0, 1)
+            ax2.set_xlim(-0.5, len(bins) - 0.5)
+            if j == 0:
+                ax2.set_ylabel("Share of patients")
+            hgrid(ax2)
+        h, lab = axes[1, 0].get_legend_handles_labels()
+        fig.legend(h, lab, loc="lower center", bbox_to_anchor=(0.5, 0.0), ncol=len(groups),
+                   frameon=False)  # fmt: skip
+        sub = (f"{_analysis(d)} set. Top: readout mean +- SE per quintile. Bottom: outcome-group mix "
+               "of each quintile (cells with < 5 patients masked and drawn empty). A readout that "
+               "rises or falls with signal quality partly measures signal quality.")  # fmt: skip
+        if masked_any:
+            sub += " Some quintiles are masked."
+        headline(fig, "Readout by signal quality", sub)
+        return save(fig, out, "signal_quality")
+
+
 def readout_by_group(d: dict, out: Path) -> list[Path]:
     rbg = d.get("readout_by_group")
     if not rbg:
@@ -270,7 +333,8 @@ def forest(d: dict, out: Path) -> list[Path]:
                 lo, hi = num(ci[0]), num(ci[1])
                 if not row.get("available", True) or not math.isfinite(est):
                     if ax is ax1:
-                        ax.text(0.0, y, "  " + str(row.get("note") or "not available"),
+                        text = str(row.get("note") or "not available").split(" (")[0]
+                        ax.text(0.0, y, "  " + (text if len(text) <= 60 else text[:57] + "..."),
                                 va="center", fontsize=8, color=INK_2,
                                 transform=ax.get_yaxis_transform())  # fmt: skip
                     continue
@@ -299,6 +363,7 @@ DRAW = {
     "excess_curve_by_group": excess_curve_by_group,
     "roc_calibration": roc_calibration,
     "forest": forest,
+    "signal_quality": signal_quality,
 }
 
 

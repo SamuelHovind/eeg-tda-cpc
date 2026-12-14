@@ -5,16 +5,20 @@ For every window of the Stage 2 table (both scales) and every band in `connectiv
      table: if `sub_epoch_design` or `clean_subepoch_fraction` changed, rerun Stage 2);
   2. if the window is usable for the band, take its clean sub-epochs (decision
      `subepoch_count_rule`: all clean ones, or exactly K as a seeded random subset);
-  3. debiased wPLI^2 from them -> 171-edge vector; the same from the odd and the even used
-     sub-epochs (split halves, for Stage 4's noise estimate);
-  4. primary band, primary scale only: within-window surrogate null (connectivity/surrogate_null.py),
-     -> share of edges above the pooled 95th percentile, and the surrogate edge vectors kept;
+  3. debiased wPLI^2 from them -> 171-edge vector; the same from the first and the second half of
+     the used sub-epochs in time, with no shared samples (dwpli.split_halves; reliability and
+     noise estimates downstream). Until 2026-12-14 the halves were odd/even sub-epochs, whose noise
+     correlates under 50 % overlap for rhythmic signals;
+  4. primary band, primary scale only: within-window surrogate null (connectivity/surrogate_null.py,
+     blocks of `connectivity.surrogate_block_s`): share of edges above the pooled 95th percentile
+     of the per-pair surrogates (edge QC), and the SHARED-sign surrogate edge vectors kept for
+     Stage 4's surrogate topology null;
   5. window benchmarks (connectivity/window_benchmarks.py) from the same sub-epochs.
 
 Output `Paths.connectivity(pid)` (.npz), rows aligned with the window table, NaN where unusable:
     primary scale:     window_id, z_{band}, z_{band}_halves, usable_{band}, n_used_{band},
                        surrogates_{primary band} (n_windows, n_surrogates, n_edges) float32:
-                       the surrogate edge vectors, for Stage 4's surrogate null
+                       the shared-sign surrogate edge vectors, for Stage 4's surrogate null
     variability scale: window_id_var, z_{band}_var, z_{band}_var_halves, usable_{band}_var,
                        n_used_{band}_var
 and the window table rewritten with `schemas.window_benchmark_columns(bands)` appended.
@@ -31,9 +35,15 @@ from eegtda.connectivity.dwpli import (
     SubEpochDesign,
     design_for,
     dwpli_from_spectra,
+    split_halves,
     subepoch_spectra,
 )
-from eegtda.connectivity.surrogate_null import fraction_above, surrogate_null
+from eegtda.connectivity.surrogate_null import (
+    block_for,
+    fraction_above,
+    min_gap_for,
+    surrogate_null,
+)
 from eegtda.connectivity.window_benchmarks import window_benchmarks
 from eegtda.paths import Paths
 from eegtda.preprocessing.harmonize import apply_reference, load_harmonized
@@ -74,11 +84,13 @@ def window_connectivity(
     used: np.ndarray,
     taper: str,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """(edges, halves (2, E), spectra) for one re-referenced window and band."""
+    """(edges, halves (2, E), spectra) for one re-referenced window and band. The halves are the
+    first and the second half of the used sub-epochs in time, sharing no samples."""
     iu = np.triu_indices(x.shape[0], k=1)
     spec = subepoch_spectra(x, sfreq, band_hz, design, used, taper)
     z = dwpli_from_spectra(spec)[iu]
-    halves = np.stack([dwpli_from_spectra(spec[0::2])[iu], dwpli_from_spectra(spec[1::2])[iu]])
+    first, second = split_halves(np.asarray(used), min_gap_for(design.overlap))
+    halves = np.stack([dwpli_from_spectra(spec[first])[iu], dwpli_from_spectra(spec[second])[iu]])
     return z, halves, spec
 
 
@@ -142,12 +154,14 @@ def connectivity_for_patient(
                 srng = make_rng(
                     cfg.project.seed, "stage3", patient_id, int(row.window_id), b, "surrogate"
                 )
+                block = block_for(cfg.connectivity.surrogate_block_s, designs[b].sub_epoch_s,
+                                  designs[b].overlap)  # fmt: skip
                 res = surrogate_null(
                     spec, cfg.connectivity.n_surrogates, srng, designs[b].overlap,
-                    cfg.connectivity.surrogate_method,
+                    cfg.connectivity.surrogate_method, block,
                 )  # fmt: skip
                 frac, gap_ok = fraction_above(zz, float(res["q95"])), float(bool(res["gap_ok"]))
-                surr[pos] = np.asarray(res["null"], dtype=np.float32)
+                surr[pos] = np.asarray(res.get("shared", res["null"]), dtype=np.float32)
         rec = window_benchmarks(x, sfreq, lims, designs, used_idx, mean_w, primary)
         rec["frac_edges_above_null"], rec["null_gap_ok"] = frac, gap_ok
         for b in bands:

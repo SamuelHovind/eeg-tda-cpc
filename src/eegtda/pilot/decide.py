@@ -180,11 +180,21 @@ def candidate_trace(rep: dict, rules: dict, allowed: set[str]) -> list[dict]:
                     t["own_null_calibrated"] = bool(own_ok)
                     t["false_positive_rate"] = fpr
                     gates = []
+                    primary_null = rc.get("primary_null", "either")
                     if tag not in allowed:
                         gates.append("ranking")
+                    elif primary_null == "surrogate":
+                        # the shared-sign surrogate null is exact by construction: only the
+                        # lower-tail sanity check applies; own-null candidates are not chosen
+                        if null == "own":
+                            gates.append("surrogate null preferred")
+                        elif not lower_tail <= rc["surrogate_lower_tail_max"]:
+                            gates.append("calibration")
+                    elif primary_null == "own" and null == "surr":
+                        gates.append("own null preferred")
                     elif null == "own" and not own_ok:
                         gates.append("calibration")
-                    elif null == "surr" and (
+                    elif null == "surr" and primary_null == "either" and (
                         own_ok or not lower_tail <= rc["surrogate_lower_tail_max"]
                     ):
                         gates.append("calibration" if not own_ok else "own null preferred")
@@ -213,11 +223,9 @@ def candidate_trace(rep: dict, rules: dict, allowed: set[str]) -> list[dict]:
                             binom_sf(int(round(share * n)), n, fpr) if n and fpr > 0 else math.nan
                         )
                         k = f"{rules['sensitivity']['at_strength_sd']:g}"
-                        det = ((((planted.get(f"{tag}_own_{agg}") or {}).get("strengths_sd") or {}).get(k) or {})
+                        det = ((((planted.get(f"{tag}_{null}_{agg}") or {}).get("strengths_sd") or {}).get(k) or {})
                                .get("detection") or {})  # fmt: skip
-                        t["planted_detection"] = (
-                            _num(det.get("rate")) if null == "own" else math.nan
-                        )
+                        t["planted_detection"] = _num(det.get("rate"))
                         if not gates and not (t["loop_ratio"] >= rules["loops"]["min_ratio_to_false_rate"]
                                               and t["loop_p"] < rules["loops"]["alpha"]):  # fmt: skip
                             gates.append("no loops")
@@ -228,6 +236,19 @@ def candidate_trace(rep: dict, rules: dict, allowed: set[str]) -> list[dict]:
                             gates.append("sensitivity")
                     t["failed"] = gates[0] if gates else None
     return out
+
+
+def matching_target(rep: dict, rules: dict) -> dict | None:
+    """Proposal for decision matching_reliability_target: the pre-registered quantile of
+    nu_edge_reliability among non-suppressed pilot patients (None if not available)."""
+    q = float((rules.get("matching") or {}).get("quantile", 0.25))
+    dist = ((rep.get("signal_quality") or {}).get("edge_reliability_non_suppressed")) or {}
+    v = _num(dist.get(f"q{int(round(q * 100)):02d}"))
+    if not (0.0 < v < 1.0):
+        return None
+    return {"value": round(v, 3), "basis": "evidence",
+            "rationale": f"{q:.0%} quantile of edge-profile reliability among non-suppressed pilot "
+                         f"patients (n = {dist.get('n')})"}  # fmt: skip
 
 
 def choose(trace: list[dict], rules: dict) -> dict | None:
@@ -295,14 +316,25 @@ def decide(rep: dict, rules: dict, cfg: Config) -> dict:
                 "basis": "evidence",
                 "rationale": why,
             }
+    proposals["aim2_mode"] = {
+        "value": "confirmatory" if verdict == "GREEN" else "descriptive",
+        "basis": "verdict",
+        "rationale": f"pilot verdict {verdict}: "
+        + ("the outcome tests are confirmatory" if verdict == "GREEN"
+           else "pre-registered pivot, outcome analysis descriptive only"),
+    }  # fmt: skip
+    target = matching_target(rep, rules)
+    if target is not None:
+        proposals["matching_reliability_target"] = target
     for name, p in proposals.items():
         opts = cfg.decisions.options(name)
-        if p["value"] not in opts:
+        free_form = bool(opts) and all(isinstance(o, str) and o.startswith("free-form") for o in opts)
+        if not free_form and p["value"] not in opts:
             raise ValueError(f"proposed {name}={p['value']!r} not in its options {opts}")
         p["lock_command"] = (
             f'eegtda decisions lock {name} {p["value"]} --rationale "{p["rationale"]}"'
         )
-    return {"verdict": verdict, "reason": reason, "chosen": chosen["key"] if chosen else None,
+    return {"verdict": verdict, "reason": reason, "chosen": chosen["key"] if chosen and verdict == "GREEN" else None,
             "signal": sig, "electrode": e_info, "proposals": proposals, "trace": trace}  # fmt: skip
 
 

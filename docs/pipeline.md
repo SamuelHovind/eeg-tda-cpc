@@ -51,8 +51,8 @@ eegtda run 10
 - [x] 5. Window-to-window variability (log path length)
 - [x] 6. Nuisance covariates and benchmarks
 - [x] 7. Pilot diagnostics (10 tests), pre-registered decision rules (configs/pilot_rules.yaml, pilot/decide.py), masked export (pilot/export.py), core pilot plots (plots/pilot.py); tests 5-6 (descriptive) not built
-- [ ] 8. Validation simulations (surrogate and Gaussian-null tools exist)
-- [~] 9. Statistics: v1 machinery tested on synthetic cohorts; v2 rewrite pending (CPC 1-2/3/4-5, chosen readout, incremental value incl. clustering, sensitivities); its core plots and their data contract exist (plots/stats.py, stats/plot_data.py)
+- [x] 8. Validation outside: simulated cohorts matched to the pilot export through the real Stage 9 code; error rates, power, residual confounding, pre-registered setting rules; chain check on development windows
+- [x] 9. Statistics v2: trend test across CPC 1-2 / 3 / 4-5 (Freedman-Lane), incremental value over classical measures + clique counts (proportional odds, out-of-fold AUROC, calibration), curve test, sensitivities, plot data, masked export, one-shot confirmation; v1 code removed
 - [~] 10. Interpretation: driver description and windows of interest done; Mapper deferred
 
 ## Data layout
@@ -146,8 +146,11 @@ every clean one, at least K; `fixed_k` uses exactly K, a seeded random subset), 
 
 - **dwPLI^2** from their tapered FFTs (`dwpli.subepoch_spectra` + `dwpli_from_spectra`), the
   171-edge vector of the window;
-- **split halves** from the odd and the even used sub-epochs (for Stage 4's noise estimate; with
-  50 % overlap the halves share some samples, so the noise estimate is slightly low);
+- **split halves** from the first and the second half of the used sub-epochs in time, sharing no
+  samples (`dwpli.split_halves`; since 2026-12-14, before that odd/even, whose noise correlates for
+  rhythmic signals under 50 % overlap). Used for reliability and noise estimates downstream; the
+  (h1 - h2)^2 / 4 noise estimate is approximate (too large for weak edges, too small for topology
+  readouts: project note on the independent critique);
 - **surrogate null**, primary band and 60 s windows only (`connectivity.n_surrogates`, 10): each
   channel's sub-epoch sequence is circularly shifted by its own offset, slots spread so every
   channel pair is at least 2 sub-epochs apart (no shared samples at 50 % overlap); the 95th
@@ -176,7 +179,10 @@ Built: the nuisance covariates
   duration as fallback);
 - `nu_frac_unusable`: share of the 60 s windows not usable in the primary band;
 - `nu_edge_noise_sd`: estimation noise of one edge in one selected window, from the Stage 3 split
-  halves, sqrt(mean (half1 - half2)^2 / 4) (slightly low: the halves share samples);
+  halves, sqrt(mean (half1 - half2)^2 / 4) (approximate; moves little with signal quality);
+- `nu_edge_reliability` (2026-12-14): edge-profile reliability of the patient-mean edge vector,
+  Spearman-Brown corrected correlation over the 171 edges between the two halves' means
+  (`topology/matching.py`); tracks signal quality and how structured the coupling is;
 - `nu_day`: mean days since arrest of the selected windows.
 
 Built: graph comparators (`benchmarks/graph_measures.py`, numpy only), primary band, mean over the
@@ -379,6 +385,7 @@ named in the subtitle, never drawn as zero; a plot whose data are absent is list
 | excess_curve_by_group | plot_data | group mean curves with bands; trend per density with simultaneous band, significant densities shaded |
 | roc_calibration | plot_data | out-of-fold ROC and calibration of M0 (covariates + classical + clique counts) vs M1 (+ topology) |
 | forest | plot_data | primary effect and AUROC gain with CI for the primary and every sensitivity analysis |
+| signal_quality | plot_data | readout mean per quintile of edge-profile reliability and of amplitude, with each quintile's outcome-group mix (2026-12-14) |
 
 `stats/plot_data.py` is the contract Stage 9 v2 must write (`results/stats/{discovery|confirmation}/
 plot_data.json`, aggregates, masked like the pilot export); `problems()` lists shape errors.
@@ -389,3 +396,108 @@ this version (`excess_curves` is new); older exports draw the other four pilot p
 
 The export now also nulls lists of numbers (curves, CIs) in a part resting on fewer than 5 cases,
 and leaves design constants (ring size, rules version) unmasked.
+
+## Stage 9 v2 (2026-11-28)
+
+`eegtda run 9` (discovery) and `eegtda confirm` (once) read the Stage 0 tables, the Stage 3 edge
+vectors of the selected windows, the Stage 4 primary candidate (`candidates.primary_key`), Stage 5
+and Stage 6, and write `results/stats/<subset>/results.json` and `plot_data.json` (aggregates only).
+`python -m eegtda.stats.export --subset <subset>` writes the masked copy to
+`results/export/stats/<subset>/`; `python -m eegtda.plots stats <plot_data.json>` draws the plots.
+
+| Step | What | Module |
+|---|---|---|
+| Patient table | readout, its two sibling readouts and excess curve; covariates (`covariate_set`); comparators = every bm_ column + three clique-count summaries of the same ranked edge vector (mean triangles and 4-cliques over the redundancy densities, Betti-0 area); strata (sex x layout, small strata pooled); every drop counted | stats/data.py |
+| Population | decision `analysis_population`: non_suppressed = bm_suppression < `stats.suppression_max` (0.5) | stats/report.py |
+| Outcome | decision `outcome_coding`: grouped_3 = CPC 1-2 / 3 / 4-5 -> 0 / 1 / 2 | stats/outcome.py |
+| Primary test | readout ~ group + covariates; t of the group slope; Freedman-Lane permutation within strata, two-sided; effect in SD units per group step with a bootstrap CI | stats/association.py |
+| Incremental value | proportional odds M0 (covariates + comparators, or their frozen PCA: `comparator_reduction`) vs M1 (+ readout): LR test (asymptotic or permutation, `stats.lr_method`), odds ratio per SD; out-of-fold P(CPC 3-5) by repeated stratified K-fold: AUROC of both, gain with bootstrap CI, ROC, calibration | stats/incremental.py, stats/ordinal.py |
+| Family | decision `aim2_mode`: confirmatory = Holm over the two p-values; descriptive = the same numbers, exploratory, no claim (proposed by Stage 7 from the verdict) | stats/report.py |
+| Curve | trend per edge density of the excess Betti-1 curve, max-t family-wise threshold, simultaneous band; group mean curves with bootstrap bands | stats/association.py |
+| Secondary | the candidate's other two readouts; Stage 5 variability (exploratory) | stats/report.py |
+| Sensitivities | other population; CPC 1-2 vs 4-5 and 1-2 vs 3 only if both groups have >= `stats.min_group_n_contrast` (30); sedation proxy nu_beta_rel (13-30 Hz relative power, Stage 3/6) as covariate; day 1 and day 2 patients; reliability capped at decision `matching_reliability_target` (noise added to patients above it, nobody excluded; topology/matching.py); permutation strata x reliability tertiles; `stats.alternative_runs` (e.g. a Laplacian-reference or 16-minute Stages 1-4 run); non-neurological CPC 5 listed as not available | stats/report.py |
+| Signal quality (2026-12-14) | M0 of the incremental model also holds `stats.snr_adjusters` (nu_edge_reliability, bm_amplitude) as restricted cubic splines (`stats.spline_knots` 4; bm_amplitude's linear term is already a comparator); `signal_quality`: readout and group mix per quintile of each; `population_loss`: patients inside and outside the population and the selected windows' suppression share, per group | stats/data.py, stats/splines.py, stats/report.py |
+
+The proportional-odds model is our own (numpy/scipy), checked against statsmodels to 1e-3, because
+the permutation LR and the cross-validation refit it hundreds of times. Known answers
+(tests/test_stats_v2.py, synthetic cohorts in tests/stats_cohort.py): a null cohort gives no effect;
+a planted unique effect is found and credited as incremental; an effect that runs through
+bm_clustering is found by the primary test but not credited as incremental; the trend test rejects
+at about 5 % under the null; confirmation refuses unlocked decisions and runs once.
+
+The export now nulls every number inside a part resting on fewer than 5 patients (nested parts
+too) and leaves design constants (df, folds, repeats) unmasked. Removed with the rewrite: the v1
+landscape analysis (stats/analysis, primary, frozen, classification, sensitivity, secondary,
+models, inputs, curves, figures), topology/persistence.py, and the decisions use_pca,
+pca_n_components, h0_h1_weighting, landscape_n_components.
+
+## Stage 8 v2: validation outside (2026-11-30)
+
+`python -m eegtda.validation run <pilot export> --config <config> --jobs 4` (or `eegtda run 8` on
+`<results>/export/pilot`) needs only the masked export; no outcome is used, only group sizes. It
+writes `results/validation/report.json`, `recommendations.yaml` (text to bring in before locking)
+and two plots. Rules: `configs/validation_rules.yaml`, written before the real export is seen.
+
+What Stage 7 now exports for it (`stage8_inputs` in pilot_report.json, `cohort_groups.json`):
+per candidate the readout's mean, SD, share of zeros and quantiles (2.5 %-97.5 %, no extremes) and
+its correlations with the block (clique counts, bm_ measures, nu_ covariates); per ranking x
+aggregation the block's correlation matrix and split-half reliabilities (clique counts and graph
+measures; null for spectral measures and covariates); the shares of non-suppressed patients and of
+patients with >= 8 / >= 16 usable minutes; CPC 1-2 / 3 / 4-5 counts per subset (masked).
+
+| Part | What | Module |
+|---|---|---|
+| Specification | the candidate Stage 9 will test (chosen, else the configured decisions, or --key); group sizes of the confirmation half x the non-suppressed share; refuses masked numbers it needs | validation/spec.py |
+| Simulator | block ~ N(0, pilot correlations); readout = block part + stable unique part u + noise (1 - reliability); mapped to the pilot marginal (rounded if a count); groups cut from an ordinal latent to the exact sizes | validation/simulate.py |
+| Scenarios | null; nuisance (outcome via nu_ covariates); classical (via the comparator most correlated with the readout); latent (via the TRUE value of that comparator, measured at its split-half reliability: residual confounding); unique (via u, at several sizes) | validation/simulate.py |
+| Experiments | the real `stats.report.run_pair` on every cohort; Wilson CIs; power curve and smallest detectable effect | validation/experiments.py |
+| Rules | stats.lr_method (permutation only if the asymptotic LR leaves 2.5-7.5 % and permutation fixes it); comparator_reduction (pca90 only if the full block is miscalibrated and pca90 is not); analysis_minutes (16 if it gains >= 10 power points; Spearman-Brown reliability, fewer patients); stats.n_permutations (MC SE <= 0.002 at p = 0.025); incremental_interpretation (a reporting rule, below); which binary contrasts pass the 30-patient rule | validation/experiments.py |
+| Chain check | development data only: plant chordless rings or 4-cliques in real Stage 3 windows in a share of patients that rises with the outcome group, recompute readout, clique counts and graph measures, run Stage 9 | validation/chain.py |
+
+Residual confounding, found with the chain check: when 4-cliques (clustering, no loop) were
+planted, the incremental test credited the readout in 3 of 20 independent synthetic cohorts (15 %,
+expected 5 %). A comparator measured with error leaves part of its construct unadjusted, and a
+readout that is a second measure of the same construct then "adds information" (Westfall and
+Yarkoni 2016). The latent scenario measures it: with the comparator at reliability 0.5 / 0.8 / 0.98
+the incremental test rejected 42 % / 10 % / 5.5 % in simulation. Stage 8 runs it at the pilot's
+measured reliability; if the rate exceeds 7.5 %, a significant incremental result is reported as
+"adds information to the measured comparators", not as "beyond the classical construct".
+
+Measured on synthetic specifications (250 patients, reliability 0.5): null 3-4 %, nuisance about
+4 %, classical primary 48 % / incremental 6 %, unique effect 0.5 about 60 % power; 0.13 s per
+simulated cohort (defaults: about 10 minutes with --jobs 4). Removed: the v1 cloud tools
+(validation/gaussian_null, simulation, surrogates and their test).
+
+## Changes after the independent critique (2026-12-14)
+
+Decisions and simulation evidence: project note `eeg-tda-cpc_critique_response_2026-12-04.md`.
+
+| Change | Where |
+|---|---|
+| Split halves are the first and second half of the used sub-epochs (no shared samples), not odd/even | connectivity/dwpli.py `split_halves`, connectivity/stage.py |
+| Surrogates: per-pair signs for the edge-level QC threshold; one shared sign per block for all pairs (block time reversal) for the stored surrogate edge vectors, i.e. the surrogate topology null; blocks of `connectivity.surrogate_block_s` (12 s = 12 sub-epochs at 2 s / 50 %); `n_surrogates` 40 | connectivity/surrogate_null.py |
+| Decision `topology_null` proposed `surrogate`; pilot rule `calibration.primary_null: surrogate` (own-null candidates are not chosen; the surrogate null needs only the lower-tail check); the planted-ring test also runs against the surrogate null | configs/decisions.yaml, configs/pilot_rules.yaml (version 2), pilot/decide.py, pilot/planted.py |
+| `nu_edge_reliability` (Stage 6) and the pilot's `signal_quality` report (reliability quantiles; each candidate's Spearman with reliability and amplitude); decision `matching_reliability_target` proposed from the pilot's 25th percentile among non-suppressed patients | benchmarks/patient_level.py, pilot/reliability.py, pilot/decide.py |
+| Stage 9: spline adjusters in M0, reliability-capped and reliability-stratified sensitivities, signal-quality and population-loss summaries, `signal_quality` plot | stats/ |
+| Rank-filtration ties broken by a fixed pseudo-random edge order, not edge index | topology/graph_topology.py |
+| The dwPLI docstring no longer claims the estimator is unbiased under the null at 50 % overlap | connectivity/dwpli.py |
+
+The shared-sign surrogates keep about 1 / (number of blocks) of a strong coupling (about 1/5 with 12 s
+blocks in a 60 s window). In simulation (2026-12-14, a known coupling graph) this cost little: the data
+readout's distance from the surrogate null in null SDs was 1.37 with shared 12-sub-epoch blocks vs
+1.62 with the old per-pair 4-sub-epoch blocks at high signal quality, and equal at low. Rerun Stages 3-7
+on the test data with this version (Stage 3 output changed: halves and surrogates).
+
+### All usable windows for the window-mean readout (2026-12-14, user decision)
+
+Stage 4 now writes `selected_window_id` = every usable primary-band window on days 1-2 (up to
+`topology.max_windows`, 60: beyond it the fixed subset plus a seeded random choice of the rest) and
+`static_window_id` = the fixed seeded subset of `analysis_minutes` windows, chosen exactly as before.
+Window-mean candidates (`cand_*_win_*`, their per-window values and excess curves) use all selected
+windows; patient-mean candidates (`cand_*_static_*`) use the fixed subset, because averaging more
+windows changes that readout itself, not only its noise. The window-mean surrogate null pools at most
+`topology.surrogate_null_vectors` (400) surrogate vectors. Stage 6 (bm_, nu_) is measured on all
+selected windows, so the comparators match the primary readout; Stage 5 is unchanged (fixed count).
+`analysis_minutes` stays the inclusion minimum. Stage 9 adds the sensitivity analysis "Window mean
+over the fixed N minutes", and its clique counts and reliability-capped readout use the windows of
+the primary key. The pilot uses `PatientInputs.z_static` for every patient-mean computation.

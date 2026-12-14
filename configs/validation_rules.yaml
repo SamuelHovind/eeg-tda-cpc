@@ -1,0 +1,49 @@
+# Stage 8 rules (pipeline v2), written before the real pilot export is seen.
+# Stage 8 runs outside, on the masked pilot export only, and may change only outcome-blind settings.
+# python -m eegtda.validation run <export folder> reads this file.
+version: 1
+
+simulations:
+  n_sims: 1000            # simulated cohorts per scenario and effect size
+  n_permutations: 499     # per simulated primary test (rates at 5 % need no more)
+  subset: confirmation    # group sizes of the half the confirmatory test runs on
+  seed: 20261130
+
+calibration:
+  band: [0.025, 0.075]    # Bradley's liberal band around the nominal 5 %; a test outside it is
+                          # miscalibrated
+  alpha: 0.05
+
+residual_confounding:
+  # a comparator measured with error leaves part of its construct unadjusted. Simulated with the
+  # pilot's split-half reliability of the comparator most correlated with the readout (this default
+  # only if the export has none). If the incremental test then rejects above the band, a significant
+  # incremental result is reported as "adds information to the measured comparators", not as
+  # "beyond the classical construct" (a reporting rule; no setting changes).
+  default_reliability: 0.8
+
+effects:
+  # outcome effect of the planted part, as log-odds per SD in the latent outcome model
+  # (proportional odds); 0.5 is a modest effect
+  sizes: [0.0, 0.25, 0.5, 0.75, 1.0]
+  smallest_of_interest: 0.5
+
+rules:
+  lr_method:
+    # switch the incremental-value LR from asymptotic to permutation if the asymptotic test is
+    # outside the band under the null and the permutation test is inside it
+    n_sims_permutation: 200
+    n_permutations_lr: 99
+  comparator_reduction:
+    # switch to pca90 only if the full comparator block gives an incremental test outside the band
+    # under the null and pca90 is inside it
+    n_sims: 300
+  analysis_minutes:
+    # recommend the 16-minute group if, at the smallest effect of interest, its power for the
+    # primary test exceeds the 8-minute group's by at least this much (reliability from
+    # Spearman-Brown, patients from the share with >= 16 usable minutes)
+    min_power_gain: 0.10
+  n_permutations:
+    # Stage 9 permutation count so that the Monte Carlo SE of a p-value at the Holm level 0.025 is
+    # at most this
+    max_mc_se: 0.002

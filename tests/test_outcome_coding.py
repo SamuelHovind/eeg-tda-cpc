@@ -9,10 +9,15 @@ def cpc() -> pd.Series:
     return pd.Series([1, 2, 3, 4, 5, None])
 
 
-def test_ordinal(cpc):
-    out = encode_outcome(cpc, "ordinal_1_5")
-    assert out.tolist()[:5] == [1, 2, 3, 4, 5]
+def test_grouped_3(cpc):
+    out = encode_outcome(cpc, "grouped_3")
+    assert out.tolist()[:5] == [0, 0, 1, 2, 2]
     assert pd.isna(out.iloc[5])
+
+
+def test_survivors(cpc):
+    out = encode_outcome(cpc, "1-2_vs_3")
+    assert out.tolist()[:3] == [0, 0, 1] and out.iloc[3:].isna().all()
 
 
 def test_1_2_vs_3_5(cpc):
@@ -31,4 +36,4 @@ def test_invalid(cpc):
     with pytest.raises(ValueError):
         encode_outcome(cpc, "nope")
     with pytest.raises(ValueError):
-        encode_outcome(pd.Series([1, 6]), "ordinal_1_5")
+        encode_outcome(pd.Series([1, 6]), "grouped_3")

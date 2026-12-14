@@ -270,7 +270,9 @@ def test_stage3_finds_the_planted_coupling(run3):
     s = a["surrogates_theta_alpha"]
     assert s.shape == (ok.size, c.connectivity.n_surrogates, 171) and s.dtype == np.float32
     assert np.isfinite(s[ok]).all() and np.isnan(s[~ok]).all()
-    assert abs(float(s[ok][..., coupled].mean())) < 0.05  # coupling destroyed in the surrogates
+    # coupling largely destroyed: the shared-sign surrogates keep about 1 / (number of blocks) of a
+    # strong coupling (blocks of 12 sub-epochs, about 5 per 60 s window)
+    assert abs(float(s[ok][..., coupled].mean())) < 0.35 * float(w[:, coupled].mean())
     assert "surrogates_delta" not in a  # primary band only
 
 
@@ -320,7 +322,7 @@ def test_stage4_runs_on_stage3_output(run3, fast_topology):
     c = _cfg(c, analysis_minutes=4)
     stage4.run(c, "P1")
     with np.load(paths.topology("P1")) as npz:
-        assert int(npz["n_windows"]) == 4
+        assert int(npz["n_windows"]) >= 4 and npz["static_window_id"].size == 4
         assert set(npz["selected_window_id"].tolist()) <= set(
             a["window_id"][a["usable_theta_alpha"]].tolist()
         )

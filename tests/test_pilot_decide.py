@@ -9,7 +9,11 @@ from eegtda.pilot import decide as dec
 from eegtda.topology.candidates import AGGREGATIONS, CANDIDATE_RANKINGS, NULLS, READOUTS
 
 ROOT = __import__("pathlib").Path(__file__).resolve().parents[1]
-RULES = yaml.safe_load((ROOT / "configs" / "pilot_rules.yaml").read_text())
+RULES_FILE = yaml.safe_load((ROOT / "configs" / "pilot_rules.yaml").read_text())
+# the gate logic before 2026-12-14 (own null preferred, surrogate null only if it fails); the
+# committed rules make the shared-sign surrogate null primary (test_surrogate_null_is_primary)
+RULES = copy.deepcopy(RULES_FILE)
+RULES["calibration"]["primary_null"] = "either"
 
 
 def _rate(r, n=1000):
@@ -23,7 +27,8 @@ def report(**kw) -> dict:
     for tag in CANDIDATE_RANKINGS:
         for agg in AGGREGATIONS:
             cal[f"{tag}_{agg}"] = {"false_positive_rate": _rate(0.05), "auc_excess": {"mean": 0.0}}
-            planted[f"{tag}_own_{agg}"] = {"strengths_sd": {"4": {"detection": _rate(0.3)}}}
+            for null in NULLS:
+                planted[f"{tag}_{null}_{agg}"] = {"strengths_sd": {"4": {"detection": _rate(0.3)}}}
         for null in NULLS:
             loops[f"{tag}_{null}"] = {a: {"share_with_bar": _rate(0.06)} for a in AGGREGATIONS}
             for agg in AGGREGATIONS:
@@ -94,6 +99,7 @@ def test_red_when_there_is_no_coupling_to_measure(cfg_pilot):
     res = dec.decide(rep, RULES, cfg_pilot)
     assert res["verdict"] == "RED" and "no measurable lagged coupling" in res["reason"]
     assert "edge_ranking" not in res["proposals"]
+    assert res["proposals"]["aim2_mode"]["value"] == "descriptive" and res["chosen"] is None
 
 
 def test_green_area_readout_when_there_are_no_loops(cfg_pilot):
@@ -101,7 +107,8 @@ def test_green_area_readout_when_there_are_no_loops(cfg_pilot):
     rep = good(rep, "cand_residperm_own_win_auc", rel=0.6, adj=0.5, unique=0.2)
     res = dec.decide(rep, RULES, cfg_pilot)
     p = res["proposals"]
-    assert res["verdict"] == "GREEN"
+    assert res["verdict"] == "GREEN" and p["aim2_mode"]["value"] == "confirmatory"
+    assert res["chosen"] == "cand_noderes_own_win_auc"
     assert (p["edge_ranking"]["value"], p["topology_null"]["value"], p["topology_aggregation"]["value"],
             p["primary_readout"]["value"]) == ("node_residual", "own", "window_mean", "auc_excess")  # fmt: skip
     assert p["residual_terms"]["value"] == "node"  # geometry 0.9 x chance: no distance term
@@ -211,7 +218,7 @@ def test_run_writes_proposals_with_hashes(cfg_pilot, tmp_path):
     c = dataclasses.replace(cfg_pilot, root=tmp_path)
     out = Paths.from_config(c).pilot_dir
     out.mkdir(parents=True)
-    (out / "pilot_report.json").write_text(json.dumps(good(report(), "cand_noderes_own_win_auc")))
+    (out / "pilot_report.json").write_text(json.dumps(good(report(), "cand_noderes_surr_win_auc")))
     rules = tmp_path / "rules.yaml"
     rules.write_text((ROOT / "configs" / "pilot_rules.yaml").read_text())
     dec.run(c, rules)
@@ -230,3 +237,27 @@ def test_run_writes_proposals_with_hashes(cfg_pilot, tmp_path):
 def test_binomial_tail():
     assert dec.binom_sf(0, 10, 0.5) == pytest.approx(1.0)
     assert dec.binom_sf(10, 10, 0.5) == pytest.approx(0.5**10)
+
+
+def test_surrogate_null_is_primary(cfg_pilot):
+    """Committed rules (2026-12-14): own-null candidates are not chosen; the shared-sign surrogate
+    null needs only the lower-tail check."""
+    rep = good(good(report(), "cand_noderes_own_win_auc", unique=0.5), "cand_noderes_surr_win_auc")
+    res = dec.decide(rep, RULES_FILE, cfg_pilot)
+    t = {x["key"]: x for x in res["trace"]}
+    assert t["cand_noderes_own_win_auc"]["failed"] == "surrogate null preferred"
+    assert res["chosen"] == "cand_noderes_surr_win_auc"
+    assert res["proposals"]["topology_null"]["value"] == "surrogate"
+    rep["null_calibration"]["surrogate_lower_tail"]["pooled"] = 0.2
+    t = {x["key"]: x for x in dec.decide(rep, RULES_FILE, cfg_pilot)["trace"]}
+    assert t["cand_noderes_surr_win_auc"]["failed"] == "calibration"
+
+
+def test_matching_target_from_pilot_reliability(cfg_pilot):
+    rep = good(report(), "cand_noderes_surr_win_auc")
+    assert "matching_reliability_target" not in dec.decide(rep, RULES_FILE, cfg_pilot)["proposals"]
+    rep["signal_quality"] = {"edge_reliability_non_suppressed": {"n": 60, "q25": 0.8234}}
+    p = dec.decide(rep, RULES_FILE, cfg_pilot)["proposals"]["matching_reliability_target"]
+    assert p["value"] == 0.823 and p["lock_command"].startswith(
+        "eegtda decisions lock matching_reliability_target 0.823"
+    )

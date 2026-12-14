@@ -1,8 +1,14 @@
-"""Stage 9 entry points (global, outcome-linked).
+"""Stage 9 entry points (global, outcome-linked), pipeline v2.
 
-Discovery fits what must be frozen (block scales, landscape PCA) and writes its results under
-``results/stats/discovery``. Confirmation loads the frozen features and runs the same analysis once
-under the confirmation guard, writing ``results/stats/confirmation``.
+    eegtda run 9 --config ...      discovery: stats/data.py -> stats/report.py on the discovery half
+    eegtda confirm --config ...    confirmation, ONCE, with every decision locked
+
+Each run writes results/stats/{discovery|confirmation}/results.json and plot_data.json (aggregates
+only; `python -m eegtda.stats.export` masks them for leaving the secure side, `python -m
+eegtda.plots stats <plot_data.json>` draws the core plots). Discovery also freezes what confirmation
+must not refit: with comparator_reduction = pca90, the comparator principal components
+(frozen_comparators.json). Confirmation checks the frozen files exist BEFORE it takes the one-shot
+lock, so a missing artefact cannot spend it.
 """
 
 from __future__ import annotations
@@ -13,105 +19,75 @@ from typing import Any
 
 import numpy as np
 
-from eegtda.cohort.split import Subset
 from eegtda.config import Config
 from eegtda.paths import Paths
-from eegtda.stats.analysis import (
-    AnalysisSettings,
-    frozen_path,
-    get_frozen,
-    run_analysis,
-    scheme_outcome,
-)
 from eegtda.stats.confirmation import ConfirmationGuard, config_fingerprint
-from eegtda.stats.figures import plot_group_curves
-from eegtda.stats.frozen import FrozenFeatures
-from eegtda.stats.inputs import StatsData, load_stats_data
-from eegtda.stats.secondary import temporal_endpoint_test
-from eegtda.stats.sensitivity import run_sensitivities
+from eegtda.stats.data import load_analysis_data
+from eegtda.stats.incremental import Reduction, fit_reduction
+from eegtda.stats.report import analyse, population_mask
 from eegtda.utils.logging import get_logger
 
 log = get_logger("stats")
+FROZEN = "frozen_comparators.json"
 
 
-def settings_from_config(cfg: Config) -> AnalysisSettings:
-    d = cfg.decisions
-    weights = {k: float(v) for k, v in d.get("h0_h1_weighting").items()}
-    return AnalysisSettings(
-        outcome_scheme=d.get("outcome_coding"),
-        weights=weights,
-        n_components=int(d.get("landscape_n_components")),
-        n_permutations=cfg.stats.n_permutations,
-        n_bootstrap=cfg.stats.n_bootstrap,
-        n_bootstrap_models=cfg.stats.n_bootstrap_models,
-        alpha=cfg.stats.alpha,
-        classification=cfg.stats.classification,
-        seed=cfg.project.seed,
-    )
+def _plain(x: Any) -> Any:
+    if isinstance(x, dict):
+        return {str(k): _plain(v) for k, v in x.items()}
+    if isinstance(x, (list, tuple)):
+        return [_plain(v) for v in x]
+    if isinstance(x, np.generic):
+        return _plain(x.item())
+    if isinstance(x, np.ndarray):
+        return _plain(x.tolist())
+    if isinstance(x, float) and not np.isfinite(x):
+        return None
+    return x
 
 
-class _Encoder(json.JSONEncoder):
-    def default(self, o: Any) -> Any:
-        if isinstance(o, np.integer):
-            return int(o)
-        if isinstance(o, np.floating):
-            return float(o)
-        if isinstance(o, np.ndarray):
-            return o.tolist()
-        return super().default(o)
-
-
-def analyse(
-    data: StatsData, settings: AnalysisSettings, out_dir: Path, fit: bool, n_jobs: int = 1
-) -> dict[str, Any]:
-    """Everything Stage 9 reports, on `data`, into `out_dir` (results.json + figures)."""
-    out_dir.mkdir(parents=True, exist_ok=True)
-    frozen_dir = out_dir.parent / "discovery"  # confirmation reads what discovery froze
-    frozen = get_frozen(data, settings, "norm", "", frozen_dir, fit)
-    results, arrays = run_analysis(data, settings, frozen, n_jobs=n_jobs)
-    results["data"] = {**data.meta, "n_loaded": int(data.n)}
-
-    figures = []
-    for key, entry in arrays.items():
-        if isinstance(entry, dict) and "bands" in entry:
-            for level in range(entry["bands"]["CPC 1"]["mean"].shape[0]):
-                figures.append(str(plot_group_curves(arrays, key, out_dir / "figures" / f"{key}_level{level + 1}.png", level)))
-    results["figures"] = figures
-
-    results["sensitivities"] = run_sensitivities(data, settings, frozen_dir, fit, n_jobs=n_jobs)
-    if data.temporal is not None:
-        y, mask = scheme_outcome(data, settings.outcome_scheme)
-        d = data.select(mask)
-        results["secondary_temporal"] = temporal_endpoint_test(
-            d.temporal, y, d.benchmarks, d.covariates, settings.ordinal, settings.alpha
+def _reduction(cfg: Config, data, discovery_dir: Path, fit: bool) -> Reduction | None:  # noqa: ANN001
+    if str(cfg.decisions.get("comparator_reduction")) != "pca90":
+        return None
+    f = discovery_dir / FROZEN
+    if fit:
+        main = data.select(
+            population_mask(cfg, data, str(cfg.decisions.get("analysis_population")))
         )
-    else:
-        results["secondary_temporal"] = {"available": False, "reason": "Stage 5 outputs missing"}
+        red = fit_reduction(main.comparators.to_numpy(dtype=float), list(main.comparators.columns))
+        red.save(f)
+        return red
+    return Reduction.load(f)
 
-    (out_dir / "results.json").write_text(json.dumps(results, indent=2, cls=_Encoder))
-    log.info("Stage 9 results written to %s", out_dir)
+
+def run_subset(cfg: Config, subset: str, fit_frozen: bool) -> dict:
+    paths = Paths.from_config(cfg)
+    out = paths.stats_dir / subset
+    data = load_analysis_data(cfg, subset)
+    log.info("Stage 9 on %d %s patients (primary readout %s)", data.n, subset, data.key)
+    reduction = _reduction(cfg, data, paths.stats_dir / "discovery", fit_frozen)
+    seed = int(
+        np.random.SeedSequence([cfg.project.seed, 9, subset == "confirmation"]).generate_state(1)[0]
+    )
+    results, plot = analyse(cfg, data, subset, reduction, seed)
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "results.json").write_text(json.dumps(_plain(results), indent=1), encoding="utf-8")
+    (out / "plot_data.json").write_text(json.dumps(_plain(plot), indent=1), encoding="utf-8")
+    log.info("Stage 9 %s: primary p = %.4g, incremental p = %.4g (%s mode) -> %s", subset,
+             results["primary"]["p"], results["incremental"]["p"], results["mode"], out)  # fmt: skip
     return results
 
 
-def _locked_analysis(cfg: Config, subset: Subset, fit: bool) -> None:
-    paths = Paths.from_config(cfg)
-    data = load_stats_data(cfg, subset)
-    log.info("Stage 9 on %d %s patients (%s)", data.n, subset, data.meta)
-    analyse(data, settings_from_config(cfg), paths.stats_dir / subset, fit)
-
-
 def run_discovery(cfg: Config, patient_id: str | None = None) -> None:
-    """Fix every remaining choice (weighting, number of PCs, covariates) on DISCOVERY data, freeze
-    the block scales and landscape PCA, then lock the decisions with `eegtda decisions lock`."""
-    _locked_analysis(cfg, "discovery", fit=True)
+    """The analysis on the DISCOVERY half; freezes what confirmation reuses."""
+    run_subset(cfg, "discovery", fit_frozen=True)
 
 
 def run_confirmation(cfg: Config) -> None:
-    """Run the locked analysis once on the confirmation subset with the frozen discovery features."""
+    """The locked analysis, once, on the confirmation half."""
     paths = Paths.from_config(cfg)
-    # preflight BEFORE the one-shot lock is taken: a missing discovery artefact must not burn it
-    FrozenFeatures.load(frozen_path(paths.stats_dir / "discovery", "norm", ""))
+    if str(cfg.decisions.get("comparator_reduction")) == "pca90":
+        Reduction.load(paths.stats_dir / "discovery" / FROZEN)  # before the lock: must exist
     guard = ConfirmationGuard(paths.confirmation_lock)
     guard.acquire(cfg.decisions, config_fingerprint(cfg))
-    _locked_analysis(cfg, "confirmation", fit=False)
+    run_subset(cfg, "confirmation", fit_frozen=False)
     guard.mark_completed()

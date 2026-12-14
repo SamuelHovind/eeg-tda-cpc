@@ -9,7 +9,7 @@ Masking (counts below 5, as everywhere in the project):
   * an integer from 1 to 4 becomes "<5" (0 stays: "none" reveals no one), except under the keys in
     NOT_COUNTS, which are design constants from the configuration (ring size, rules version)
   * a dict whose `n` is 1-4 (a rate, summary or curve resting on fewer than 5 cases) keeps
-    "n": "<5" and loses every number and list of numbers in it (set to null)
+    "n": "<5" and loses every number in it, nested parts included (set to null)
   * in free text (the rationales), a number from 1 to 4 directly before "window(s)" or
     "patient(s)" becomes "<5"
 
@@ -42,7 +42,8 @@ FORBIDDEN = (
 )
 
 
-NOT_COUNTS = frozenset({"ring_size", "rules_version", "version", "at_strength_sd"})
+NOT_COUNTS = frozenset({"ring_size", "rules_version", "version", "at_strength_sd",
+                        "df", "folds", "repeats", "stage"})  # design constants, not counts
 
 
 class ExportRefused(ValueError):
@@ -62,11 +63,21 @@ def _numeric(v: Any) -> bool:
     return isinstance(v, list) and len(v) > 0 and all(u is None or _numeric(u) for u in v)
 
 
+def _null_numbers(x: Any) -> Any:
+    """Every number (and list of numbers) inside x set to null; text and flags kept."""
+    if isinstance(x, dict):
+        return {k: _null_numbers(v) for k, v in x.items()}
+    if _numeric(x):  # a number, or a list of numbers (a curve, a CI)
+        return None
+    if isinstance(x, list):
+        return [_null_numbers(v) for v in x]
+    return mask(x)
+
+
 def mask(x: Any, key: str | None = None) -> Any:
     if isinstance(x, dict):
         if _small(x.get("n")):
-            return {k: ("<5" if k == "n" else (None if _numeric(v) else mask(v, k)))
-                    for k, v in x.items()}  # fmt: skip
+            return {k: ("<5" if k == "n" else _null_numbers(v)) for k, v in x.items()}
         return {k: mask(v, k) for k, v in x.items()}
     if isinstance(x, list):
         return [mask(v, key) for v in x]
@@ -117,6 +128,30 @@ def check(obj: Any, ids: set[str], name: str) -> None:
                 raise ExportRefused(f"{name}: a patient or recording ID appears in the output")
 
 
+GROUP_OF = {"1": "CPC 1-2", "2": "CPC 1-2", "3": "CPC 3", "4": "CPC 4-5", "5": "CPC 4-5"}
+
+
+def cohort_groups(paths: Paths) -> dict | None:
+    """Patients per CPC group (1-2 / 3 / 4-5) and subset, from Stage 0's cohort_cpc_distribution.csv:
+    the group sizes Stage 8 simulates. Counts only (masked like the rest)."""
+    f = paths.results / "cohort_cpc_distribution.csv"
+    if not f.exists():
+        return None
+    import pandas as pd
+
+    t = pd.read_csv(f, dtype={"cpc": str}).set_index("cpc")
+    out: dict = {}
+    for subset in ("discovery", "confirmation", "pilot"):
+        if subset not in t.columns:
+            continue
+        g: dict[str, int] = {"CPC 1-2": 0, "CPC 3": 0, "CPC 4-5": 0, "missing": 0}
+        for cpc, n in t[subset].items():
+            g[GROUP_OF.get(str(cpc), "missing")] += int(n)
+        out[subset] = g
+    # no file extension in the label: the refusal check treats ".csv" etc. as a leaked file name
+    return {"source": "Stage 0 cohort CPC distribution", "subsets": out}
+
+
 def export(cfg: Config) -> Path:
     paths = Paths.from_config(cfg)
     src, out = paths.pilot_dir, paths.results / "export" / "pilot"
@@ -139,6 +174,11 @@ def export(cfg: Config) -> Path:
             else json.dumps(m, indent=1)
         )
         masked[f] = (m, text)
+    groups = cohort_groups(paths)
+    if groups is not None:
+        m = mask(groups)
+        check(m, ids, "cohort_groups.json")
+        masked["cohort_groups.json"] = (m, json.dumps(m, indent=1))
     if "pilot_report.json" not in masked:
         raise ExportRefused("results/pilot/pilot_report.json not found: run Stage 7 first")
     out.mkdir(parents=True, exist_ok=True)

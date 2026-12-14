@@ -159,7 +159,7 @@ def test_stage7_end_to_end_on_the_pipeline_dataset(cfg_pilot, tmp_path, fast_top
     out = Paths.from_config(c).pilot_dir
     names = {"electrode_strength", "background_rule", "signal_above_noise", "signal_vs_surrogates", "geometry",
              "reliability", "redundancy", "loop_presence", "null_calibration", "planted_loops",
-             "excess_curves"}  # fmt: skip
+             "excess_curves", "stage8_inputs", "signal_quality"}  # fmt: skip
     assert {f.stem for f in out.glob("*.json")} == names | {"pilot_report", "decide_trace"}
     assert (out / "proposed_locks.yaml").exists()  # the rules ran; nothing was locked
     rep = json.loads((out / "pilot_report.json").read_text())
@@ -167,7 +167,7 @@ def test_stage7_end_to_end_on_the_pipeline_dataset(cfg_pilot, tmp_path, fast_top
     cal = rep["null_calibration"]["own_null_with_surrogates_as_data"]["noderes_win"][
         "false_positive_rate"
     ]
-    assert cal["n"] == 4 * 10  # 4 selected windows x every surrogate
+    assert cal["n"] == 5 * 10  # all 5 usable windows (window mean) x every surrogate
     text = (out / "pilot_report.json").read_text()
     assert "P1" not in text and "NaN" not in text  # no identifiers; NaN written as null
     assert rep["background_rule"]["available"] and rep["signal_above_noise"]["available"]

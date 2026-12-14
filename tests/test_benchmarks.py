@@ -63,12 +63,14 @@ def test_stage6_nuisance_covariates_on_the_stage4_windows(through_stage4):
     assert r["nu_recorded_min"] == pytest.approx(6.0)  # one 360 s file
     assert r["nu_frac_unusable"] == pytest.approx(1 / 6)  # the 120-180 s window has the artifact
     assert r["nu_day"] == 1.0
-    # noise from exactly the 4 windows Stage 4 selected
+    # noise from exactly the windows Stage 4 selected: all 5 usable ones (window mean); the
+    # fixed 4 (analysis_minutes) are the static subset
     with np.load(paths.topology("P1")) as t, np.load(paths.connectivity("P1")) as cn:
         sel = t["selected_window_id"]
         rows = [int(np.flatnonzero(cn["window_id"] == w)[0]) for w in sel]
         h = cn["z_theta_alpha_halves"][rows]
-    assert sel.size == 4
+        static = t["static_window_id"]
+    assert sel.size == 5 and static.size == 4 and set(static) <= set(sel)
     assert r["nu_edge_noise_sd"] == pytest.approx(np.sqrt(np.mean((h[:, 0] - h[:, 1]) ** 2) / 4))
     assert 0.005 < r["nu_edge_noise_sd"] < 0.2
 

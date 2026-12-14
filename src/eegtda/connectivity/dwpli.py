@@ -5,8 +5,14 @@ small-sample positive bias that plain wPLI^2 has (~0.12 at K=15 for uncoupled ch
 Edges are NOT divided by within-patient SD: that would reweight the metric differently per
 patient and make distances incomparable across clouds.
 
-The returned value is the debiased wPLI **squared** estimate, which is unbiased under the null
-and can be slightly negative (do not clip or take a square root).
+The returned value is the debiased wPLI **squared** estimate. It can be slightly negative (do not
+clip or take a square root). The debiasing removes only the diagonal (j = k) terms, so it is
+unbiased under the null only if the sub-epochs' imaginary cross-spectra are independent. With 50 %
+overlap they are not quite: simulated without coupling (19 channels, 60 s, 4-13 Hz, K = 59), the
+mean was +0.0016 (white noise) to +0.0024 (1/f + 1 Hz-wide alpha), about 0.15 of the edge noise SD
+(0.0134), and +0.006 / +0.012 for very narrow alpha (0.2 / 0.1 Hz bandwidth), part of which
+remains without overlap (+0.0024 / +0.0066 at K = 30). Overlap still halves the noise SD (0.0134
+vs 0.024 at K = 30). See the project note on the independent critique (2026-12-04).
 
 Sub-epoch design (decision `sub_epoch_design`, see docs/dwpli_subepochs.md): a window of W s is
 cut into K sub-epochs of L s with a given overlap and a Hann taper. Overlapping Hann sub-epochs
@@ -89,8 +95,9 @@ def select_segments(starts: np.ndarray, n_seg: int, n_samples: int, half: Half) 
 
     'first'/'second' are contiguous blocks that share no samples (sub-epochs straddling the
     midpoint are dropped), so they stay independent under overlap. 'odd'/'even' interleave; with
-    overlap > 0 the two halves share data (simulation found no detectable effect on split-half
-    correlation, |r| < 0.04, but blocks are free insurance).
+    overlap > 0 the two halves share data: their noise correlates (|r| < 0.02 for broadband
+    signals, but 0.13 / 0.36 for alpha of 0.2 / 0.1 Hz bandwidth in simulation). Stage 3 uses
+    `split_halves` (first/second of the used sub-epochs).
     """
     idx = np.arange(len(starts))
     if half == "all":
@@ -105,6 +112,23 @@ def select_segments(starts: np.ndarray, n_seg: int, n_samples: int, half: Half) 
     if half == "second":
         return idx[starts >= mid]
     raise ValueError(f"Unknown half {half!r}")
+
+
+def split_halves(positions: np.ndarray, min_gap: int) -> tuple[np.ndarray, np.ndarray]:
+    """Indices into `positions` (sorted sub-epoch grid positions of the used sub-epochs) of two
+    equal-sized halves in time: the first m and the last m, with m reduced until the last of the
+    first half and the first of the second are at least `min_gap` grid positions apart (so they
+    share no samples). Unlike odd/even interleaving, the halves' noise is independent under
+    overlap. Note that (h1 - h2)^2 / 4 is still not the full estimate's noise variance: for weak
+    edges it is about 1.6-1.9 x too large (the null SD scales as 1/K), and for topology readouts
+    about 0.45-0.6 x too small (simulation, 2026-12-04)."""
+    pos = np.asarray(positions, dtype=np.int64)
+    m = pos.size // 2
+    while m > 0 and pos[pos.size - m] - pos[m - 1] < min_gap:
+        m -= 1
+    if m == 0:
+        raise ValueError("too few used sub-epochs for two non-overlapping halves")
+    return np.arange(m), np.arange(pos.size - m, pos.size)
 
 
 def _taper(name: str, n: int) -> np.ndarray:

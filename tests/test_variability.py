@@ -104,7 +104,7 @@ def test_stage4_and_stage5_share_the_minutes(through_stage3):
     stage4.run(c, "P1")
     stage5.run(c, "P1")
     with np.load(paths.topology("P1")) as t:
-        n7 = int(t["n_windows"])
+        n7 = int(t["static_window_id"].size)  # the fixed subset (window mean uses all windows)
     n8 = int(pd.read_parquet(paths.temporal("P1"))["n_windows"].iloc[0])
     assert n7 * 60 == n8 * 30 == 4 * 60  # both cover 4 usable minutes
 

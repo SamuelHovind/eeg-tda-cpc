@@ -9,7 +9,7 @@
 # first removed by the electrode, geometry and calibration gates, and only then compared on
 # reliability, uniqueness, loops and sensitivity.
 
-version: 1
+version: 2
 
 electrode:                       # decision edge_ranking (the raw ranking stays only without this)
   node_r2_over_chance: 1.5       # median electrode-fit R^2 / its chance level (0.106) above this ...
@@ -37,6 +37,10 @@ calibration:                     # test 10, decision topology_null
                                         # matrix biased by -0.11 for node_residual)
   surrogate_lower_tail_max: 0.075       # surrogate null only if the own null fails AND at most
                                         # this share of data edges falls below its 5th percentile
+  primary_null: surrogate               # surrogate | own | either (2026-12-14: the shared-sign
+                                        # surrogate null is primary; it is exact by construction,
+                                        # so only the lower-tail check applies to it, and own-null
+                                        # candidates are not chosen). either = the rule above.
 
 reliability:                     # test 7 (Spearman-Brown corrected split-half)
   floor: 0.5                     # Koo & Li (2016) "moderate"
@@ -52,6 +56,9 @@ loops:                           # test 9; a bars readout needs loops in the dat
 sensitivity:                     # test 11; a bars readout must see a planted ring
   min_detection: 0.8             # Cohen's 80 % convention
   at_strength_sd: 4              # ring edges raised by 4 x the window's estimation-noise SD
+
+matching:                        # decision matching_reliability_target
+  quantile: 0.25                 # of nu_edge_reliability among non-suppressed pilot patients
 
 readout_preference: [n_bars_above_null, auc_excess, max_pers]
 # within a readout: the largest unique reliable variance, then the higher noise-adjusted reliability

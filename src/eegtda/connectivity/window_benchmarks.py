@@ -11,6 +11,8 @@ connectivity describe the same data. Absolute microvolt units (the harmonized si
   spectral_entropy          normalized Shannon entropy of the 1-45 Hz power spectrum, mean over
                             channels (primary band's sub-epochs): 1 = flat (white) spectrum,
                             near 0 = power in one frequency
+  power_rel_beta            13-30 Hz power relative to 1-45 Hz (primary band's sub-epochs): a crude
+                            sedation proxy for a Stage 9 sensitivity analysis, not a comparator
 
 These are the comparators the topological features must add to (Stage 6 aggregates them).
 """
@@ -90,6 +92,11 @@ def band_power(
     )
 
 
+# Sedation proxy (Stage 9 sensitivity only): propofol and benzodiazepines raise beta power, so
+# relative 13-30 Hz power is a crude stand-in for the unrecorded sedation. Power only, no coupling.
+BETA_HZ = (13.0, 30.0)
+
+
 def window_benchmarks(
     window: np.ndarray,
     sfreq: float,
@@ -104,8 +111,9 @@ def window_benchmarks(
     if used.get(primary) is not None and len(used[primary]):
         out["amplitude_uv"] = amplitude_uv(window, sfreq, designs[primary], used[primary])
         out["spectral_entropy"] = spectral_entropy(window, sfreq, designs[primary], used[primary])
+        out["power_rel_beta"] = band_power(window, sfreq, designs[primary], used[primary], BETA_HZ)[1]
     else:
-        out["amplitude_uv"] = out["spectral_entropy"] = float("nan")
+        out["amplitude_uv"] = out["spectral_entropy"] = out["power_rel_beta"] = float("nan")
     for band, lim in bands.items():
         idx = used.get(band)
         if idx is None or not len(idx):

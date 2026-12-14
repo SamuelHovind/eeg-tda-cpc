@@ -176,10 +176,19 @@ def ranking_input(z: np.ndarray, ranking: str = "raw", distance: bool = False) -
 
 
 # ---- filtrations -------------------------------------------------------------------------------
+@lru_cache(maxsize=8)
+def _tie_order(n_edges: int) -> np.ndarray:
+    """A fixed pseudo-random order of n_edges edges, the tie-break key of the rank filtration."""
+    return np.random.default_rng(20261214).permutation(n_edges)
+
+
 def edge_filtration(z: np.ndarray, kind: Filtration = "norm") -> np.ndarray:
     """Filtration value of each edge from an edge vector z (upper-triangle connectivity).
 
-    norm: rank of -z (strongest first; ties by edge index), divided by the number of edges.
+    norm: rank of -z (strongest first), divided by the number of edges. Ties (in practice exact
+          zeros, where the debiased estimator's denominator vanishes) are broken by a fixed
+          pseudo-random edge order (`_tie_order`), not by edge index: index order follows the
+          electrode order and so would give tied edges a spatial pattern.
     raw:  1 - clip(z, 0, 1).
     """
     z = np.asarray(z, dtype=float)
@@ -188,7 +197,7 @@ def edge_filtration(z: np.ndarray, kind: Filtration = "norm") -> np.ndarray:
     if kind == "raw":
         return 1.0 - np.clip(z, 0.0, 1.0)
     if kind == "norm":
-        order = np.argsort(-z, kind="stable")
+        order = np.lexsort((_tie_order(z.size), -z))
         f = np.empty(z.size)
         f[order] = np.arange(1, z.size + 1) / z.size
         return f
@@ -507,7 +516,7 @@ def patient_graph_topology(
     * curves: mean over windows, keys as in `window_readouts` (Stage 9 contract).
     * static: curves of the patient's mean matrix, variant `static` (and `static_excess`).
     * scalar_{name}: mean over windows; window_{name}: the per-window values (for Stage 5/6).
-    * with halves (n_windows, 2, E) from odd/even sub-epochs: noise_var_{name}, the estimated
+    * with halves (n_windows, 2, E) from first/second-half sub-epochs: noise_var_{name}, the estimated
       estimation-noise variance of ONE full-window value, mean over windows, from
       Var(full) ~ Var(half1 - half2) / 4 (each half has half the sub-epochs; approximate for
       nonlinear readouts).

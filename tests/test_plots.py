@@ -169,6 +169,7 @@ def test_masked_group_and_missing_parts(tmp_path):
         "readout_by_group",
         "excess_curve_by_group",
         "forest",
+        "signal_quality",
     }
 
 

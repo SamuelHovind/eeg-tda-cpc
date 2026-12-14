@@ -17,10 +17,18 @@ Nuisance covariates (all outcome-blind):
     nu_frac_unusable   share of the patient's primary-scale windows NOT usable in the primary band
                        (artifact burden; recordings that Stage 1 did not harmonize are not counted)
     nu_edge_noise_sd   estimation noise of one edge in one selected window, in dwPLI^2 units:
-                       sqrt(mean over selected windows and edges of (half1 - half2)^2 / 4)
-                       (each half has half the sub-epochs; approximate, and slightly low because
-                       the halves share samples at 50 % sub-epoch overlap)
+                       sqrt(mean over selected windows and edges of (half1 - half2)^2 / 4).
+                       Approximate: about 1.3 x too large in SD for weak edges (the null SD scales
+                       as 1/K), close for coupled ones; at fixed K it moves little with the
+                       signal-to-noise ratio (15 % over a 64-fold range in simulation, 2026-12-04)
+    nu_edge_reliability  edge-profile reliability of the patient-mean edge vector: Spearman-Brown
+                       corrected correlation over the 171 edges between the mean of the first-half
+                       and of the second-half estimates (topology/matching.py). Tracks the
+                       signal-to-noise ratio (0.44 -> 0.99 over in-band SNR 1/4 -> 16 in simulation)
+                       and how structured the coupling is; Stage 9 adjuster and matching basis
     nu_day             mean days_from_arrest of the selected windows
+    nu_beta_rel        mean 13-30 Hz relative power of the selected windows: sedation proxy, used
+                       only by the Stage 9 sedation sensitivity analysis
 
 Classical comparators (mean over the selected windows):
     bm_amplitude       Stage 3 amplitude_uv: median over channels of the SD over the used
@@ -56,12 +64,15 @@ from eegtda.benchmarks.graph_measures import window_graph_measures
 from eegtda.config import Config
 from eegtda.paths import Paths
 from eegtda.schemas import window_benchmark_columns
+from eegtda.topology.matching import edge_profile_reliability
 
 NUISANCE_COLUMNS: tuple[str, ...] = (
     "nu_recorded_min",
     "nu_frac_unusable",
     "nu_edge_noise_sd",
+    "nu_edge_reliability",
     "nu_day",
+    "nu_beta_rel",
 )
 GRAPH_COLUMNS: tuple[str, ...] = (
     "bm_mean_dwpli",
@@ -108,7 +119,9 @@ def load_inputs(cfg: Config, patient_id: str) -> PatientInputs | None:
     windows = pd.read_parquet(paths.windows(patient_id))
     band = str(cfg.decisions.get("band"))
     bands = (band, *(b for b in cfg.connectivity.bands_hz if b != band))
-    missing = [c for c in window_benchmark_columns(bands) if c not in windows.columns]
+    optional = {"power_rel_beta"}  # added later; older Stage 3 tables give nu_beta_rel = NaN
+    missing = [c for c in window_benchmark_columns(bands)
+               if c not in windows.columns and c not in optional]  # fmt: skip
     if missing:
         raise ValueError(
             f"{patient_id}: the window table lacks Stage 3 columns {missing}; rerun Stage 3 (and Stage 4)"
@@ -162,7 +175,14 @@ def nuisance_covariates(inp: PatientInputs) -> dict[str, float]:
         ),
         "nu_frac_unusable": float(1.0 - usable.mean()) if len(prim) else float("nan"),
         "nu_edge_noise_sd": edge_noise_sd(halves),
+        "nu_edge_reliability": edge_profile_reliability(halves),
         "nu_day": float(inp.selected["days_from_arrest"].astype(float).mean()),
+        "nu_beta_rel": (
+            float(np.nanmean(inp.selected["power_rel_beta"].astype(float)))
+            if "power_rel_beta" in inp.selected
+            and np.isfinite(inp.selected["power_rel_beta"].astype(float)).any()
+            else float("nan")
+        ),
     }
 
 
