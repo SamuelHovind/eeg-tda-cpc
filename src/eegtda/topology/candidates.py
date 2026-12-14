@@ -7,8 +7,11 @@
                surr  built from the patient's Stage 3 surrogate edge vectors, passed through the
                      same ranking: a null matched to this recording's noise (noisy electrodes
                      included), with the real coupling destroyed
-  aggregation  win     mean over the selected windows of the per-window readouts
-               static  readouts of the patient-mean edge vector (about sqrt(n_windows) less noise)
+  aggregation  win     mean over the selected windows of the per-window readouts (Stage 4: all
+                       usable windows, up to topology.max_windows)
+               static  readouts of the patient-mean edge vector of the static windows (Stage 4:
+                       the fixed analysis_minutes subset, so every patient's mean has the same
+                       noise; more windows would change the readout, not only its noise)
   readout      auc     area under the excess Betti-1 curve (rank filtration)
                maxpers longest H1 bar (in edge density)
                bars    number of H1 bars longer than the null's 95th percentile of the longest bar
@@ -21,8 +24,9 @@ Keys (all numpy arrays; NaN where a null is unavailable, e.g. Stage 3 run withou
                                                 means, for split-half reliability
   cand_has_surrogates                           0-d bool
 
-The surrogate null for `win` pools every selected window's surrogates; for `static` it uses
-`n_static_draws` means over windows of one randomly drawn surrogate per window. The decisions
+The surrogate null for `win` pools the selected windows' surrogates (a random subset of at most
+`max_pooled` vectors); for `static` it uses `n_static_draws` means over the static windows of one
+randomly drawn surrogate per window. The decisions
 `edge_ranking`, `residual_terms`, `topology_null`, `topology_aggregation` and `primary_readout`
 only say which candidate Stage 9 treats as primary; all are always computed, so the pilot can
 compare them without rerunning. Static halves use the full-data nulls (noise level differs, which
@@ -126,15 +130,21 @@ def patient_candidates(
     halves: np.ndarray | None = None,
     surrogates: np.ndarray | None = None,
     n_static_draws: int = 200,
+    static_index: np.ndarray | None = None,
+    max_pooled: int | None = None,
 ) -> dict[str, np.ndarray]:
     """All candidate readouts of one patient's selected windows.
 
     z (W, E) edge vectors; halves (W, 2, E) or None; surrogates (W, S, E) or None (or all-NaN);
     nulls from `fixed_nulls`; rng for the shuffle and static-surrogate draws; n_perm shuffles per
-    vector for the residperm own null.
+    vector for the residperm own null; static_index: rows of z for the static aggregation (default
+    all); max_pooled: cap on the pooled surrogate vectors of the window-mean surrogate null.
     """
     z = np.atleast_2d(np.asarray(z, dtype=float))
     w = z.shape[0]
+    si = np.arange(w) if static_index is None else np.asarray(static_index, dtype=int)
+    if si.size == 0 or si.min() < 0 or si.max() >= w:
+        raise ValueError("static_index must select rows of z")
     grid = np.asarray(grid, dtype=float)
     have_surr = (
         surrogates is not None
@@ -147,10 +157,12 @@ def patient_candidates(
         if surr.ndim != 3 or surr.shape[0] != w or surr.shape[2] != z.shape[1]:
             raise ValueError(f"surrogates must have shape ({w}, S, {z.shape[1]}), got {surr.shape}")
         pooled = surr.reshape(-1, z.shape[1])
-        draws = rng.integers(surr.shape[1], size=(n_static_draws, w))
-        static_surr = surr[np.arange(w)[None, :], draws].mean(axis=1)  # (draws, E)
-    zbar = z.mean(axis=0)
-    hbar = None if halves is None else np.asarray(halves, dtype=float).mean(axis=0)  # (2, E)
+        draws = rng.integers(surr.shape[1], size=(n_static_draws, si.size))
+        static_surr = surr[si[None, :], draws].mean(axis=1)  # (draws, E)
+        if max_pooled is not None and pooled.shape[0] > max_pooled:
+            pooled = pooled[np.sort(rng.choice(pooled.shape[0], max_pooled, replace=False))]
+    zbar = z[si].mean(axis=0)
+    hbar = None if halves is None else np.asarray(halves, dtype=float)[si].mean(axis=0)  # (2, E)
 
     out: dict[str, np.ndarray] = {"cand_has_surrogates": np.array(bool(have_surr))}
     for tag, (ranking, distance) in CANDIDATE_RANKINGS.items():

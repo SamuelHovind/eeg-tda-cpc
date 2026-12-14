@@ -120,3 +120,27 @@ def test_ties_are_broken_by_a_fixed_random_order_not_by_index():
     assert (order == np.argsort(_tie_order(171))).all() and not (order == np.arange(171)).all()
     z = np.r_[np.ones(10), np.zeros(161)]  # untied edges keep their place
     assert set(np.argsort(edge_filtration(z, "norm"))[:10]) == set(range(10))
+
+
+def test_all_windows_keep_the_fixed_subset_and_respect_the_cap():
+    from eegtda.topology.stage import all_windows
+
+    avail = np.arange(10, 110)
+    fixed = np.array([12, 40, 77, 90])
+    assert (all_windows(avail, fixed, None, np.random.default_rng(0)) == avail).all()
+    assert (all_windows(avail, fixed, 200, np.random.default_rng(0)) == avail).all()
+    capped = all_windows(avail, fixed, 20, np.random.default_rng(0))
+    assert capped.size == 20 and set(fixed) <= set(capped) and (np.diff(capped) > 0).all()
+
+
+def test_static_candidates_use_only_the_static_rows():
+    rng = np.random.default_rng(6)
+    z = rng.normal(0, 0.05, (10, 171))
+    nulls = fixed_nulls(19, GRID, 3, 200, 7)
+    si = np.array([1, 4, 6, 8])
+    out = patient_candidates(z, GRID, 3, nulls, np.random.default_rng(0), 5, static_index=si)
+    only = patient_candidates(z[si], GRID, 3, nulls, np.random.default_rng(0), 5)
+    assert float(out["cand_noderes_own_static_auc"]) == pytest.approx(float(only["cand_noderes_own_static_auc"]))
+    assert out["cand_noderes_own_win_auc_windows"].size == 10  # window mean over all rows
+    with pytest.raises(ValueError):
+        patient_candidates(z, GRID, 3, nulls, rng, 5, static_index=np.array([12]))

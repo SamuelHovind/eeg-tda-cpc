@@ -178,6 +178,8 @@ def test_stage9_null_cohort_and_plots_and_export(cfg_pilot, tmp_path):
     capped = next(k for k in rows if k.startswith("Reliability capped"))
     assert rows[capped]["available"] and "had noise added" in rows[capped]["note"]
     assert rows["Permutation strata x reliability tertiles"]["available"]
+    fixed = next((k for k in rows if k.startswith("Window mean over the fixed")), None)
+    assert fixed is None or rows[fixed]["available"]  # only for a window-mean primary readout
     sq = r["signal_quality"]
     assert set(sq) == {"nu_edge_reliability", "bm_amplitude"} and len(sq["bm_amplitude"]["bins"]) == 5
     assert sum(b["n"] for b in sq["nu_edge_reliability"]["bins"]) == r["primary"]["n"]

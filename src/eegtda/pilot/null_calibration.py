@@ -64,6 +64,7 @@ def patient_calibration(cfg: Config, inp: PatientInputs, rng: np.random.Generato
     if surr is None or surr.ndim != 3 or surr.shape[1] == 0 or not np.isfinite(surr).all():
         return out
     w, n_s, e = surr.shape
+    si = np.arange(w) if inp.static_idx is None else inp.static_idx  # static windows
     n = int(round((1 + np.sqrt(1 + 8 * e)) / 2))
     nulls = stage4._fixed_nulls(
         n, tuple(grid), n_levels, cfg.topology.rank_null_orders, cfg.project.seed
@@ -79,7 +80,7 @@ def patient_calibration(cfg: Config, inp: PatientInputs, rng: np.random.Generato
             ("win", [surr[i, j] for i in range(w) for j in rng.choice(n_s, k_win, replace=False)]),
             (
                 "static",
-                [surr[np.arange(w), rng.integers(0, n_s, w)].mean(axis=0) for _ in range(k_static)],
+                [surr[si, rng.integers(0, n_s, si.size)].mean(axis=0) for _ in range(k_static)],
             ),
         ):
             vals = [

@@ -1,7 +1,8 @@
 """Shared helpers for the Stage 7 pilot tests: inputs per pilot patient, and aggregate statistics.
 
-Every test reads the same windows Stage 4 used (`selected_window_id`), so pilot numbers describe
-the readouts that Stage 9 would test. Nothing here reads outcomes; results are aggregates only.
+Every test reads the same windows Stage 4 used (`selected_window_id`: all usable windows, for the
+window-mean readouts; `static_window_id`: the fixed subset behind the patient-mean readouts,
+`PatientInputs.z_static`), so pilot numbers describe the readouts that Stage 9 would test. Nothing here reads outcomes; results are aggregates only.
 """
 
 from __future__ import annotations
@@ -32,6 +33,12 @@ class PatientInputs:
     patient_id: str = ""  # internal only (joins Stage 6 covariates); never written to results
     noise: dict[str, float] | None = None  # Stage 6 nu_* covariates, if read
     benchmarks: dict[str, float] | None = None  # Stage 6 bm_* classical measures, if read
+    static_idx: np.ndarray | None = None  # rows of z behind the static (patient-mean) readouts
+
+    @property
+    def z_static(self) -> np.ndarray:
+        """Edge vectors of the static windows (Stage 4 static_window_id; all rows if absent)."""
+        return self.z if self.static_idx is None else self.z[self.static_idx]
 
 
 def pilot_inputs(
@@ -77,7 +84,15 @@ def pilot_inputs(
             patient_id=pid,
             noise=noise,
             benchmarks=benchmarks,
+            static_idx=_static_idx(topology),
         )
+
+
+def _static_idx(topology: dict[str, np.ndarray]) -> np.ndarray | None:
+    if "static_window_id" not in topology:
+        return None
+    at = {int(w): i for i, w in enumerate(topology["selected_window_id"])}
+    return np.array([at[int(w)] for w in topology["static_window_id"]], dtype=int)
 
 
 def wilson(k: int, n: int, z: float = 1.959964) -> tuple[float, float]:

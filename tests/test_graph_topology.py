@@ -192,9 +192,11 @@ def test_stage4_writes_topology_with_altband_and_noise(cfg_pilot, fast_topology)
             curve_key("landscape", h, "norm", v) for h in (0, 1) for v in ("", "excess")
         } <= keys
         assert curve_key("betti", 1, "norm", "excess_altband") in keys
-        assert int(npz["n_windows"]) == 8  # proposed analysis_minutes 8 at 60 s
-        sel = npz["selected_window_id"]
-        assert sel.size == 8 and sel.max() < 112  # only usable windows (ids 100-111)
+        # window mean: all 12 usable windows (ids 100-111); static: the fixed analysis_minutes 8
+        assert int(npz["n_windows"]) == 12
+        sel, static = npz["selected_window_id"], npz["static_window_id"]
+        assert sel.size == 12 and sel.max() < 112
+        assert static.size == 8 and set(static) <= set(sel)
         assert "noise_var_auc_excess_h1" in keys and "noise_var_mean_w_altband" in keys
         assert bool(npz["cand_has_surrogates"])
         assert np.isfinite(float(npz["cand_residperm_surr_static_auc"]))

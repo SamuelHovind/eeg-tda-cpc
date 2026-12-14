@@ -167,7 +167,7 @@ def test_stage7_end_to_end_on_the_pipeline_dataset(cfg_pilot, tmp_path, fast_top
     cal = rep["null_calibration"]["own_null_with_surrogates_as_data"]["noderes_win"][
         "false_positive_rate"
     ]
-    assert cal["n"] == 4 * 10  # 4 selected windows x every surrogate
+    assert cal["n"] == 5 * 10  # all 5 usable windows (window mean) x every surrogate
     text = (out / "pilot_report.json").read_text()
     assert "P1" not in text and "NaN" not in text  # no identifiers; NaN written as null
     assert rep["background_rule"]["available"] and rep["signal_above_noise"]["available"]

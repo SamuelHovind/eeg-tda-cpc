@@ -20,6 +20,8 @@ Columns built here:
                nu_edge_reliability and bm_amplitude) as restricted cubic splines (stats/splines.py,
                stats.spline_knots); a bm_ column's linear term is already a comparator, so only its
                non-linear terms are added. Knots from this subset's own values (no outcome used).
+  fixed        window-mean primary readout over the fixed analysis_minutes subset of windows
+               (Stage 4 static_window_id) instead of all usable windows: sensitivity analysis
   capped       the primary readout with the patient's edge-profile reliability capped at decision
                matching_reliability_target (topology/matching.py; one-sided noise matching, nobody
                excluded), for the Stage 9 sensitivity analysis; None if the target is not available
@@ -71,6 +73,7 @@ class AnalysisData:
     meta: dict[str, Any] = field(default_factory=dict)
     adjusters: pd.DataFrame = field(default_factory=pd.DataFrame)  # (n, a) spline terms for M0
     capped: np.ndarray | None = None  # (n,) reliability-capped primary readout
+    fixed: np.ndarray | None = None  # (n,) window-mean readout over the fixed analysis_minutes subset
 
     @property
     def n(self) -> int:
@@ -95,6 +98,7 @@ class AnalysisData:
             adjusters=self.adjusters.loc[m].reset_index(drop=True) if self.adjusters.shape[1]
             else pd.DataFrame(index=range(int(m.sum()))),
             capped=None if self.capped is None else self.capped[m],
+            fixed=None if self.fixed is None else self.fixed[m],
             key=self.key, meta=dict(self.meta))  # fmt: skip
 
     def with_readout(self, values: np.ndarray, key: str) -> AnalysisData:
@@ -239,10 +243,19 @@ def load_analysis_data(cfg: Config, subset: str) -> AnalysisData:
             sib = {r: float(t[f"{prefix}_{r}"]) for r in READOUTS if r != readout_name}
             curve = np.asarray(t[f"{prefix}_excess"], dtype=float)
             selected = np.asarray(t["selected_window_id"], dtype=np.int64)
+            static_ids = (np.asarray(t["static_window_id"], dtype=np.int64)
+                          if "static_window_id" in t.files else selected)  # fmt: skip
+            fixed = math.nan  # window-mean over the fixed (static) subset: sensitivity analysis
+            per_win = f"{prefix}_{readout_name}_windows"
+            if agg == "win" and per_win in t.files:
+                at = {int(w): i for i, w in enumerate(selected)}
+                pw = np.asarray(t[per_win], dtype=float)
+                fixed = float(np.mean([pw[at[int(w)]] for w in static_ids if int(w) in at]))
         with np.load(paths.connectivity(pid)) as c:
             wid = np.asarray(c["window_id"], dtype=np.int64)
             pos = {int(w): i for i, w in enumerate(wid)}
-            sel = [pos[int(w)] for w in selected]
+            # the windows behind the key: all selected (window mean) or the fixed subset (static)
+            sel = [pos[int(w)] for w in (static_ids if agg == "static" else selected)]
             z = np.asarray(c[f"z_{band}"], dtype=float)[sel]
             capped = math.nan
             if matching is not None and f"z_{band}_halves" in c.files:
@@ -257,7 +270,8 @@ def load_analysis_data(cfg: Config, subset: str) -> AnalysisData:
         vectors = [z.mean(axis=0)] if agg == "static" else list(z)
         cq = clique_summary([ranking_input(v, ranking, distance) for v in vectors])
         bm = pd.read_parquet(bf).iloc[0]
-        row = {"pid": pid, "readout": val, "capped": capped, **dict(zip(CLIQUE_COLUMNS, cq))}
+        row = {"pid": pid, "readout": val, "capped": capped, "fixed": fixed,
+               **dict(zip(CLIQUE_COLUMNS, cq))}
         row.update({str(k): float(bm[k]) for k in bm.index if str(k).startswith(("bm_", "nu_"))})
         rows.append(row)
         curves.append(curve)
@@ -324,5 +338,6 @@ def load_analysis_data(cfg: Config, subset: str) -> AnalysisData:
         strata=make_strata(strata_src, cfg.stats.min_stratum_size),
         curves=np.array(curves), grid=make_grid(dec["landscape_grid"]), variability=var,
         key=key, meta=meta, adjusters=adj,
-        capped=None if matching is None else table["capped"].to_numpy(dtype=float))  # fmt: skip
+        capped=None if matching is None else table["capped"].to_numpy(dtype=float),
+        fixed=table["fixed"].to_numpy(dtype=float) if agg == "win" else None)  # fmt: skip
     return data.select(ok)

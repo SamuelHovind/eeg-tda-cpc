@@ -174,7 +174,11 @@ analysis_minutes:
     with fewer are excluded and counted). 8 = the 10-minute group (about 515 patients with >= 10
     recorded minutes on days 1-2), 16 = the 20-minute group (about half of them). Chosen
     outcome-blind in the pilot from split-half reliability and the number of patients kept; the
-    other group is a sensitivity analysis.
+    other group is a sensitivity analysis. Since 2026-12-14 (user decision) it is the inclusion
+    minimum and the fixed subset for the patient-mean (static) readouts and Stage 5 only: the
+    window-mean readouts and the Stage 6 measures use all usable windows on days 1-2, up to
+    topology.max_windows (60); a Stage 9 sensitivity analysis repeats the window mean on the fixed
+    subset.
   options: [8, 16]
   proposed: 8
 
@@ -245,9 +249,11 @@ topology_aggregation:
   stage: 9
   description: >
     How the patient's selected windows are combined for the primary readout: window_mean = mean
-    of the per-window readouts; patient_mean = readout of the patient-mean edge vector (about
-    sqrt(n_windows) less estimation noise, loses within-patient variability, which Stage 5
-    covers). Both are stored (cand_*_win_*, cand_*_static_*). Placeholder until the pilot.
+    of the per-window readouts over all usable windows (more windows only reduce its noise, since
+    every window has the same K); patient_mean = readout of the patient-mean edge vector of the
+    fixed analysis_minutes subset (about sqrt(n_windows) less estimation noise; its value changes
+    with the number of windows, hence the fixed subset; loses within-patient variability, which
+    Stage 5 covers). Both are stored (cand_*_win_*, cand_*_static_*). Placeholder until the pilot.
   options: [window_mean, patient_mean]
   proposed: window_mean
 

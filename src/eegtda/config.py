@@ -115,6 +115,11 @@ class TopologyCfg:
     rank_null_orders: int  # random edge orders for the v2 rank-filtration null (computed once)
     perm_null_orders: int  # shuffles per edge vector for the residual_perm (own) null
     static_surrogate_draws: int  # patient-mean surrogate draws for the static surrogate null
+    # window-mean readouts use all usable windows (2026-12-14), at most max_windows (seeded random
+    # subset beyond it; None = no cap); the patient-mean (static) readouts keep the fixed
+    # analysis_minutes subset
+    max_windows: int | None = 60
+    surrogate_null_vectors: int = 400  # pooled surrogate vectors for the window-mean surrogate null
 
 
 @dataclass(frozen=True)

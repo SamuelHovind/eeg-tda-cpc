@@ -81,7 +81,8 @@ def surrogate_nulls(inp: PatientInputs, tag: str, grid, n_levels: int, n_vectors
     w = surr.shape[0]
     pooled = surr.reshape(-1, surr.shape[2])
     pooled = pooled[rng.choice(pooled.shape[0], min(n_vectors, pooled.shape[0]), replace=False)]
-    static = surr[np.arange(w)[None, :], rng.integers(surr.shape[1], size=(n_vectors, w))].mean(axis=1)
+    si = np.arange(w) if inp.static_idx is None else inp.static_idx
+    static = surr[si[None, :], rng.integers(surr.shape[1], size=(n_vectors, si.size))].mean(axis=1)
 
     def build(vs: np.ndarray) -> RankNull:
         return null_from_ranked([ranking_input(v, ranking, distance) for v in vs], grid, n_levels,
@@ -123,7 +124,7 @@ def planted_report(cfg: Config, inputs) -> dict:  # noqa: ANN001 (iterable of Pa
                 assert sn is not None
                 return h1_readouts(ranking_input(v, ranking, distance), grid, sn[agg])
 
-            zbar = inp.z.mean(axis=0)
+            zbar = inp.z_static.mean(axis=0)
             base_static = _readouts(zbar, tag, grid, n_levels, nulls, n_perm, rng)
             base_static_s = surr_readouts(zbar, "static") if sn else None
             for k in strengths:
@@ -136,8 +137,9 @@ def planted_report(cfg: Config, inputs) -> dict:  # noqa: ANN001 (iterable of Pa
                     if sn:
                         _record(rec, (tag, "surr", "win", k), surr_readouts(v, "win"),
                                 surr_readouts(inp.z[wi], "win"))  # fmt: skip
-                zz = inp.z.copy()
-                zz[:, ring_edges(rng)] += k * sd[:, None]
+                si = np.arange(w) if inp.static_idx is None else inp.static_idx
+                zz = inp.z[si].copy()
+                zz[:, ring_edges(rng)] += k * sd[si][:, None]
                 _record(rec, (tag, "own", "static", k),
                         _readouts(zz.mean(axis=0), tag, grid, n_levels, nulls, n_perm, rng),
                         base_static)  # fmt: skip

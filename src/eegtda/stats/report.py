@@ -15,7 +15,8 @@ through the masked export. Order of the analysis:
   secondary    the candidate's two other readouts, Stage 5 variability (exploratory)
   sensitivity  each changes one thing and repeats the primary and incremental analyses (no tests
                of significance are claimed); a binary contrast runs only if both groups have at
-               least stats.min_group_n_contrast patients. Signal quality (2026-12-14): the readout
+               least stats.min_group_n_contrast patients. The window-mean readout over the fixed
+               analysis_minutes subset instead of all usable windows. Signal quality (2026-12-14): the readout
                with reliability capped at decision matching_reliability_target (one-sided noise
                matching, nobody excluded), and permutation strata crossed with reliability tertiles
   descriptive  signal_quality: readout and outcome-group composition per quintile of edge-profile
@@ -220,6 +221,13 @@ def sensitivities(cfg: Config, data: AnalysisData, population: str, scheme: str,
         if isinstance(data.meta.get("matching"), dict) else None  # fmt: skip
     label = (f"Reliability capped at {target:.2f} (noise added above it; nobody excluded)"
              if target is not None else "Reliability capped (noise matching)")  # fmt: skip
+    if main.fixed is not None:
+        minutes = cfg.decisions.get("analysis_minutes")
+        d8 = main.with_readout(main.fixed, main.key)
+        rows.append(_row(f"Window mean over the fixed {minutes} minutes (not all windows)",
+                         run_pair(cfg, d8, scheme, reduction, rng) if d8.n else None,
+                         "" if d8.n else "not available: rerun Stage 4 with this version"))  # fmt: skip
+
     dc = None if main.capped is None else main.with_readout(main.capped, main.key)
     counts = _counts(*outcome(dc, scheme)[1:]) if dc is not None and dc.n else {}
     if dc is None:

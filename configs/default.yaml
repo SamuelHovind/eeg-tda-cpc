@@ -96,6 +96,10 @@ topology:
   rank_null_orders: 2000                # v2: random edge orders for the rank-filtration null
   perm_null_orders: 100                 # shuffles per edge vector, residual_perm null (per window)
   static_surrogate_draws: 200           # patient-mean surrogates for the static surrogate null
+  max_windows: 60                       # window-mean readouts use all usable windows up to this many
+                                        # (seeded random subset beyond it; null = no cap); the
+                                        # patient-mean readouts keep the fixed analysis_minutes subset
+  surrogate_null_vectors: 400           # pooled surrogate vectors for the window-mean surrogate null
 
 pilot_tests:                 # Stage 7, outcome-blind (docs/pipeline.md "Stage 7")
   # null calibration: each surrogate in turn is treated as data (it has the recording's noise but

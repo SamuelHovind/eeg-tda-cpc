@@ -101,7 +101,7 @@ def stage8_inputs(cfg: Config, inputs: list[PatientInputs]) -> dict:
     for tag, (ranking, distance) in CANDIDATE_RANKINGS.items():
         for agg in AGGREGATIONS:
             cq = np.array([clique_summary([ranking_input(v, ranking, distance) for v in
-                                           ([p.z.mean(axis=0)] if agg == "static" else list(p.z))])
+                                           ([p.z_static.mean(axis=0)] if agg == "static" else list(p.z))])
                            for p in usable])  # fmt: skip
             block = np.hstack([cq, base])
             ok = np.isfinite(block).all(axis=1)

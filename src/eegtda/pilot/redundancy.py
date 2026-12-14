@@ -161,7 +161,8 @@ def redundancy_report(inputs, reliability: dict) -> dict:  # noqa: ANN001 (itera
             np.mean([clique_features(ranking_input(w, ranking, distance)) for w in p.z], axis=0)
             for p in pats
         ]
-        static = [clique_features(ranking_input(p.z.mean(axis=0), ranking, distance)) for p in pats]
+        static = [clique_features(ranking_input(p.z_static.mean(axis=0), ranking, distance))
+                  for p in pats]  # fmt: skip
         clique[(tag, "win")] = np.array(win).reshape(len(pats), -1)
         clique[(tag, "static")] = np.array(static).reshape(len(pats), -1)
     rel = reliability.get("candidates", {})

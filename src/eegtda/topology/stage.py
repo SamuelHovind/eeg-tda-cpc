@@ -14,13 +14,21 @@ edge vectors for the surrogate null; `run` refuses a Stage 3 file without it (re
 
 Output (`Paths.topology(pid)`, .npz): curves `{betti|landscape}_h{0|1}_{norm|raw}[_variant]`
 (variants: excess, static, static_excess, and `_altband` versions), `scalar_*`, `window_*`,
-`noise_var_*` (with halves), `n_windows`, `selected_window_id`, `edge_ranking`,
-`residual_terms`. These use decisions `edge_ranking` and `residual_terms` (rank filtration and its
+`noise_var_*` (with halves), `n_windows`, `selected_window_id`, `static_window_id`,
+`edge_ranking`, `residual_terms`.
+
+Windows (2026-12-14): `selected_window_id` = all usable windows of the band (up to
+topology.max_windows: beyond it, the fixed subset plus a seeded random choice of the rest), used for
+every per-window and window-mean readout; `static_window_id` = the fixed seeded subset of
+analysis_minutes x 60 / window_length_s windows (as before), used for the patient-mean (static)
+candidates, so every patient's mean vector carries the same estimation noise. Stage 6 measures the
+classical comparators on `selected_window_id`. These use decisions `edge_ranking` and `residual_terms` (rank filtration and its
 null; residual_perm builds each window's own shuffle null). Plus, for the primary band, every
 candidate ranking x null x aggregation x readout (`cand_*`, topology/candidates.py), so the pilot
 can compare them without rerunning; Stage 9 takes its primary readout from them. A patient with fewer than
 analysis_minutes x 60 / window_length_s usable windows in the primary band gets no topology file, only
-`<file>.excluded.json` with counts; Stage 9 then counts it as "without topology".
+`<file>.excluded.json` with counts; Stage 9 then counts it as "without topology" (analysis_minutes is
+therefore also the inclusion minimum).
 """
 
 from __future__ import annotations
@@ -108,6 +116,18 @@ def settings(cfg: Config) -> dict:
     }
 
 
+def all_windows(avail: np.ndarray, fixed: np.ndarray, cap: int | None,
+                rng: np.random.Generator) -> np.ndarray:  # fmt: skip
+    """Sorted window indices for the window-mean readouts: every available window, or with more
+    than `cap` the fixed subset plus a random choice of the others up to `cap`."""
+    avail = np.asarray(avail, dtype=int)
+    if cap is None or avail.size <= int(cap):
+        return avail
+    rest = np.setdiff1d(avail, fixed)
+    extra = rng.choice(rest, size=max(int(cap) - fixed.size, 0), replace=False)
+    return np.sort(np.concatenate([fixed, extra]))
+
+
 def topology_for_patient(
     cfg: Config, patient_id: str, conn: dict[str, np.ndarray]
 ) -> dict[str, np.ndarray] | dict:
@@ -133,7 +153,9 @@ def topology_for_patient(
                 return {"excluded": {"usable_windows": int(avail.size), "required": s["n_windows"]}}
             log.info("Stage 4 %s: secondary band %s has too few windows; skipped", patient_id, band)
             continue
-        idx = avail[pick]
+        fixed = avail[pick]
+        idx = all_windows(avail, fixed, cfg.topology.max_windows, rng)
+        static_pos = np.searchsorted(idx, fixed)
         halves = conn.get(f"z_{band}_halves")
         n = int(round((1 + np.sqrt(1 + 8 * z.shape[1])) / 2))
         half_sel = None if halves is None else np.asarray(halves, dtype=float)[idx]
@@ -152,10 +174,13 @@ def topology_for_patient(
                     halves=half_sel,
                     surrogates=None if surr is None else np.asarray(surr, dtype=float)[idx],
                     n_static_draws=cfg.topology.static_surrogate_draws,
+                    static_index=static_pos,
+                    max_pooled=cfg.topology.surrogate_null_vectors,
                 )
             )  # fmt: skip
-        wid = np.asarray(conn.get("window_id", np.arange(len(z))))[idx]
-        res["selected_window_id"] = wid
+        wids = np.asarray(conn.get("window_id", np.arange(len(z))))
+        res["selected_window_id"] = wids[idx]
+        res["static_window_id"] = wids[fixed]
         suffix = "" if band == s["band"] else "_altband"
         out.update({k + suffix: v for k, v in res.items()})
     out["edge_ranking"] = np.array(s["edge_ranking"])

@@ -487,3 +487,17 @@ blocks in a 60 s window). In simulation (2026-12-14, a known coupling graph) thi
 readout's distance from the surrogate null in null SDs was 1.37 with shared 12-sub-epoch blocks vs
 1.62 with the old per-pair 4-sub-epoch blocks at high signal quality, and equal at low. Rerun Stages 3-7
 on the test data with this version (Stage 3 output changed: halves and surrogates).
+
+### All usable windows for the window-mean readout (2026-12-14, user decision)
+
+Stage 4 now writes `selected_window_id` = every usable primary-band window on days 1-2 (up to
+`topology.max_windows`, 60: beyond it the fixed subset plus a seeded random choice of the rest) and
+`static_window_id` = the fixed seeded subset of `analysis_minutes` windows, chosen exactly as before.
+Window-mean candidates (`cand_*_win_*`, their per-window values and excess curves) use all selected
+windows; patient-mean candidates (`cand_*_static_*`) use the fixed subset, because averaging more
+windows changes that readout itself, not only its noise. The window-mean surrogate null pools at most
+`topology.surrogate_null_vectors` (400) surrogate vectors. Stage 6 (bm_, nu_) is measured on all
+selected windows, so the comparators match the primary readout; Stage 5 is unchanged (fixed count).
+`analysis_minutes` stays the inclusion minimum. Stage 9 adds the sensitivity analysis "Window mean
+over the fixed N minutes", and its clique counts and reliability-capped readout use the windows of
+the primary key. The pilot uses `PatientInputs.z_static` for every patient-mean computation.
