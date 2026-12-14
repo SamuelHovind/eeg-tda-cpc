@@ -146,8 +146,11 @@ every clean one, at least K; `fixed_k` uses exactly K, a seeded random subset), 
 
 - **dwPLI^2** from their tapered FFTs (`dwpli.subepoch_spectra` + `dwpli_from_spectra`), the
   171-edge vector of the window;
-- **split halves** from the odd and the even used sub-epochs (for Stage 4's noise estimate; with
-  50 % overlap the halves share some samples, so the noise estimate is slightly low);
+- **split halves** from the first and the second half of the used sub-epochs in time, sharing no
+  samples (`dwpli.split_halves`; since 2026-12-14, before that odd/even, whose noise correlates for
+  rhythmic signals under 50 % overlap). Used for reliability and noise estimates downstream; the
+  (h1 - h2)^2 / 4 noise estimate is approximate (too large for weak edges, too small for topology
+  readouts: project note on the independent critique);
 - **surrogate null**, primary band and 60 s windows only (`connectivity.n_surrogates`, 10): each
   channel's sub-epoch sequence is circularly shifted by its own offset, slots spread so every
   channel pair is at least 2 sub-epochs apart (no shared samples at 50 % overlap); the 95th
@@ -176,7 +179,10 @@ Built: the nuisance covariates
   duration as fallback);
 - `nu_frac_unusable`: share of the 60 s windows not usable in the primary band;
 - `nu_edge_noise_sd`: estimation noise of one edge in one selected window, from the Stage 3 split
-  halves, sqrt(mean (half1 - half2)^2 / 4) (slightly low: the halves share samples);
+  halves, sqrt(mean (half1 - half2)^2 / 4) (approximate; moves little with signal quality);
+- `nu_edge_reliability` (2026-12-14): edge-profile reliability of the patient-mean edge vector,
+  Spearman-Brown corrected correlation over the 171 edges between the two halves' means
+  (`topology/matching.py`); tracks signal quality and how structured the coupling is;
 - `nu_day`: mean days since arrest of the selected windows.
 
 Built: graph comparators (`benchmarks/graph_measures.py`, numpy only), primary band, mean over the
@@ -379,6 +385,7 @@ named in the subtitle, never drawn as zero; a plot whose data are absent is list
 | excess_curve_by_group | plot_data | group mean curves with bands; trend per density with simultaneous band, significant densities shaded |
 | roc_calibration | plot_data | out-of-fold ROC and calibration of M0 (covariates + classical + clique counts) vs M1 (+ topology) |
 | forest | plot_data | primary effect and AUROC gain with CI for the primary and every sensitivity analysis |
+| signal_quality | plot_data | readout mean per quintile of edge-profile reliability and of amplitude, with each quintile's outcome-group mix (2026-12-14) |
 
 `stats/plot_data.py` is the contract Stage 9 v2 must write (`results/stats/{discovery|confirmation}/
 plot_data.json`, aggregates, masked like the pilot export); `problems()` lists shape errors.
@@ -408,7 +415,8 @@ and Stage 6, and write `results/stats/<subset>/results.json` and `plot_data.json
 | Family | decision `aim2_mode`: confirmatory = Holm over the two p-values; descriptive = the same numbers, exploratory, no claim (proposed by Stage 7 from the verdict) | stats/report.py |
 | Curve | trend per edge density of the excess Betti-1 curve, max-t family-wise threshold, simultaneous band; group mean curves with bootstrap bands | stats/association.py |
 | Secondary | the candidate's other two readouts; Stage 5 variability (exploratory) | stats/report.py |
-| Sensitivities | other population; CPC 1-2 vs 4-5 and 1-2 vs 3 only if both groups have >= `stats.min_group_n_contrast` (30); sedation proxy nu_beta_rel (13-30 Hz relative power, Stage 3/6) as covariate; day 1 and day 2 patients; `stats.alternative_runs` (e.g. a Laplacian-reference or 16-minute Stages 1-4 run); non-neurological CPC 5 listed as not available | stats/report.py |
+| Sensitivities | other population; CPC 1-2 vs 4-5 and 1-2 vs 3 only if both groups have >= `stats.min_group_n_contrast` (30); sedation proxy nu_beta_rel (13-30 Hz relative power, Stage 3/6) as covariate; day 1 and day 2 patients; reliability capped at decision `matching_reliability_target` (noise added to patients above it, nobody excluded; topology/matching.py); permutation strata x reliability tertiles; `stats.alternative_runs` (e.g. a Laplacian-reference or 16-minute Stages 1-4 run); non-neurological CPC 5 listed as not available | stats/report.py |
+| Signal quality (2026-12-14) | M0 of the incremental model also holds `stats.snr_adjusters` (nu_edge_reliability, bm_amplitude) as restricted cubic splines (`stats.spline_knots` 4; bm_amplitude's linear term is already a comparator); `signal_quality`: readout and group mix per quintile of each; `population_loss`: patients inside and outside the population and the selected windows' suppression share, per group | stats/data.py, stats/splines.py, stats/report.py |
 
 The proportional-odds model is our own (numpy/scipy), checked against statsmodels to 1e-3, because
 the permutation LR and the cross-validation refit it hundreds of times. Known answers
@@ -460,3 +468,22 @@ Measured on synthetic specifications (250 patients, reliability 0.5): null 3-4 %
 simulated cohort (defaults: about 10 minutes with --jobs 4). Removed: the v1 cloud tools
 (validation/gaussian_null, simulation, surrogates and their test).
 
+## Changes after the independent critique (2026-12-14)
+
+Decisions and simulation evidence: project note `eeg-tda-cpc_critique_response_2026-12-04.md`.
+
+| Change | Where |
+|---|---|
+| Split halves are the first and second half of the used sub-epochs (no shared samples), not odd/even | connectivity/dwpli.py `split_halves`, connectivity/stage.py |
+| Surrogates: per-pair signs for the edge-level QC threshold; one shared sign per block for all pairs (block time reversal) for the stored surrogate edge vectors, i.e. the surrogate topology null; blocks of `connectivity.surrogate_block_s` (12 s = 12 sub-epochs at 2 s / 50 %); `n_surrogates` 40 | connectivity/surrogate_null.py |
+| Decision `topology_null` proposed `surrogate`; pilot rule `calibration.primary_null: surrogate` (own-null candidates are not chosen; the surrogate null needs only the lower-tail check); the planted-ring test also runs against the surrogate null | configs/decisions.yaml, configs/pilot_rules.yaml (version 2), pilot/decide.py, pilot/planted.py |
+| `nu_edge_reliability` (Stage 6) and the pilot's `signal_quality` report (reliability quantiles; each candidate's Spearman with reliability and amplitude); decision `matching_reliability_target` proposed from the pilot's 25th percentile among non-suppressed patients | benchmarks/patient_level.py, pilot/reliability.py, pilot/decide.py |
+| Stage 9: spline adjusters in M0, reliability-capped and reliability-stratified sensitivities, signal-quality and population-loss summaries, `signal_quality` plot | stats/ |
+| Rank-filtration ties broken by a fixed pseudo-random edge order, not edge index | topology/graph_topology.py |
+| The dwPLI docstring no longer claims the estimator is unbiased under the null at 50 % overlap | connectivity/dwpli.py |
+
+The shared-sign surrogates keep about 1 / (number of blocks) of a strong coupling (about 1/5 with 12 s
+blocks in a 60 s window). In simulation (2026-12-14, a known coupling graph) this cost little: the data
+readout's distance from the surrogate null in null SDs was 1.37 with shared 12-sub-epoch blocks vs
+1.62 with the old per-pair 4-sub-epoch blocks at high signal quality, and equal at low. Rerun Stages 3-7
+on the test data with this version (Stage 3 output changed: halves and surrogates).

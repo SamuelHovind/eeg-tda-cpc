@@ -12,6 +12,8 @@ proposed_locks.yaml and decide_trace.json; locking stays a separate, explicit
   signal_vs_surrogates tests 1-2, chance reference    pilot/measurability.py
   geometry             test 4, decision residual_terms   pilot/measurability.py
   reliability          test 7                         pilot/reliability.py
+  signal_quality       readouts vs edge-profile reliability and amplitude; decision
+                       matching_reliability_target   pilot/reliability.py
   redundancy           tests 8/8b (classical, clique counts, regional)  pilot/redundancy.py
   loop_presence        test 9 (data side)             pilot/reliability.py
   null_calibration     test 10, decision topology_null   pilot/null_calibration.py
@@ -48,7 +50,7 @@ from eegtda.pilot.measurability import (
 from eegtda.pilot.null_calibration import calibration_report
 from eegtda.pilot.planted import planted_report
 from eegtda.pilot.redundancy import redundancy_report
-from eegtda.pilot.reliability import candidate_reliability, loop_presence
+from eegtda.pilot.reliability import candidate_reliability, loop_presence, signal_quality
 from eegtda.pilot.stage8_inputs import stage8_inputs
 from eegtda.utils.logging import get_logger
 from eegtda.utils.outcome_guard import outcome_blind
@@ -81,6 +83,7 @@ def pilot_report(cfg: Config, patient_ids: list[str]) -> dict:
         reports["signal_vs_surrogates"] = signal_vs_surrogates(inputs)
         reports["geometry"] = geometry(inputs)
         reports["reliability"] = candidate_reliability(inputs)
+        reports["signal_quality"] = signal_quality(inputs, float(cfg.stats.suppression_max))
         reports["redundancy"] = redundancy_report(inputs, reports["reliability"])
         reports["loop_presence"] = loop_presence(inputs)
         reports["null_calibration"] = calibration_report(cfg, inputs)

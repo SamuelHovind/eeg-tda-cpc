@@ -4,15 +4,21 @@
 reliability (test 7). Two independent halves of each patient's data give two values of every
 candidate (topology/candidates.py keys cand_{ranking}_{null}_{agg}_{readout}):
     win     mean over the odd vs the even selected windows
-    static  the readout of the odd- vs the even-sub-epoch patient-mean matrix (Stage 4 _h1/_h2)
+    static  the readout of the first- vs the second-half sub-epoch patient-mean matrix (Stage 4
+            _h1/_h2; Stage 3 halves share no samples since 2026-12-14)
 Across patients r = corr(half A, half B); Spearman-Brown 2r / (1 + r) is the reliability of the
 full-data readout (95 % CI from Fisher's z). Split-half reliability alone passes pure noise
 whose level differs between patients (the noise level is itself reliable), so the same is
-computed after regressing both halves on the patient's estimation noise, recorded minutes and
-the skewness of the edge residuals (Stage 6 nu_edge_noise_sd, log nu_recorded_min; mean over
-windows of the skewness of the electrode-fit residuals): what is left is reliable and not just
-noise. Skewness is there because residual_perm builds its null from each vector's own values, so
+computed after regressing both halves on the patient's estimation noise, edge-profile
+reliability, recorded minutes and the skewness of the edge residuals (Stage 6 nu_edge_noise_sd,
+nu_edge_reliability, log nu_recorded_min; mean over windows of the skewness of the electrode-fit
+residuals): what is left is reliable and not just noise or signal quality. Skewness is there because residual_perm builds its null from each vector's own values, so
 its readouts could track the shape of the edge distribution rather than topology.
+
+signal_quality (2026-12-14). Distribution of nu_edge_reliability (all pilot patients and the
+non-suppressed ones; pilot/decide.py proposes decision matching_reliability_target from it) and,
+per candidate, the Spearman correlation of the patient readout with nu_edge_reliability and with
+bm_amplitude: how much a readout follows signal quality, before any outcome is seen.
 
 loop_presence (test 9, data side). Share of windows (win) and of patients (static) with at least
 one H1 bar above the null's 95th percentile of the longest bar. pilot/decide.py compares it with
@@ -86,15 +92,18 @@ def candidate_reliability(inputs) -> dict:  # noqa: ANN001 (iterable of PatientI
         [
             [
                 p.noise.get("nu_edge_noise_sd", np.nan),
+                p.noise.get("nu_edge_reliability", np.nan),
                 np.log(max(p.noise.get("nu_recorded_min", np.nan), 1e-9)),
                 residual_skewness(p),
             ]
             if p.noise
-            else [np.nan, np.nan, np.nan]
+            else [np.nan, np.nan, np.nan, np.nan]
             for p in pats
         ],
         dtype=float,
-    ).reshape(len(pats), 3)
+    ).reshape(len(pats), 4)
+    if len(pats) and not np.isfinite(cov[:, 1]).any():  # Stage 6 from before nu_edge_reliability
+        cov = np.delete(cov, 1, axis=1)
     out: dict = {"n_patients": len(pats), "candidates": {}}
     for tag in CANDIDATE_RANKINGS:
         for null in NULLS:
@@ -125,6 +134,47 @@ def candidate_reliability(inputs) -> dict:  # noqa: ANN001 (iterable of PatientI
                         "between_patient_sd": float(np.std((a + b) / 2, ddof=1))
                         if a.size > 1
                         else math.nan,
+                    }
+    return out
+
+
+def _spearman(a: np.ndarray, b: np.ndarray) -> float:
+    ok = np.isfinite(a) & np.isfinite(b)
+    if ok.sum() < 5:
+        return math.nan
+    ra = np.argsort(np.argsort(a[ok])).astype(float)
+    rb = np.argsort(np.argsort(b[ok])).astype(float)
+    return _corr(ra, rb)
+
+
+def signal_quality(inputs, suppression_max: float = 0.5) -> dict:  # noqa: ANN001
+    """nu_edge_reliability distribution, and each candidate's Spearman correlation with
+    nu_edge_reliability and bm_amplitude (outcome-blind, aggregates only)."""
+    pats = list(inputs)
+    rel = np.array([(p.noise or {}).get("nu_edge_reliability", np.nan) for p in pats], dtype=float)
+    amp = np.array([(p.benchmarks or {}).get("bm_amplitude", np.nan) for p in pats], dtype=float)
+    sup = np.array([(p.benchmarks or {}).get("bm_suppression", np.nan) for p in pats], dtype=float)
+    non_supp = np.isfinite(sup) & (sup < suppression_max)
+
+    def dist(v: np.ndarray) -> dict:
+        v = v[np.isfinite(v)]
+        if v.size == 0:
+            return {"n": 0}
+        q = np.quantile(v, [0.05, 0.10, 0.25, 0.50, 0.75, 0.90])
+        return {"n": int(v.size), **dict(zip(("q05", "q10", "q25", "q50", "q75", "q90"), q.tolist()))}
+
+    out: dict = {"n_patients": len(pats), "edge_reliability": dist(rel),
+                 "edge_reliability_non_suppressed": dist(rel[non_supp]), "candidates": {}}  # fmt: skip
+    for tag in CANDIDATE_RANKINGS:
+        for null in NULLS:
+            for agg in AGGREGATIONS:
+                for readout in READOUTS:
+                    key = f"cand_{tag}_{null}_{agg}_{readout}"
+                    v = np.array([float(p.topology[key]) if key in p.topology else np.nan
+                                  for p in pats], dtype=float)  # fmt: skip
+                    out["candidates"][key] = {
+                        "spearman_reliability": _spearman(v, rel),
+                        "spearman_amplitude": _spearman(v, amp),
                     }
     return out
 

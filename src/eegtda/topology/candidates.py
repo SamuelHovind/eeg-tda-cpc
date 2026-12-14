@@ -17,7 +17,7 @@ Keys (all numpy arrays; NaN where a null is unavailable, e.g. Stage 3 run withou
   cand_{ranking}_{null}_{agg}_{readout}         patient value (0-d)
   cand_{ranking}_{null}_{agg}_excess            excess Betti-1 curve (G,)
   cand_{ranking}_{null}_win_{readout}_windows   per-window values (n_windows,), for reliability
-  cand_{ranking}_{null}_static_{readout}_h1/_h2 static readout of the odd / even half-sub-epoch
+  cand_{ranking}_{null}_static_{readout}_h1/_h2 static readout of the first / second half-sub-epoch
                                                 means, for split-half reliability
   cand_has_surrogates                           0-d bool
 

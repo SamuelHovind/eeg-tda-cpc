@@ -16,6 +16,14 @@ Columns built here:
                Betti-1 area is largely fixed by these counts (Euler-Poincare), so a readout only
                counts as new if it adds to them.
   group        CPC 1-2 / 3 / 4-5 -> 0 / 1 / 2
+  adjusters    signal-quality terms for the incremental model's M0 (stats.snr_adjusters, default
+               nu_edge_reliability and bm_amplitude) as restricted cubic splines (stats/splines.py,
+               stats.spline_knots); a bm_ column's linear term is already a comparator, so only its
+               non-linear terms are added. Knots from this subset's own values (no outcome used).
+  capped       the primary readout with the patient's edge-profile reliability capped at decision
+               matching_reliability_target (topology/matching.py; one-sided noise matching, nobody
+               excluded), for the Stage 9 sensitivity analysis; None if the target is not available
+               or stats.matching_draws is 0
 
 Patients without a CPC, a Stage 4 readout, a Stage 6 row, or with a non-finite readout, covariate
 or comparator are dropped and counted (`meta`); nothing is dropped silently. No identifier leaves
@@ -24,6 +32,7 @@ this module except inside `AnalysisData.ids`, which is never written to results.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -34,7 +43,10 @@ import pandas as pd
 from eegtda.config import Config
 from eegtda.paths import Paths
 from eegtda.stats.outcome import _MAPS
+from eegtda.stats.splines import rcs_basis, rcs_knots
 from eegtda.topology.candidates import CANDIDATE_RANKINGS, READOUTS, candidate_tag, primary_key
+from eegtda.topology.matching import capped_readout
+from eegtda.utils.seeds import make_rng
 
 GROUP_OF_CPC = _MAPS["grouped_3"]
 GROUP_NAMES = ("CPC 1-2", "CPC 3", "CPC 4-5")
@@ -57,6 +69,8 @@ class AnalysisData:
     variability: pd.DataFrame | None  # (n, k) Stage 5 sd_ readouts, if every patient has them
     key: str = ""
     meta: dict[str, Any] = field(default_factory=dict)
+    adjusters: pd.DataFrame = field(default_factory=pd.DataFrame)  # (n, a) spline terms for M0
+    capped: np.ndarray | None = None  # (n,) reliability-capped primary readout
 
     @property
     def n(self) -> int:
@@ -78,6 +92,9 @@ class AnalysisData:
             grid=self.grid,
             variability=None if self.variability is None
             else self.variability.loc[m].reset_index(drop=True),
+            adjusters=self.adjusters.loc[m].reset_index(drop=True) if self.adjusters.shape[1]
+            else pd.DataFrame(index=range(int(m.sum()))),
+            capped=None if self.capped is None else self.capped[m],
             key=self.key, meta=dict(self.meta))  # fmt: skip
 
     def with_readout(self, values: np.ndarray, key: str) -> AnalysisData:
@@ -137,6 +154,49 @@ def readouts_from(cfg: Config, ids: list[str], topology_dir: Path | None) -> np.
     return out
 
 
+def _matching_setup(cfg: Config, meta: dict[str, Any]) -> dict[str, Any] | None:
+    """Settings of the reliability-capped readout, or None (recorded in meta) if it is off."""
+    from eegtda.decisions import DecisionNotLocked
+    from eegtda.topology.candidates import fixed_nulls
+    from eegtda.topology.stage import settings
+
+    if int(cfg.stats.matching_draws) <= 0:
+        meta["matching"] = "off (stats.matching_draws = 0)"
+        return None
+    try:
+        target = float(cfg.decisions.get("matching_reliability_target"))
+    except (KeyError, DecisionNotLocked):
+        meta["matching"] = "off (decision matching_reliability_target not available)"
+        return None
+    s = settings(cfg)
+    grid, n_levels = np.asarray(s["grid"], dtype=float), int(s["n_levels"])
+    n = 19
+    meta["matching"] = {"target_reliability": target, "draws": int(cfg.stats.matching_draws)}
+    return {"target": target, "grid": grid, "n_levels": n_levels,
+            "nulls": fixed_nulls(n, grid, n_levels, cfg.topology.rank_null_orders, cfg.project.seed),
+            "draws": int(cfg.stats.matching_draws), "n_perm": int(cfg.stats.matching_perm_orders),
+            "null_vectors": int(cfg.stats.matching_null_vectors)}  # fmt: skip
+
+
+def _adjusters(cfg: Config, table: pd.DataFrame, in_model: set[str],
+               meta: dict[str, Any]) -> pd.DataFrame:  # fmt: skip
+    """Restricted cubic spline terms of stats.snr_adjusters (linear term left out for a column
+    that is already a covariate or comparator)."""
+    out = pd.DataFrame(index=range(len(table)))
+    for c in list(cfg.stats.snr_adjusters or []):
+        if c not in table.columns:
+            meta.setdefault("adjusters_missing", []).append(c)
+            continue
+        x = table[c].to_numpy(dtype=float)
+        knots = rcs_knots(x, int(cfg.stats.spline_knots))
+        linear = c not in in_model
+        basis = rcs_basis(x, knots, include_linear=linear)
+        for j in range(basis.shape[1]):  # rcs0 = the linear term, rcs1.. the non-linear ones
+            out[f"{c}_rcs{j + (0 if linear else 1)}"] = basis[:, j]
+        meta.setdefault("adjuster_knots", {})[c] = knots.tolist()
+    return out
+
+
 def load_analysis_data(cfg: Config, subset: str) -> AnalysisData:
     """The patient table for `subset` ('discovery' | 'confirmation' | 'all'). Reads outcomes."""
     from eegtda.cohort.metadata import index_recordings, load_outcomes, load_patients
@@ -156,6 +216,7 @@ def load_analysis_data(cfg: Config, subset: str) -> AnalysisData:
     band = str(dec["band"])
     ids = list(load_patient_ids(cfg, subset))  # type: ignore[arg-type]
     meta: dict[str, Any] = {"subset": subset, "primary_key": key, "n_requested": len(ids)}
+    matching = _matching_setup(cfg, meta)
 
     outcomes = load_outcomes(cfg).set_index("patient_id")["cpc"]
     ids_cpc = [i for i in ids if i in outcomes.index and pd.notna(outcomes[i])]
@@ -181,11 +242,22 @@ def load_analysis_data(cfg: Config, subset: str) -> AnalysisData:
         with np.load(paths.connectivity(pid)) as c:
             wid = np.asarray(c["window_id"], dtype=np.int64)
             pos = {int(w): i for i, w in enumerate(wid)}
-            z = np.asarray(c[f"z_{band}"], dtype=float)[[pos[int(w)] for w in selected]]
+            sel = [pos[int(w)] for w in selected]
+            z = np.asarray(c[f"z_{band}"], dtype=float)[sel]
+            capped = math.nan
+            if matching is not None and f"z_{band}_halves" in c.files:
+                surr = (np.asarray(c[f"surrogates_{band}"], dtype=float)[sel]
+                        if f"surrogates_{band}" in c.files else None)  # fmt: skip
+                capped = capped_readout(
+                    z, np.asarray(c[f"z_{band}_halves"], dtype=float)[sel], key,
+                    matching["target"], matching["grid"], matching["n_levels"],
+                    matching["nulls"], make_rng(cfg.project.seed, "stage9", pid, "matching"),
+                    draws=matching["draws"], n_perm=matching["n_perm"], surrogates=surr,
+                    max_null_vectors=matching["null_vectors"])["value"]  # fmt: skip
         vectors = [z.mean(axis=0)] if agg == "static" else list(z)
         cq = clique_summary([ranking_input(v, ranking, distance) for v in vectors])
         bm = pd.read_parquet(bf).iloc[0]
-        row = {"pid": pid, "readout": val, **dict(zip(CLIQUE_COLUMNS, cq))}
+        row = {"pid": pid, "readout": val, "capped": capped, **dict(zip(CLIQUE_COLUMNS, cq))}
         row.update({str(k): float(bm[k]) for k in bm.index if str(k).startswith(("bm_", "nu_"))})
         rows.append(row)
         curves.append(curve)
@@ -218,9 +290,11 @@ def load_analysis_data(cfg: Config, subset: str) -> AnalysisData:
         .reset_index(drop=True)
     )
 
+    adj = _adjusters(cfg, table, set(cov.columns) | set(comp.columns), meta)
     ok = np.isfinite(table["readout"].to_numpy(dtype=float))
     ok &= np.isfinite(cov.to_numpy(dtype=float)).all(axis=1) if cov.shape[1] else True
     ok &= np.isfinite(comp.to_numpy(dtype=float)).all(axis=1)
+    ok &= np.isfinite(adj.to_numpy(dtype=float)).all(axis=1) if adj.shape[1] else True
     meta["n_incomplete"] = int((~ok).sum())
 
     rec = index_recordings(cfg)
@@ -249,5 +323,6 @@ def load_analysis_data(cfg: Config, subset: str) -> AnalysisData:
         else np.full(len(table), np.nan),
         strata=make_strata(strata_src, cfg.stats.min_stratum_size),
         curves=np.array(curves), grid=make_grid(dec["landscape_grid"]), variability=var,
-        key=key, meta=meta)  # fmt: skip
+        key=key, meta=meta, adjusters=adj,
+        capped=None if matching is None else table["capped"].to_numpy(dtype=float))  # fmt: skip
     return data.select(ok)

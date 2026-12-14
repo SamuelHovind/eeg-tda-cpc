@@ -25,7 +25,7 @@ class PatientInputs:
     """One pilot patient's Stage 4 windows (primary band)."""
 
     z: np.ndarray  # (W, E) edge vectors
-    halves: np.ndarray | None  # (W, 2, E) odd/even sub-epoch estimates, or None
+    halves: np.ndarray | None  # (W, 2, E) first/second-half sub-epoch estimates, or None
     surrogates: np.ndarray | None  # (W, S, E), or None
     topology: dict[str, np.ndarray]  # the patient's Stage 4 file
     windows: object | None = None  # Stage 2/3 window table rows of these windows (pandas), if read

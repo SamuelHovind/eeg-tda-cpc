@@ -27,6 +27,9 @@ skipped. Shapes (G = grid points, F = FPR grid points):
                    "delta_auc": {"estimate", "ci": [lo, hi]}}     (out-of-fold, pooled over folds)
   calibration     {"models": {"M0": {"bins": [{"n", "predicted", "observed"}], "slope",
                                      "intercept"}, "M1": {...}}}
+  signal_quality  {column: {"label", "spearman_with_readout",
+                           "bins": [{"n", "lower", "upper", "mean", "se", "groups": {group: n}}]}}
+                  (quintiles of nu_edge_reliability and bm_amplitude; readout mean and group mix)
   forest          [{"analysis", "n", "available": bool, "note",
                     "effect": {"estimate", "ci": [lo, hi]},
                     "delta_auc": {"estimate", "ci": [lo, hi]}}]   (first row: the primary analysis)
@@ -48,6 +51,7 @@ PARTS = (
     "roc",
     "calibration",
     "forest",
+    "signal_quality",
 )
 QUANTILES = ("q05", "q25", "q50", "q75", "q95")
 
@@ -121,6 +125,16 @@ def problems(d: dict) -> list[str]:
             for i, row in enumerate(forest):
                 if "analysis" not in row:
                     out.append(f"forest[{i}]: no 'analysis' name")
+    sq = d.get("signal_quality")
+    if sq is not None:
+        for col, v in sq.items():
+            if not isinstance(v.get("bins"), list):
+                out.append(f"signal_quality[{col!r}].bins must be a list")
+                continue
+            for b in v["bins"]:
+                for g in b.get("groups") or {}:
+                    if g not in groups:
+                        out.append(f"signal_quality[{col!r}]: unknown group {g!r}")
     return out
 
 

@@ -28,6 +28,7 @@ BM = ("bm_amplitude", "bm_suppression", "bm_rel_theta_alpha", "bm_rel_delta", "b
 def fast(cfg: Config) -> Config:
     s = cfg.stats
     stats = dataclasses.replace(s, n_permutations=199, n_bootstrap=100, n_permutations_lr=49,
+                                matching_draws=2, matching_perm_orders=5,
                                 classification=dataclasses.replace(s.classification, n_repeats=1))  # fmt: skip
     return dataclasses.replace(cfg, stats=stats, decisions=cfg.decisions.override(**DECISIONS))
 
@@ -50,6 +51,7 @@ def write_cohort(cfg: Config, n: int = 240, effect: str = "none", seed: int = 0,
     latent = {"none": rng.normal(size=n), "unique": size * group + rng.normal(size=n),
               "classical": bm["bm_clustering"] + 0.5 * rng.normal(size=n)}[effect]  # fmt: skip
     readout = np.maximum(np.round(latent + 1.5), 0)
+    rel = rng.uniform(0.0, 0.6, n)  # halves noise level; nu_edge_reliability = 1 - rel (synthetic)
 
     for t in (
         paths.patients_table,
@@ -75,9 +77,9 @@ def write_cohort(cfg: Config, n: int = 240, effect: str = "none", seed: int = 0,
         for f in (paths.connectivity(pid), paths.topology(pid), paths.patient_benchmarks(pid),
                   paths.temporal(pid)):  # fmt: skip
             f.parent.mkdir(parents=True, exist_ok=True)
-        np.savez(
-            paths.connectivity(pid), window_id=wid, z_theta_alpha=rng.normal(0, 0.05, (8, 171))
-        )
+        z = rng.normal(0, 0.05, (8, 171))
+        halves = z[:, None, :] + rng.normal(0, 0.02 + 0.1 * rel[i], (8, 2, 171))
+        np.savez(paths.connectivity(pid), window_id=wid, z_theta_alpha=z, z_theta_alpha_halves=halves)
         topo = {
             "selected_window_id": wid,
             f"{KEY_PREFIX}_bars": np.array(readout[i]),
@@ -89,6 +91,7 @@ def write_cohort(cfg: Config, n: int = 240, effect: str = "none", seed: int = 0,
         np.savez(paths.topology(pid), **topo)
         row = {"patient_id": pid, "nu_recorded_min": rng.uniform(10, 60), "nu_frac_unusable": rng.random() * 0.3,
                "nu_edge_noise_sd": rng.uniform(0.01, 0.03), "nu_day": float(rng.choice([1, 2])),
+               "nu_edge_reliability": float(1 - rel[i]),
                "nu_beta_rel": rng.uniform(0.05, 0.3), **{c: float(bm[c][i]) for c in BM}}  # fmt: skip
         pd.DataFrame([row]).to_parquet(paths.patient_benchmarks(pid))
         pd.DataFrame([{"patient_id": pid, "sd_auc_excess_h1": rng.random(),

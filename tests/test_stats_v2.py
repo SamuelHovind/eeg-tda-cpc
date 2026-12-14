@@ -170,6 +170,19 @@ def test_stage9_null_cohort_and_plots_and_export(cfg_pilot, tmp_path):
     c = write_cohort(cfg_pilot, effect="none", seed=3)
     r = run_subset(c, "discovery", fit_frozen=True)
     assert r["primary"]["p"] > 0.05 and r["incremental"]["p"] > 0.05
+    # signal quality (2026-12-14): spline adjusters in M0, capped and stratified sensitivities,
+    # binned summaries and the population loss per group
+    assert [a for a in r["adjusters"] if a.startswith("nu_edge_reliability")] and all(
+        not a.endswith("rcs0") for a in r["adjusters"] if a.startswith("bm_amplitude"))
+    rows = {row["analysis"]: row for row in r["sensitivities"]}
+    capped = next(k for k in rows if k.startswith("Reliability capped"))
+    assert rows[capped]["available"] and "had noise added" in rows[capped]["note"]
+    assert rows["Permutation strata x reliability tertiles"]["available"]
+    sq = r["signal_quality"]
+    assert set(sq) == {"nu_edge_reliability", "bm_amplitude"} and len(sq["bm_amplitude"]["bins"]) == 5
+    assert sum(b["n"] for b in sq["nu_edge_reliability"]["bins"]) == r["primary"]["n"]
+    pl = r["population_loss"]
+    assert sum(pl["loaded"].values()) == sum(pl["inside"].values()) + sum(pl["outside"].values())
     out = Paths.from_config(c).stats_dir / "discovery"
     res = draw_all(out / "plot_data.json", tmp_path / "plots")
     assert res["skipped"] == {}

@@ -126,6 +126,9 @@ covariate_set:
     incremental-value model). Names are columns of the patients table (metadata.csv provides only
     sex) or Stage 6 nuisance columns (nu_: recorded minutes, share of unusable windows, edge
     estimation noise, day since arrest). nu_ columns not named here are not used at all.
+    nu_edge_noise_sd is approximate (split-half, about 1.3 x too large for weak edges) and moves
+    little with signal quality; signal quality enters the incremental model separately
+    (stats.snr_adjusters: nu_edge_reliability and bm_amplitude as splines).
   options: ["free-form list"]
   proposed: [sex, nu_recorded_min, nu_frac_unusable, nu_edge_noise_sd, nu_day]
 
@@ -217,9 +220,26 @@ topology_null:
     Null the primary topology readout is judged against: own = random-order null (raw,
     node_residual) or the window's own shuffle null (residual_perm); surrogate = the patient's
     Stage 3 surrogate edge vectors passed through the same ranking (matched to the recording's
-    noise). Both are stored (cand_*_own_*, cand_*_surr_*). Placeholder until the pilot.
+    noise). Both are stored (cand_*_own_*, cand_*_surr_*). Since 2026-12-14 the surrogates share
+    one random sign per block across all pairs (block time reversal, 12 s blocks), which keeps the
+    spatial correlation of estimation noise that volume conduction creates; the random-order null
+    and the per-pair surrogates do not, and misjudged topology readouts under volume conduction in
+    simulation (project note on the independent critique). Proposed surrogate (user decision
+    2026-12-14); pilot_rules.yaml calibration.primary_null makes the pilot follow it.
   options: [own, surrogate]
-  proposed: own
+  proposed: surrogate
+
+matching_reliability_target:
+  stage: 9
+  description: >
+    Target edge-profile reliability (Stage 6 nu_edge_reliability) of the Stage 9 sensitivity
+    analysis "reliability capped": patients above it get Gaussian noise added to their edge vectors
+    until their patient-mean reliability equals it; patients at or below keep their readout, so
+    nobody is excluded (topology/matching.py). Set outcome-blind from the pilot: pilot/decide.py
+    proposes the 25th percentile of nu_edge_reliability among non-suppressed pilot patients. The
+    proposed value is a placeholder until then.
+  options: ["free-form number in (0, 1)"]
+  proposed: 0.8
 
 topology_aggregation:
   stage: 9

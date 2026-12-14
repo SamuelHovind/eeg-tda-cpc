@@ -79,7 +79,10 @@ connectivity:
     theta_alpha: [4.0, 13.0]
     delta: [1.0, 4.0]
   # which band is primary is a locked decision (plan default: theta_alpha)
-  n_surrogates: 10           # within-window surrogates (primary band, 60 s windows); 0 = off
+  n_surrogates: 40           # within-window surrogates (primary band, 60 s windows); 0 = off
+                             # (40: the shared-sign topology null needs more than the edge QC)
+  surrogate_block_s: 12.0    # sign-flip block length in s (12 sub-epochs at 2 s / 50 %);
+                             # rhythmic EEG needs more than the overlap span (2026-12-14 note)
   surrogate_method: signflip # signflip: random sign of each pair's imaginary cross-spectrum per
                              # sub-epoch (exact given the data's magnitudes). shift: the first
                              # construction; a shared rhythm that keeps its phase (stable
@@ -131,6 +134,12 @@ stats:
   n_permutations_lr: 1000
   alternative_runs: {}              # v2: {name: path to processed/topology of a separate Stages 1-4 run},
                                     # e.g. {"Laplacian reference": ".../processed_laplacian/topology"}
+  snr_adjusters: [nu_edge_reliability, bm_amplitude]  # v2: restricted cubic splines in the
+                                    # incremental model's M0 (signal quality; 2026-12-14 critique note)
+  spline_knots: 4
+  matching_draws: 10                # reliability-capped sensitivity: noise draws per capped patient (0 = off)
+  matching_perm_orders: 20          # residual_perm shuffles per window inside the matching
+  matching_null_vectors: 40         # surrogate vectors per draw for the matched surrogate null
   classification:                   # held-out benchmark, run in Stage 9 only (needs outcomes)
     models: [logistic, rbf_svm]
     n_splits: 5

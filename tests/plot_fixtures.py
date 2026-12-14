@@ -90,6 +90,22 @@ def synthetic_plot_data(seed: int = 0, n: int = 255, effect: float = 0.3) -> dic
                      for a, k, e, da in rows]  # fmt: skip
     out["forest"].append({"analysis": "Non-neurological CPC 5 excluded", "n": None,
                           "available": False, "note": "not available: no cause-of-death column"})  # fmt: skip
+    # signal quality: reliability rises with better outcome, the readout follows it a little
+    rel = np.clip(0.9 - 0.15 * grp + rng.normal(0, 0.08, n), 0, 1)
+    amp = np.exp(np.log(12) - 0.35 * grp + rng.normal(0, 0.3, n))
+    out["signal_quality"] = {}
+    for col, label, x in (("nu_edge_reliability", "Edge-profile reliability", rel),
+                          ("bm_amplitude", "Amplitude (uV)", amp)):  # fmt: skip
+        edges = np.quantile(x, np.linspace(0, 1, 6))
+        b = np.clip(np.searchsorted(edges, x, side="right") - 1, 0, 4)
+        bins = []
+        for i in range(5):
+            m = b == i
+            bins.append({"n": int(m.sum()), "lower": float(edges[i]), "upper": float(edges[i + 1]),
+                         "mean": float(readout[m].mean()),
+                         "se": float(readout[m].std(ddof=1) / np.sqrt(m.sum())),
+                         "groups": {name: int((grp[m] == g).sum()) for g, name in enumerate(GROUPS)}})  # fmt: skip
+        out["signal_quality"][col] = {"label": label, "spearman_with_readout": 0.2, "bins": bins}
     return out
 
 

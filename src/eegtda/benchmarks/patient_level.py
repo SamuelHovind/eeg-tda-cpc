@@ -17,9 +17,15 @@ Nuisance covariates (all outcome-blind):
     nu_frac_unusable   share of the patient's primary-scale windows NOT usable in the primary band
                        (artifact burden; recordings that Stage 1 did not harmonize are not counted)
     nu_edge_noise_sd   estimation noise of one edge in one selected window, in dwPLI^2 units:
-                       sqrt(mean over selected windows and edges of (half1 - half2)^2 / 4)
-                       (each half has half the sub-epochs; approximate, and slightly low because
-                       the halves share samples at 50 % sub-epoch overlap)
+                       sqrt(mean over selected windows and edges of (half1 - half2)^2 / 4).
+                       Approximate: about 1.3 x too large in SD for weak edges (the null SD scales
+                       as 1/K), close for coupled ones; at fixed K it moves little with the
+                       signal-to-noise ratio (15 % over a 64-fold range in simulation, 2026-12-04)
+    nu_edge_reliability  edge-profile reliability of the patient-mean edge vector: Spearman-Brown
+                       corrected correlation over the 171 edges between the mean of the first-half
+                       and of the second-half estimates (topology/matching.py). Tracks the
+                       signal-to-noise ratio (0.44 -> 0.99 over in-band SNR 1/4 -> 16 in simulation)
+                       and how structured the coupling is; Stage 9 adjuster and matching basis
     nu_day             mean days_from_arrest of the selected windows
     nu_beta_rel        mean 13-30 Hz relative power of the selected windows: sedation proxy, used
                        only by the Stage 9 sedation sensitivity analysis
@@ -58,11 +64,13 @@ from eegtda.benchmarks.graph_measures import window_graph_measures
 from eegtda.config import Config
 from eegtda.paths import Paths
 from eegtda.schemas import window_benchmark_columns
+from eegtda.topology.matching import edge_profile_reliability
 
 NUISANCE_COLUMNS: tuple[str, ...] = (
     "nu_recorded_min",
     "nu_frac_unusable",
     "nu_edge_noise_sd",
+    "nu_edge_reliability",
     "nu_day",
     "nu_beta_rel",
 )
@@ -167,6 +175,7 @@ def nuisance_covariates(inp: PatientInputs) -> dict[str, float]:
         ),
         "nu_frac_unusable": float(1.0 - usable.mean()) if len(prim) else float("nan"),
         "nu_edge_noise_sd": edge_noise_sd(halves),
+        "nu_edge_reliability": edge_profile_reliability(halves),
         "nu_day": float(inp.selected["days_from_arrest"].astype(float).mean()),
         "nu_beta_rel": (
             float(np.nanmean(inp.selected["power_rel_beta"].astype(float)))

@@ -104,6 +104,7 @@ class ConnectivityCfg:
     bands_hz: dict[str, list[float]]
     n_surrogates: int  # within-window surrogate null per primary-band 60 s window (0 = off)
     surrogate_method: str = "signflip"  # signflip | shift (connectivity/surrogate_null.py)
+    surrogate_block_s: float = 12.0  # sign-flip block length in seconds (surrogate_null.block_for)
 
 
 @dataclass(frozen=True)
@@ -128,6 +129,7 @@ class PilotTestsCfg:
     # planted-loop sensitivity (pilot/planted.py): a chordless 4-electrode ring added to real windows
     planted_strengths_sd: list[float] = field(default_factory=lambda: [1.0, 2.0, 4.0, 6.0])
     planted_windows_per_patient: int = 2  # per strength, for the per-window readouts
+    planted_surrogate_vectors: int = 80  # surrogate vectors per patient for the surrogate-null planting
 
 
 @dataclass(frozen=True)
@@ -173,6 +175,14 @@ class StatsCfg:
     n_permutations_lr: int = 1000  # refits for the permutation LR
     alternative_runs: dict = field(default_factory=dict)  # name -> processed/topology folder of a
     # separate Stages 1-4 run (e.g. Laplacian reference, 16 minutes): its primary readout replaces ours
+    # signal-quality handling (project note on the independent critique, 2026-12-14)
+    snr_adjusters: list = field(default_factory=lambda: ["nu_edge_reliability", "bm_amplitude"])
+    # columns entered in the incremental model's M0 as restricted cubic splines (a bm_ column's
+    # linear term is already a comparator, so only its non-linear terms are added)
+    spline_knots: int = 4  # knots per adjuster (Harrell's quantiles 5/35/65/95 %)
+    matching_draws: int = 10  # noise draws per capped patient (reliability-capped sensitivity); 0 = off
+    matching_perm_orders: int = 20  # residual_perm shuffle null per window inside the matching
+    matching_null_vectors: int = 40  # surrogate vectors per draw for the matched surrogate null
 
 
 @dataclass(frozen=True)

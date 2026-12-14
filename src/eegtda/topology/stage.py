@@ -2,7 +2,8 @@
 
 Input contract (written by Stage 3, `Paths.connectivity(pid)`, .npz):
     z_{band}          (n_windows, 171) debiased wPLI^2 edge vectors, one row per 60 s window
-    z_{band}_halves   (n_windows, 2, 171) optional: the same from odd / even sub-epochs
+    z_{band}_halves   (n_windows, 2, 171) optional: the same from the first / second half of the
+                      used sub-epochs (no shared samples)
     usable_{band}     (n_windows,) bool optional: window had at least K clean sub-epochs
     window_id         (n_windows,) int optional
 for every band in `connectivity.bands_hz`. The primary band is decision `band`; the other band's
