@@ -378,6 +378,11 @@ def test_stage3_pooled_network_with_balanced_surrogates(cfg_pilot, tmp_path):
             assert r[f"m1_{band}_{tag}_surr_maxlog"].shape == (n,)
             assert r[f"m1_{band}_{tag}_half_maxlog"].shape == (2,)
     assert not any(k.startswith("cand_") for k in r)
+    from eegtda.topology import stage as stage4
+
+    stage4.run(c4, "P1")  # the stage entry point too (it logs n_windows)
+    with np.load(Paths.from_config(c4).topology("P1")) as t:
+        assert int(t["n_windows"]) == 4 and "m1_ta_residperm_dist_maxlog" in t.files
 
 
 def test_preflight_counts_the_toy_dataset(cfg_pilot, tmp_path, capsys):

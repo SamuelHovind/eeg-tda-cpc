@@ -138,6 +138,7 @@ def topology_for_patient(
     if not cfg.topology.legacy_candidates:
         if not m1:
             return {"excluded": {"pooled_network": 0, "required_windows": s["n_windows"]}}
+        m1["n_windows"] = np.array(len(conn.get("pn_window_id", [])))
         return m1
     bands = list(cfg.connectivity.bands_hz)
     if s["band"] not in bands:
