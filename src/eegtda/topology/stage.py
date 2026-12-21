@@ -50,6 +50,7 @@ from eegtda.topology.graph_topology import (
     select_windows,
 )
 from eegtda.topology.landscapes import make_grid
+from eegtda.topology.m1 import patient_readouts
 from eegtda.utils.logging import get_logger
 from eegtda.utils.seeds import make_rng
 from eegtda.windows.windowing import windows_for_minutes
@@ -133,6 +134,11 @@ def topology_for_patient(
 ) -> dict[str, np.ndarray] | dict:
     """Readouts for one patient from Stage 3 arrays; returns {'excluded': {...}} if too few windows."""
     s = settings(cfg)
+    m1 = patient_readouts(conn)
+    if not cfg.topology.legacy_candidates:
+        if not m1:
+            return {"excluded": {"pooled_network": 0, "required_windows": s["n_windows"]}}
+        return m1
     bands = list(cfg.connectivity.bands_hz)
     if s["band"] not in bands:
         raise ValueError(f"primary band {s['band']!r} not in connectivity.bands_hz {bands}")
@@ -183,6 +189,7 @@ def topology_for_patient(
         res["static_window_id"] = wids[fixed]
         suffix = "" if band == s["band"] else "_altband"
         out.update({k + suffix: v for k, v in res.items()})
+    out.update(m1)
     out["edge_ranking"] = np.array(s["edge_ranking"])
     out["residual_terms"] = np.array("node_distance" if s["distance"] else "node")
     return out

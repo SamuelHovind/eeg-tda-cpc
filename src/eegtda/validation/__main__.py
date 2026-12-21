@@ -23,6 +23,8 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("--scenario", nargs="+", default=["rings", "cliques", "none"])
     c.add_argument("--strength", type=float, default=4.0)
     c.add_argument("--subset", default="discovery")
+    c.add_argument("--key", default=None,
+                   help="candidate to plant into (default: the one the decisions name)")
     a = p.parse_args(argv)
     from eegtda.config import Config
     from eegtda.paths import Paths
@@ -41,14 +43,17 @@ def main(argv: list[str] | None = None) -> int:
         from eegtda.stats.stage import _plain
         from eegtda.validation.chain import chain_check
 
-        res = [chain_check(cfg, s, strength_sd=a.strength, subset=a.subset) for s in a.scenario]
+        res = [chain_check(cfg, s, strength_sd=a.strength, subset=a.subset, key=a.key)
+               for s in a.scenario]
         out.mkdir(parents=True, exist_ok=True)
         (out / "chain.json").write_text(json.dumps(_plain(res), indent=1), encoding="utf-8")
+        verdict = {True: "as expected", False: "NOT as expected", None: "inconclusive"}
+        print(f"chain check on {res[0]['key']} ({res[0]['n']} patients)" if res else "")
         for r_ in res:
             print(
                 f"{r_['scenario']}: primary p = {r_['primary']['p']:.4f}, incremental p = "
                 f"{r_['incremental']['p']:.4f}, planted {r_['planted_by_group']} -> "
-                f"{'as expected' if r_['as_expected'] else 'NOT as expected'} ({r_['expected']})"
+                f"{verdict[r_['as_expected']]} ({r_['expected']})"
             )
         print(f"written to {out / 'chain.json'}")
     return 0

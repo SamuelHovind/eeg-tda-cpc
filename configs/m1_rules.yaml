@@ -1,0 +1,13 @@
+# Milestone 1 gates (python -m eegtda.milestone1). Fix before the replication run; the pilot is
+# development data. See src/eegtda/milestone1.py for each gate's definition.
+version: 1
+seed: 20261221
+population_suppression_max: 0.5     # mean suppression of the pooled windows below this
+primary_candidate: residperm_dist_maxlog   # the candidate whose gates decide Aim 1 on replication
+gates:
+  min_excess: 0.10        # share flagged upper minus share flagged lower (edge level)
+  max_lower_tail: 0.075   # pooled share of data edges below the surrogates' 5th percentile
+  min_reliability: 0.5    # Spearman-Brown, halves of the windows
+  min_unique: 0.25        # share of the reliable variance not explained by the comparators
+  strength_sd: 4          # planted 4-ring strength, in surrogate edge SDs
+  min_detection: 0.8

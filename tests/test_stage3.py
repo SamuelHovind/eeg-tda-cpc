@@ -346,3 +346,44 @@ def test_spectral_entropy_flat_versus_peaked():
     h_pink = spectral_entropy(10 * _pink(rng, 19, 60 * FS, FS), FS, d, np.arange(59))
     assert h_white > 0.97 and h_sine < 0.25 and h_sine < h_pink < h_white
     assert np.isnan(spectral_entropy(np.zeros((19, 60 * FS)), FS, d, np.arange(59)))
+
+
+def test_stage3_pooled_network_with_balanced_surrogates(cfg_pilot, tmp_path):
+    c = _cfg(_dataset(tmp_path, cfg_pilot), analysis_minutes=4)
+    stage3.run(c, "P1")
+    with np.load(Paths.from_config(c).connectivity("P1")) as npz:
+        a = {k: npz[k] for k in npz.files}
+    n = c.connectivity.pooled_n_surrogates
+    assert a["pn_window_id"].size == 4 and not bool(a["pn_mixed_days"])
+    assert set(a["pn_window_id"]) <= set(a["window_id"][a["usable_theta_alpha"]])
+    for band in ("ta", "theta", "alpha"):
+        assert a[f"pn_{band}_z"].shape == (171,) and a[f"pn_{band}_surrogates"].shape == (n, 171)
+        assert a[f"pn_{band}_halves"].shape == (2, 171)
+        assert a[f"pn_{band}_half_surrogates"].shape == (2, n, 171)
+    pair = lambda i, j: int(np.flatnonzero((IU[0] == i) & (IU[1] == j))[0])  # noqa: E731
+    coupled = [pair(i, j) for i in COUPLED for j in COUPLED if i < j]
+    z, s = a["pn_ta_z"], a["pn_ta_surrogates"]
+    assert z[coupled].mean() > 0.3
+    # balanced signs: none of the coupling survives (f = -1 / (K - 1) for a stationary coupling)
+    assert abs(float(s[:, coupled].mean())) < 0.03
+    assert np.isfinite(a["pn_amplitude"]) and np.isfinite(a["pn_suppression"])
+    # Stage 4, Milestone 1 only: readouts for both rankings and all three bands
+    from eegtda.topology.stage import topology_for_patient
+
+    c4 = dataclasses.replace(c, topology=dataclasses.replace(c.topology, legacy_candidates=False))
+    r = topology_for_patient(c4, "P1", a)
+    for band in ("ta", "theta", "alpha"):
+        for tag in ("residperm", "residperm_dist"):
+            assert np.isfinite(r[f"m1_{band}_{tag}_maxlog"])
+            assert r[f"m1_{band}_{tag}_surr_maxlog"].shape == (n,)
+            assert r[f"m1_{band}_{tag}_half_maxlog"].shape == (2,)
+    assert not any(k.startswith("cand_") for k in r)
+
+
+def test_preflight_counts_the_toy_dataset(cfg_pilot, tmp_path, capsys):
+    from eegtda.preflight import main
+
+    c = _dataset(tmp_path, cfg_pilot)
+    assert main(cfg=c) == 0
+    out = capsys.readouterr().out
+    assert "EDF files found: <5 of <5" in out and "preflight OK" in out

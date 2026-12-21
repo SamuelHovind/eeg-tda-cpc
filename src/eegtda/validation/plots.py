@@ -29,12 +29,18 @@ def error_rates(report: dict, band: list[float], out: Path) -> list[Path]:
                                 ("nuisance", (("primary", "trend", True), ("incremental", "incremental", True))),
                                 ("classical", (("primary", "trend", False), ("incremental", "incremental", True))))
             for test, key, must in tests]  # fmt: skip
+    perm = {"null": report.get("lr_permutation_null"),
+            **{s: cal[s].get("incremental_permutation_lr") for s in ("nuisance", "classical")}}  # fmt: skip
+    for scen, r in perm.items():
+        if r:  # the permutation LR Stage 9 will use, right under the asymptotic row
+            i = [k for k, row in enumerate(rows) if row[0] == f"{scen}: incremental"][0]
+            rows.insert(i + 1, (f"{scen}: incremental (perm. LR)", r, True))
     rc = report.get("residual_confounding")
     if rc:
         rows.append((f"latent {rc['comparator']}: incremental", rc["incremental"], False))
     with style() as plt:
         fig, ax = plt.subplots(figsize=(7.5, 4.2))
-        fig.subplots_adjust(left=0.27, right=0.97, top=0.80, bottom=0.2)
+        fig.subplots_adjust(left=0.30, right=0.97, top=0.80, bottom=0.2)
         ax.axvspan(band[0], band[1], color=BAND, lw=0, zorder=0)
         ax.axvline(0.05, color=AXIS, lw=0.8)
         for i, (_label, r, must) in enumerate(rows):

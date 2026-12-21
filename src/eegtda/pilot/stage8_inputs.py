@@ -14,6 +14,13 @@ like the real one (pipeline v2). Outcome-blind: no CPC is read.
                          measures, covariates). Stage 8 needs it for the residual-confounding
                          scenario: a comparator measured with error leaves part of its construct
                          unadjusted.
+                         Since 2026-12-14 the block also holds the Stage 9 signal-quality
+                         adjusters (stats.snr_adjusters) that are not already in it
+                         (`adjuster_only`, e.g. nu_edge_reliability), so that Stage 8 fits the same
+                         M0 spline terms as Stage 9's incremental test.
+  adjusters, adjuster_only, spline_knots
+                         stats.snr_adjusters, those added to the block for that reason, and
+                         stats.spline_knots
   candidates[key]        per candidate: n, mean, SD, share of zeros, quantiles at 2.5 %, 5 %, ...,
                          97.5 % (no minimum or maximum: those are single patients), and the
                          readout's correlations with the block columns
@@ -73,6 +80,8 @@ def stage8_inputs(cfg: Config, inputs: list[PatientInputs]) -> dict:
         "n_pilot": len(usable),
         "covariates": covs,
         "quantile_levels": QUANTILE_LEVELS.tolist(),
+        "adjusters": list(cfg.stats.snr_adjusters or []),
+        "spline_knots": int(cfg.stats.spline_knots),
     }
     if len(usable) < 5:
         out["available"] = False
@@ -88,7 +97,12 @@ def stage8_inputs(cfg: Config, inputs: list[PatientInputs]) -> dict:
     )
     out["share_min_8"] = float(np.mean(usable_min >= 8))
     out["share_min_16"] = float(np.mean(usable_min >= 16))
-    base = np.array([[(p.benchmarks or {})[c] for c in bm_cols] + [(p.noise or {}).get(c, np.nan) for c in covs]
+    adj_only = [c for c in out["adjusters"] if c not in bm_cols and c not in covs and
+                np.isfinite([(p.noise or {}).get(c, np.nan) for p in usable]).all()]  # fmt: skip
+    out["adjuster_only"] = adj_only
+    out["adjusters"] = [c for c in out["adjusters"] if c in bm_cols or c in covs or c in adj_only]
+    base = np.array([[(p.benchmarks or {})[c] for c in bm_cols] +
+                     [(p.noise or {}).get(c, np.nan) for c in covs + adj_only]
                      for p in usable], dtype=float)  # fmt: skip
     split = [_halves(p) for p in usable]
     graph_rel = {}
@@ -105,7 +119,7 @@ def stage8_inputs(cfg: Config, inputs: list[PatientInputs]) -> dict:
                            for p in usable])  # fmt: skip
             block = np.hstack([cq, base])
             ok = np.isfinite(block).all(axis=1)
-            cols = list(CLIQUE_COLUMNS) + bm_cols + covs
+            cols = list(CLIQUE_COLUMNS) + bm_cols + covs + adj_only
             rel: list[float | None] = [None] * len(cols)
             pairs = [h for h in split if h is not None]
             if len(pairs) == len(split):

@@ -32,7 +32,7 @@ from __future__ import annotations
 import numpy as np
 
 from eegtda.config import Config
-from eegtda.pilot.common import PatientInputs, mean_se, quantiles, rate
+from eegtda.pilot.common import PatientInputs, Progress, mean_se, quantiles, rate
 from eegtda.pilot.curves import curve_summary
 from eegtda.topology import stage as stage4
 from eegtda.topology.candidates import CANDIDATE_RANKINGS, h1_readouts
@@ -101,9 +101,12 @@ def calibration_report(cfg: Config, inputs) -> dict:  # noqa: ANN001 (iterable o
     reps: dict = {}
     lower: list[np.ndarray] = []
     n_patients = n_without = 0
+    inputs = list(inputs)
+    prog = Progress("null calibration", len(inputs))
     for i, inp in enumerate(inputs):
         n_patients += 1
         res = patient_calibration(cfg, inp, make_rng(cfg.project.seed, "stage7", "calibration", i))
+        prog.step(i)
         if not res["replicates"]:
             n_without += 1
             continue

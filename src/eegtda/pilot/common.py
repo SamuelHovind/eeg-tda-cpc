@@ -8,6 +8,7 @@ window-mean readouts; `static_window_id`: the fixed subset behind the patient-me
 from __future__ import annotations
 
 import math
+import time
 from collections.abc import Iterator
 from dataclasses import dataclass
 
@@ -93,6 +94,29 @@ def _static_idx(topology: dict[str, np.ndarray]) -> np.ndarray | None:
         return None
     at = {int(w): i for i, w in enumerate(topology["selected_window_id"])}
     return np.array([at[int(w)] for w in topology["static_window_id"]], dtype=int)
+
+
+class Progress:
+    """Logs 'label: patient i/n (elapsed, about ... left)' at most every `every_s` seconds (and for
+    the first and the last patient), so a long Stage 7 test shows that it is moving. No IDs."""
+
+    def __init__(self, label: str, n: int, every_s: float = 20.0) -> None:
+        from eegtda.utils.logging import get_logger
+
+        self.label, self.n, self.every_s = label, int(n), float(every_s)
+        self.t0 = self.last = time.monotonic()
+        self.log = get_logger("pilot.progress")
+
+    def step(self, i: int) -> None:
+        """Call after patient i (0-based) is done."""
+        now = time.monotonic()
+        done = i + 1
+        if done in (1, self.n) or now - self.last >= self.every_s:
+            el = now - self.t0
+            left = el / done * (self.n - done) if done else float("nan")
+            self.log.info("%s: patient %d/%d (%.0f s, about %.0f s left)", self.label, done, self.n,
+                          el, left)  # fmt: skip
+            self.last = now
 
 
 def wilson(k: int, n: int, z: float = 1.959964) -> tuple[float, float]:

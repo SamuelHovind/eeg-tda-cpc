@@ -41,6 +41,35 @@ eegtda confirm                                      # exactly once
 eegtda run 10
 ```
 
+## Milestone 1 (outcome-blind, Aim 1; 2026-12-21)
+
+The project was downscaled after two independent reviews (2026-12-18). Milestone 1 asks only
+whether real post-arrest EEG has measurable, calibrated, reliable topology that differs from
+clique counts. Stages 8-9 are frozen until it passes and the clinical covariates arrive.
+
+```
+python -m eegtda.preflight --config CFG                  # read-only checks, counts only
+eegtda run 0 --config CFG                                  # cohort, split, pilot
+eegtda run 1|2|3|4 --config CFG --subset pilot --allow-proposed --jobs N
+python -m eegtda.milestone1 --config CFG --subset pilot    # development: all 4 candidates
+# fix configs/m1_rules.yaml (primary_candidate, gates), then outcome-blind on everyone else:
+eegtda run 1|2|3|4 --config CFG --subset all --allow-proposed --jobs N
+python -m eegtda.milestone1 --config CFG --subset replication
+```
+
+| Part | As built |
+| --- | --- |
+| Patient network | Stage 3, `connectivity/pooled.py`: one debiased wPLI^2 from all used sub-epochs of the `analysis_minutes` windows (earliest day with enough usable windows; else the first ones over both days, flagged), 4-13 Hz plus theta [4, 8) and alpha [8, 13) |
+| Null | Balanced shared-sign block surrogates (`connectivity.pooled_block` sub-epochs per block, exactly half the blocks flipped, 100 surrogates). The old per-window surrogate kept about 21 % of a stable coupling and was identical to the data in 6 % of draws |
+| Halves | First and second half of the windows, each balanced on its own |
+| Readouts | Stage 4, `topology/m1.py`: residual permutation with or without distance terms x (maxlog: longest H1 bar as log(death/birth), excess over the surrogates' median; bars: bars above the surrogates' 5 % threshold). Area is a benchmark only |
+| Gates | `milestone1.py`, rules in `configs/m1_rules.yaml`: measurable, calibrated (edge lower tail), reliable, unique beyond comparators, sensitive (planted 4-6 rings) |
+| Speed | `topology.legacy_candidates: false` skips the 60 window-level candidates |
+| Robustness | Per-patient failures are caught and counted by type (`results/failures/stageN.json`) |
+| Switched off | Stage 5, Stages 8-9, the 16-minute AMBER amendment, the 60 Hz notch |
+
+Calibration and sensitivity of the balanced surrogate: `scripts/m1_calibration_sim.py`.
+
 ## Implementation status
 
 - [x] 0. Cohort: ingestion, channel mapping, analysis set (days, layout, duplicates), split, pilot, flow table
@@ -448,11 +477,11 @@ patients with >= 8 / >= 16 usable minutes; CPC 1-2 / 3 / 4-5 counts per subset (
 | Part | What | Module |
 |---|---|---|
 | Specification | the candidate Stage 9 will test (chosen, else the configured decisions, or --key); group sizes of the confirmation half x the non-suppressed share; refuses masked numbers it needs | validation/spec.py |
-| Simulator | block ~ N(0, pilot correlations); readout = block part + stable unique part u + noise (1 - reliability); mapped to the pilot marginal (rounded if a count); groups cut from an ordinal latent to the exact sizes | validation/simulate.py |
+| Simulator | block ~ N(0, pilot correlations); readout = block part + stable unique part u + noise (1 - reliability); mapped to the pilot marginal (rounded if a count); groups cut from an ordinal latent to the exact sizes; the Stage 9 signal-quality adjusters (stats.snr_adjusters) enter the incremental M0 as the same restricted cubic splines (nu_edge_reliability carried in the Stage 8 block for this) | validation/simulate.py |
 | Scenarios | null; nuisance (outcome via nu_ covariates); classical (via the comparator most correlated with the readout); latent (via the TRUE value of that comparator, measured at its split-half reliability: residual confounding); unique (via u, at several sizes) | validation/simulate.py |
 | Experiments | the real `stats.report.run_pair` on every cohort; Wilson CIs; power curve and smallest detectable effect | validation/experiments.py |
-| Rules | stats.lr_method (permutation only if the asymptotic LR leaves 2.5-7.5 % and permutation fixes it); comparator_reduction (pca90 only if the full block is miscalibrated and pca90 is not); analysis_minutes (16 if it gains >= 10 power points; Spearman-Brown reliability, fewer patients); stats.n_permutations (MC SE <= 0.002 at p = 0.025); incremental_interpretation (a reporting rule, below); which binary contrasts pass the 30-patient rule | validation/experiments.py |
-| Chain check | development data only: plant chordless rings or 4-cliques in real Stage 3 windows in a share of patients that rises with the outcome group, recompute readout, clique counts and graph measures, run Stage 9 | validation/chain.py |
+| Rules | stats.lr_method (permutation only if the asymptotic LR leaves 2.5-7.5 % and permutation fixes it; then the nuisance and classical incremental checks are re-run with it, the asymptotic checks kept as checks_asymptotic_lr); comparator_reduction (pca90 only if the full block is miscalibrated and pca90 is not); analysis_minutes (16 if it gains >= 10 power points; Spearman-Brown reliability, fewer patients); stats.n_permutations (MC SE <= 0.002 at p = 0.025); incremental_interpretation (a reporting rule, below); which binary contrasts pass the 30-patient rule | validation/experiments.py |
+| Chain check | development data only: plant chordless rings or 4-cliques in real Stage 3 windows in a share of patients that rises with the outcome group, recompute readout (against the candidate's own null kind: the patient's unplanted surrogates for a surrogate candidate), clique counts and graph measures, run Stage 9. Rings are "inconclusive" when Stage 7's planted test says the candidate does not see a ring (detection below pilot_rules sensitivity.min_detection); `--key` runs it for another candidate | validation/chain.py |
 
 Residual confounding, found with the chain check: when 4-cliques (clustering, no loop) were
 planted, the incremental test credited the readout in 3 of 20 independent synthetic cohorts (15 %,

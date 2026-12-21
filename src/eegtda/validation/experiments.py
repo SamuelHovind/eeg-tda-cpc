@@ -165,6 +165,15 @@ def validate(cfg: Config, spec: CohortSpec, rules: dict, jobs: int = 1, log: Any
             lr = {"value": "permutation", "basis": f"asymptotic LR rejected {inc_null['rate']:.3f} under the "
                   f"null (outside {band}); permutation LR {r_perm['rate']:.3f}"}  # fmt: skip
             inc_null = r_perm
+            # the incremental checks are re-run with the LR Stage 9 will use (2026-12-14)
+            out["checks_asymptotic_lr"] = dict(checks)
+            checks["null: incremental at level"] = True
+            n_perm_sims = int(rr["n_sims_permutation"])
+            for scen in ("nuisance", "classical"):
+                log(f"Stage 8: {scen} scenario with the permutation LR, {n_perm_sims} cohorts")
+                res = run_many(cp, spec, scen, calib[scen]["size"], n_perm_sims, seed + 1, jobs)
+                calib[scen]["incremental_permutation_lr"] = r_s = rate(res, "p_inc", alpha)
+                checks[f"{scen}: incremental at level"] = in_band(r_s, band)
         else:
             lr["basis"] = (
                 "asymptotic LR outside the band, permutation LR not better: unchanged, flagged"
