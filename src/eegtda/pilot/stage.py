@@ -30,6 +30,8 @@ calibration and the planted loops (about 8 s per patient each on the npz data).
 from __future__ import annotations
 
 import json
+import time
+from collections.abc import Callable
 from typing import Any
 
 import numpy as np
@@ -70,26 +72,46 @@ def _plain(x: Any) -> Any:
     return x
 
 
+N_SECTIONS = 14
+
+
+def _timed(k: int, name: str, fn: Callable[[], Any]) -> Any:
+    """Run one Stage 7 section with a start and a finish log line (progress without IDs)."""
+    log.info("Stage 7 [%d/%d] %s ...", k, N_SECTIONS, name)
+    t0 = time.monotonic()
+    out = fn()
+    log.info("Stage 7 [%d/%d] %s done in %.0f s", k, N_SECTIONS, name, time.monotonic() - t0)
+    return out
+
+
 def pilot_report(cfg: Config, patient_ids: list[str]) -> dict:
     rule = str(cfg.decisions.get("background_channel_rule"))
+    log.info("Stage 7: %d pilot patients; the slow sections are null calibration and planted "
+             "rings (per-patient progress is logged)", len(patient_ids))  # fmt: skip
     with outcome_blind():
         reports: dict = {
-            "electrode_strength": electrode_strength.electrode_strength_report(cfg, patient_ids)
+            "electrode_strength": _timed(1, "electrode strength", lambda: electrode_strength
+                                         .electrode_strength_report(cfg, patient_ids))  # fmt: skip
         }
-        tables = primary_windows(cfg, patient_ids)
+        tables = _timed(2, "reading window tables", lambda: primary_windows(cfg, patient_ids))
         reports["background_rule"] = background_rule_check(tables)
         reports["signal_above_noise"] = signal_above_noise(tables, rule)
-        inputs = list(pilot_inputs(cfg, patient_ids, with_noise=True))
-        reports["signal_vs_surrogates"] = signal_vs_surrogates(inputs)
-        reports["geometry"] = geometry(inputs)
-        reports["reliability"] = candidate_reliability(inputs)
-        reports["signal_quality"] = signal_quality(inputs, float(cfg.stats.suppression_max))
-        reports["redundancy"] = redundancy_report(inputs, reports["reliability"])
-        reports["loop_presence"] = loop_presence(inputs)
-        reports["null_calibration"] = calibration_report(cfg, inputs)
-        reports["planted_loops"] = planted_report(cfg, inputs)
-        reports["excess_curves"] = excess_curves(cfg, inputs)
-        reports["stage8_inputs"] = stage8_inputs(cfg, inputs)
+        inputs = _timed(3, "reading Stage 3/4/6 outputs",
+                        lambda: list(pilot_inputs(cfg, patient_ids, with_noise=True)))  # fmt: skip
+        reports["signal_vs_surrogates"] = _timed(4, "signal vs surrogates",
+                                                 lambda: signal_vs_surrogates(inputs))  # fmt: skip
+        reports["geometry"] = _timed(5, "geometry", lambda: geometry(inputs))
+        reports["reliability"] = _timed(6, "reliability", lambda: candidate_reliability(inputs))
+        reports["signal_quality"] = _timed(7, "signal quality", lambda: signal_quality(
+            inputs, float(cfg.stats.suppression_max)))  # fmt: skip
+        reports["redundancy"] = _timed(8, "redundancy",
+                                       lambda: redundancy_report(inputs, reports["reliability"]))  # fmt: skip
+        reports["loop_presence"] = _timed(9, "loop presence", lambda: loop_presence(inputs))
+        reports["null_calibration"] = _timed(10, "null calibration",
+                                             lambda: calibration_report(cfg, inputs))  # fmt: skip
+        reports["planted_loops"] = _timed(11, "planted rings", lambda: planted_report(cfg, inputs))
+        reports["excess_curves"] = _timed(12, "excess curves", lambda: excess_curves(cfg, inputs))
+        reports["stage8_inputs"] = _timed(13, "Stage 8 inputs", lambda: stage8_inputs(cfg, inputs))
     return {"n_pilot_patients": len(patient_ids), "n_with_topology": len(inputs), **reports}
 
 
@@ -110,7 +132,7 @@ def run_diagnostics(cfg: Config, patient_id: str | None = None) -> None:
     if rules.exists():  # proposals only; locking stays `eegtda decisions lock`
         from eegtda.pilot import decide
 
-        res = decide.run(cfg, rules)
+        res = _timed(14, "decision rules", lambda: decide.run(cfg, rules))
         log.info("Stage 7 decision rules: %s (%s)", res["verdict"], res["reason"])
     cal = report["null_calibration"]["own_null_with_surrogates_as_data"]
     log.info(

@@ -21,6 +21,12 @@ the specified sizes. S, standardised, is what the scenario links to outcome:
               readout for T (Westfall and Yarkoni 2016). Its rejection rate says how far an
               incremental result can be read as "beyond the classical construct".
   unique      u: what Stage 9 should find and credit
+
+The signal-quality adjusters (spec.adjusters, Stage 9's stats.snr_adjusters) enter the incremental
+test's M0 as restricted cubic splines, as in Stage 9 (stats/data._adjusters): the linear term only
+for a column that is not already a comparator or covariate (spec.adjuster_only, which is never a
+comparator). The splines are built on the simulated normal-scale values: the degrees of freedom are
+Stage 9's, the shape of the marginal is not (it does not matter for the test's size).
 """
 
 from __future__ import annotations
@@ -30,6 +36,7 @@ import pandas as pd
 from scipy.special import ndtr
 
 from eegtda.stats.data import AnalysisData, make_strata
+from eegtda.stats.splines import rcs_basis, rcs_knots
 from eegtda.validation.spec import CohortSpec
 
 SCENARIOS = ("null", "nuisance", "classical", "latent", "unique")
@@ -61,8 +68,8 @@ def to_marginal(y: np.ndarray, spec: CohortSpec) -> np.ndarray:
 
 def latent_column(spec: CohortSpec) -> int:
     """The comparator most correlated with the readout (classical and latent scenarios)."""
-    cov = set(spec.covariates)
-    comp = [i for i, c in enumerate(spec.block_columns) if c not in cov]
+    comp_cols = set(spec.comparator_columns())
+    comp = [i for i, c in enumerate(spec.block_columns) if c in comp_cols]
     return comp[int(np.argmax(np.abs(spec.corr_readout[comp])))]
 
 
@@ -87,7 +94,7 @@ def simulate(spec: CohortSpec, scenario: str, size: float, rng: np.random.Genera
     y = shared + u + rng.normal(0, np.sqrt(v_e), n)
     cols = spec.block_columns
     cov_idx = [cols.index(c) for c in spec.covariates if c in cols]
-    comp_idx = [i for i in range(len(cols)) if i not in cov_idx]
+    comp_idx = [i for i in range(len(cols)) if i not in cov_idx and cols[i] not in spec.adjuster_only]
     if scenario == "null":
         s = np.zeros(n)
     elif scenario == "nuisance":
@@ -108,9 +115,16 @@ def simulate(spec: CohortSpec, scenario: str, size: float, rng: np.random.Genera
     covs = pd.DataFrame(blk[:, cov_idx], columns=[cols[i] for i in cov_idx])
     comps = pd.DataFrame(blk[:, comp_idx], columns=[cols[i] for i in comp_idx])
     sex = pd.DataFrame({"sex": rng.choice(["F", "M"], n)})
+    adj = pd.DataFrame(index=range(n))
+    for c in spec.adjusters:
+        x = blk[:, cols.index(c)]
+        linear = c in spec.adjuster_only
+        basis = rcs_basis(x, rcs_knots(x, spec.spline_knots), include_linear=linear)
+        for k in range(basis.shape[1]):
+            adj[f"{c}_rcs{k + (0 if linear else 1)}"] = basis[:, k]
     return AnalysisData(
         ids=np.array([f"sim{i}" for i in range(n)], dtype=object), cpc=cpc,
         readout=to_marginal(y, spec), siblings={}, covariates=covs, comparators=comps,
         nuisance=covs.copy(), suppression=np.zeros(n), strata=make_strata(sex, 10),
         curves=np.zeros((n, 1)), grid=np.zeros(1), variability=None, key=spec.key,
-        meta={"scenario": scenario, "size": size})  # fmt: skip
+        meta={"scenario": scenario, "size": size}, adjusters=adj)  # fmt: skip

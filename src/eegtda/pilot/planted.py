@@ -23,7 +23,7 @@ from __future__ import annotations
 import numpy as np
 
 from eegtda.config import Config
-from eegtda.pilot.common import PatientInputs, mean_se, rate
+from eegtda.pilot.common import PatientInputs, Progress, mean_se, rate
 from eegtda.topology import stage as stage4
 from eegtda.topology.candidates import CANDIDATE_RANKINGS, h1_readouts
 from eegtda.topology.graph_topology import (
@@ -111,7 +111,10 @@ def planted_report(cfg: Config, inputs) -> dict:  # noqa: ANN001 (iterable of Pa
     pats = list(inputs)
     n_vec = int(getattr(pt, "planted_surrogate_vectors", 80))
     n_perm = cfg.topology.perm_null_orders
+    prog = Progress("planted rings", len(pats))
     for i, inp in enumerate(pats):
+        if i:
+            prog.step(i - 1)
         rng = make_rng(cfg.project.seed, "stage7", "planted", i)
         sd = window_noise_sd(inp)
         w = len(inp.z)
@@ -146,6 +149,8 @@ def planted_report(cfg: Config, inputs) -> dict:  # noqa: ANN001 (iterable of Pa
                 if sn and base_static_s is not None:
                     _record(rec, (tag, "surr", "static", k), surr_readouts(zz.mean(axis=0), "static"),
                             base_static_s)  # fmt: skip
+    if pats:
+        prog.step(len(pats) - 1)
     sd_between: dict = {}
     for tag in CANDIDATE_RANKINGS:
         for null in ("own", "surr"):

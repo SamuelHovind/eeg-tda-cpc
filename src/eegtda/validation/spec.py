@@ -60,6 +60,9 @@ class CohortSpec:
     share_min_8: float
     share_min_16: float
     block_reliability: list[float | None] = field(default_factory=list)  # split-half, per column
+    adjusters: list[str] = field(default_factory=list)  # Stage 9 M0 spline adjusters in the block
+    adjuster_only: list[str] = field(default_factory=list)  # adjusters that are not comparators
+    spline_knots: int = 4
     meta: dict[str, Any] = field(default_factory=dict)
 
     @property
@@ -71,7 +74,8 @@ class CohortSpec:
         return bool(np.allclose(self.quantiles, np.round(self.quantiles)))
 
     def comparator_columns(self) -> list[str]:
-        return [c for c in self.block_columns if c not in self.covariates]
+        return [c for c in self.block_columns
+                if c not in self.covariates and c not in self.adjuster_only]  # fmt: skip
 
     def scaled(self, factor: float, reliability: float | None = None) -> CohortSpec:
         """The same cohort with every group scaled by `factor` (e.g. the 16-minute group)."""
@@ -140,6 +144,9 @@ def load_spec(export_dir: Path, key: str | None = None, subset: str = "confirmat
         share_min_16=_num(s8.get("share_min_16"), "share_min_16"),
         block_reliability=[None if (v is None or isinstance(v, str)) else float(v)
                            for v in (block.get("reliability") or [None] * len(block["columns"]))],
+        adjusters=[c for c in (s8.get("adjusters") or []) if c in block["columns"]],
+        adjuster_only=[c for c in (s8.get("adjuster_only") or []) if c in block["columns"]],
+        spline_knots=int(s8.get("spline_knots") or 4),
         meta={"subset": subset, "share_non_suppressed": share, "n_pilot": s8.get("n_pilot"),
               "verdict": trace.get("verdict")},
     )  # fmt: skip

@@ -34,7 +34,8 @@ def fast(cfg: Config) -> Config:
 
 
 def write_cohort(cfg: Config, n: int = 240, effect: str = "none", seed: int = 0,
-                 suppressed_share: float = 0.05, size: float = 0.8) -> Config:  # fmt: skip
+                 suppressed_share: float = 0.05, size: float = 0.8,
+                 surrogates: bool = False) -> Config:  # fmt: skip
     cfg = fast(cfg)
     paths = Paths.from_config(cfg)
     rng = np.random.default_rng(seed)
@@ -79,7 +80,9 @@ def write_cohort(cfg: Config, n: int = 240, effect: str = "none", seed: int = 0,
             f.parent.mkdir(parents=True, exist_ok=True)
         z = rng.normal(0, 0.05, (8, 171))
         halves = z[:, None, :] + rng.normal(0, 0.02 + 0.1 * rel[i], (8, 2, 171))
-        np.savez(paths.connectivity(pid), window_id=wid, z_theta_alpha=z, z_theta_alpha_halves=halves)
+        extra = {"surrogates_theta_alpha": rng.normal(0, 0.05, (8, 4, 171))} if surrogates else {}
+        np.savez(paths.connectivity(pid), window_id=wid, z_theta_alpha=z, z_theta_alpha_halves=halves,
+                 **extra)  # fmt: skip
         topo = {
             "selected_window_id": wid,
             f"{KEY_PREFIX}_bars": np.array(readout[i]),
@@ -88,6 +91,10 @@ def write_cohort(cfg: Config, n: int = 240, effect: str = "none", seed: int = 0,
         for r in READOUTS:
             if r != "bars":
                 topo[f"{KEY_PREFIX}_{r}"] = np.array(rng.normal())
+        if surrogates:  # a surrogate-null window-mean candidate too (chain check tests)
+            alt = "cand_residperm_surr_win"
+            topo.update({f"{alt}_{r}": topo[f"{KEY_PREFIX}_{r}"] for r in READOUTS})
+            topo[f"{alt}_excess"] = topo[f"{KEY_PREFIX}_excess"]
         np.savez(paths.topology(pid), **topo)
         row = {"patient_id": pid, "nu_recorded_min": rng.uniform(10, 60), "nu_frac_unusable": rng.random() * 0.3,
                "nu_edge_noise_sd": rng.uniform(0.01, 0.03), "nu_day": float(rng.choice([1, 2])),
