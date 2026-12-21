@@ -48,7 +48,7 @@ preprocessing:
   target_sfreq_hz: 128       # proposed
   bandpass_hz: [0.5, 45.0]
   mains_hz: 50.0             # used by the Stage 2 mains-power artifact flag; no site column to set it per site
-  notch_hz: [50.0, 60.0]     # Stage 1 notches both (site unknown); outside the analysis band
+  notch_hz: [50.0]           # Oslo mains (60 Hz dropped 2026-12-21: outside the band, near Nyquist)
   # The reference scheme (average | laplacian) is a locked decision applied when windows are loaded
   # (Stages 2-3), NOT in Stage 1: Stage 1 stores the recording-reference signal so the pilot can
   # still choose the scheme without re-reading and re-resampling every EDF.
@@ -88,6 +88,12 @@ connectivity:
                              # construction; a shared rhythm that keeps its phase (stable
                              # oscillation, ECG, periodic discharges) leaks coupling into it.
                              # Simulation and npz evidence: connectivity/surrogate_null.py
+  # Milestone 1 (2026-12-21): one pooled dwPLI^2 per patient over the analysis_minutes windows,
+  # with a balanced shared-sign block surrogate null (connectivity/pooled.py)
+  pooled: true
+  pooled_block: 8            # sub-epochs per sign-flip block (scripts/m1_calibration_sim.py)
+  pooled_n_surrogates: 100
+  pooled_subbands: {theta: [4.0, 8.0], alpha: [8.0, 13.0]}   # [lo, hi) Hz, descriptive check
 
 topology:
   maxdim: 1

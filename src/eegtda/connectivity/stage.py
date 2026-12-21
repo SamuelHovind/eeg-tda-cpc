@@ -38,6 +38,7 @@ from eegtda.connectivity.dwpli import (
     split_halves,
     subepoch_spectra,
 )
+from eegtda.connectivity.pooled import block_stats, choose_windows, patient_network
 from eegtda.connectivity.surrogate_null import (
     block_for,
     fraction_above,
@@ -51,6 +52,7 @@ from eegtda.schemas import N_CHANNELS, window_benchmark_columns
 from eegtda.utils.logging import get_logger
 from eegtda.utils.seeds import make_rng
 from eegtda.windows.subepochs import str_to_mask, subepoch_plan
+from eegtda.windows.windowing import windows_for_minutes
 
 log = get_logger("connectivity.stage")
 RULES = ("all_clean", "fixed_k")
@@ -120,6 +122,14 @@ def connectivity_for_patient(
     surr = np.full((n, n_surr, n_edges), np.nan, dtype=np.float32)  # primary band, primary scale
     bench: list[dict[str, float]] = [{} for _ in range(n)]
     cache: dict[str, tuple[np.ndarray, float]] = {}
+    # Milestone 1 pooled patient network: the windows are chosen before the loop
+    pn_pos, pn_mixed = np.array([], dtype=int), False
+    if cfg.connectivity.pooled:
+        n_pn = windows_for_minutes(cfg, float(cfg.decisions.get("window_length_s")))
+        pn_pos, pn_mixed = choose_windows(table, primary, n_pn,
+                                          make_rng(cfg.project.seed, "stage3", patient_id, "pooled"))  # fmt: skip
+    pn_stats: dict[int, dict[str, np.ndarray]] = {}
+    pn_freqs: np.ndarray | None = None
 
     for pos, row in enumerate(table.itertuples(index=False)):
         rid = str(row.recording_id)
@@ -150,6 +160,11 @@ def connectivity_for_patient(
             zz, hh, spec = window_connectivity(x, sfreq, lims[b], designs[b], used, taper)
             z[b][pos], zh[b][pos], n_used[b][pos] = zz, hh, used.size
             used_idx[b], mean_w[b] = used, float(zz.mean())
+            if b == primary and pos in set(pn_pos.tolist()):
+                pn_stats[pos] = block_stats(spec, int(cfg.connectivity.pooled_block))
+                if pn_freqs is None:
+                    f = np.fft.rfftfreq(int(round(designs[b].sub_epoch_s * sfreq)), 1.0 / sfreq)
+                    pn_freqs = f[(f >= lims[b][0]) & (f <= lims[b][1])]
             if b == primary and row.scale == "primary" and cfg.connectivity.n_surrogates > 0:
                 srng = make_rng(
                     cfg.project.seed, "stage3", patient_id, int(row.window_id), b, "surrogate"
@@ -188,7 +203,32 @@ def connectivity_for_patient(
     # the surrogate edge vectors themselves (Stage 4 surrogate null): primary band, 60 s windows
     m = (table["scale"] == "primary").to_numpy()
     arrays[f"surrogates_{primary}"] = surr[m]
+    if pn_pos.size and len(pn_stats) == pn_pos.size and pn_freqs is not None:
+        arrays.update(pooled_arrays(cfg, patient_id, table, pn_pos, pn_mixed,
+                                    [pn_stats[p] for p in pn_pos], pn_freqs))  # fmt: skip
     return arrays, out_table
+
+
+def pooled_arrays(cfg: Config, patient_id: str, table: pd.DataFrame, pos: np.ndarray, mixed: bool,
+                  stats: list[dict[str, np.ndarray]], freqs: np.ndarray) -> dict[str, np.ndarray]:  # fmt: skip
+    """pn_* arrays: the pooled patient network of the primary band (`ta`) and its sub-bands,
+    with balanced surrogates, halves and the chosen windows' day, amplitude and suppression."""
+    bins: dict[str, np.ndarray | None] = {"ta": None}
+    for name, (lo, hi) in (cfg.connectivity.pooled_subbands or {}).items():
+        mask = (freqs >= float(lo)) & (freqs < float(hi))
+        if mask.any():
+            bins[name] = mask
+    rng = make_rng(cfg.project.seed, "stage3", patient_id, "pooled_surrogates")
+    pn = patient_network(stats, int(cfg.connectivity.pooled_n_surrogates), rng, bins)
+    rows = table.reset_index(drop=True).iloc[pos]
+    out = {f"pn_{k}": np.asarray(v, dtype=np.float32 if "surrogates" in k else float)
+           for k, v in pn.items()}  # fmt: skip
+    out["pn_window_id"] = rows["window_id"].to_numpy(dtype=np.int64)
+    out["pn_mixed_days"] = np.array(bool(mixed))
+    for col, key in (("days_from_arrest", "pn_day"), ("amplitude_rms_uv", "pn_amplitude"),
+                     ("suppression_fraction", "pn_suppression")):  # fmt: skip
+        out[key] = np.array(float(rows[col].astype(float).mean()) if col in rows else np.nan)
+    return out
 
 
 def run(cfg: Config, patient_id: str | None = None) -> None:

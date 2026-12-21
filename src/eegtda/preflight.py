@@ -1,0 +1,80 @@
+"""Preflight check before the first real-data run (2026-12-21). Read-only; prints counts only.
+
+  python -m eegtda.preflight --config CFG
+
+Checks: Python and package versions, free disk at the results folder, metadata.csv readable with
+the configured columns, how many listed EDF and JSON files exist, and from the JSON sidecars how
+many recordings have all 19 channels, their sampling rates and units. Exit code 1 if something
+blocks Stage 0.
+"""
+
+from __future__ import annotations
+
+import argparse
+import platform
+import shutil
+import sys
+from collections import Counter
+from pathlib import Path
+
+from eegtda.cohort.metadata import _PathResolver, layout_features, read_channels, read_metadata
+from eegtda.config import Config
+
+
+def _mask(n: int) -> str:
+    return "<5" if 0 < n < 5 else str(n)
+
+
+def main(argv: list[str] | None = None, cfg: Config | None = None) -> int:
+    if cfg is None:
+        ap = argparse.ArgumentParser(prog="python -m eegtda.preflight")
+        ap.add_argument("--config", default="configs/default.yaml")
+        cfg = Config.load(ap.parse_args(argv).config, allow_proposed=True)
+    ok = True
+    import numpy
+    import scipy
+
+    print(f"python {platform.python_version()}, numpy {numpy.__version__}, scipy {scipy.__version__}")
+    from eegtda.paths import Paths
+
+    res = Paths.from_config(cfg).results
+    res.mkdir(parents=True, exist_ok=True)
+    print(f"free disk at results: {shutil.disk_usage(res).free / 1e9:.1f} GB")
+    try:
+        md = read_metadata(cfg)
+    except Exception as e:  # noqa: BLE001
+        print(f"BLOCKING: metadata.csv: {type(e).__name__}: {e}")
+        return 1
+    print(f"metadata rows: {_mask(len(md))}, patients: {_mask(md['patient_key'].nunique())}")
+    resolve = _PathResolver(Path(cfg.dataset.metadata_csv).parent)
+    edf = [resolve(v) for v in md["edf_file"]]
+    js = [resolve(v) for v in md["json_file"]]
+    n_edf, n_js = sum(p is not None for p in edf), sum(p is not None for p in js)
+    print(f"EDF files found: {_mask(n_edf)} of {_mask(len(edf))}; JSON sidecars: {_mask(n_js)} of {_mask(len(js))}")
+    ok &= n_edf > 0 and n_js > 0
+    complete, fs, units, issues, bad = 0, Counter(), Counter(), Counter(), 0
+    for p in js:
+        if p is None:
+            continue
+        try:
+            f = layout_features(read_channels(p), cfg.dataset.channel_aliases)
+        except Exception:  # noqa: BLE001
+            bad += 1
+            continue
+        complete += bool(f["eeg_complete"])
+        fs[f["eeg_fs_hz"]] += 1
+        units[f["eeg_unit"] or "?"] += 1
+        if f["layout_issue"]:
+            issues[f["layout_issue"]] += 1
+    print(f"sidecars with all 19 EEG channels: {_mask(complete)}; unreadable: {_mask(bad)}")
+    print("sampling rates (Hz): " + ", ".join(f"{k:g}: {_mask(v)}" for k, v in fs.most_common(6)))
+    print("units: " + ", ".join(f"{k}: {_mask(v)}" for k, v in units.most_common(6)))
+    if issues:
+        print("layout issues: " + ", ".join(f"{k}: {_mask(v)}" for k, v in issues.most_common()))
+    ok &= complete > 0
+    print("preflight " + ("OK" if ok else "BLOCKING problems above"))
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

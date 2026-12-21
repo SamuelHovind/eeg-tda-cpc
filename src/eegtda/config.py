@@ -105,6 +105,12 @@ class ConnectivityCfg:
     n_surrogates: int  # within-window surrogate null per primary-band 60 s window (0 = off)
     surrogate_method: str = "signflip"  # signflip | shift (connectivity/surrogate_null.py)
     surrogate_block_s: float = 12.0  # sign-flip block length in seconds (surrogate_null.block_for)
+    # Milestone 1 pooled patient network (connectivity/pooled.py, 2026-12-21)
+    pooled: bool = True
+    pooled_block: int = 8  # sub-epochs per balanced sign-flip block (m1_calibration_sim.py)
+    pooled_n_surrogates: int = 100
+    pooled_subbands: dict[str, list[float]] = field(
+        default_factory=lambda: {"theta": [4.0, 8.0], "alpha": [8.0, 13.0]})  # [lo, hi) Hz
 
 
 @dataclass(frozen=True)
@@ -120,6 +126,9 @@ class TopologyCfg:
     # analysis_minutes subset
     max_windows: int | None = 60
     surrogate_null_vectors: int = 400  # pooled surrogate vectors for the window-mean surrogate null
+    # False: Stage 4 computes only the Milestone 1 readouts (topology/m1.py), not the 60 legacy
+    # window-level candidates (much faster; the legacy Stage 7-9 then have nothing to read)
+    legacy_candidates: bool = True
 
 
 @dataclass(frozen=True)

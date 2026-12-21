@@ -221,4 +221,38 @@ def run_stage(
     log.info(
         "Running stage %d on %d patients (subset=%s, jobs=%d)", stage.id, len(ids), subset, n_jobs
     )
-    Parallel(n_jobs=n_jobs)(delayed(_run_one)(stage, cfg, pid) for pid in ids)
+    res = Parallel(n_jobs=n_jobs)(delayed(_safe_one)(stage, cfg, pid) for pid in ids)
+    report_failures(cfg, stage, [r for r in res if r is not None], len(ids))
+
+
+def _safe_one(stage: Stage, cfg: Config, patient_id: str) -> tuple[str, str, str] | None:
+    """One patient; a failure is caught and returned (id, error type, message) so that one bad
+    recording does not stop the run (2026-12-21)."""
+    try:
+        _run_one(stage, cfg, patient_id)
+        return None
+    except Exception as e:  # noqa: BLE001 - every failure is reported by type below
+        return patient_id, type(e).__name__, str(e)[:500]
+
+
+def report_failures(cfg: Config, stage: Stage, fails: list[tuple[str, str, str]], n: int) -> None:
+    """Write results/failures/stage{N}.json (patient ids and messages: stays on the secure side)
+    and log only counts by error type. Raises if every patient failed."""
+    import json
+    from collections import Counter
+
+    from eegtda.paths import Paths
+
+    out = Paths.from_config(cfg).results / "failures"
+    out.mkdir(parents=True, exist_ok=True)
+    f = out / f"stage{stage.id}.json"
+    f.write_text(json.dumps([{"patient_id": p, "error": t, "message": m} for p, t, m in fails],
+                            indent=1), encoding="utf-8")  # fmt: skip
+    if not fails:
+        log.info("Stage %d: all %d patients done", stage.id, n)
+        return
+    by_type = Counter(t for _, t, _ in fails)
+    log.warning("Stage %d: %d of %d patients failed (%s); details in %s", stage.id, len(fails), n,
+                ", ".join(f"{t}: {c}" for t, c in by_type.most_common()), f)  # fmt: skip
+    if len(fails) == n:
+        raise RuntimeError(f"Stage {stage.id}: every patient failed; first error: {fails[0][1]}: {fails[0][2]}")

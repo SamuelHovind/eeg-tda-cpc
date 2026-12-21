@@ -41,6 +41,35 @@ eegtda confirm                                      # exactly once
 eegtda run 10
 ```
 
+## Milestone 1 (outcome-blind, Aim 1; 2026-12-21)
+
+The project was downscaled after two independent reviews (2026-12-18). Milestone 1 asks only
+whether real post-arrest EEG has measurable, calibrated, reliable topology that differs from
+clique counts. Stages 8-9 are frozen until it passes and the clinical covariates arrive.
+
+```
+python -m eegtda.preflight --config CFG                  # read-only checks, counts only
+eegtda run 0 --config CFG                                  # cohort, split, pilot
+eegtda run 1|2|3|4 --config CFG --subset pilot --allow-proposed --jobs N
+python -m eegtda.milestone1 --config CFG --subset pilot    # development: all 4 candidates
+# fix configs/m1_rules.yaml (primary_candidate, gates), then outcome-blind on everyone else:
+eegtda run 1|2|3|4 --config CFG --subset all --allow-proposed --jobs N
+python -m eegtda.milestone1 --config CFG --subset replication
+```
+
+| Part | As built |
+| --- | --- |
+| Patient network | Stage 3, `connectivity/pooled.py`: one debiased wPLI^2 from all used sub-epochs of the `analysis_minutes` windows (earliest day with enough usable windows; else the first ones over both days, flagged), 4-13 Hz plus theta [4, 8) and alpha [8, 13) |
+| Null | Balanced shared-sign block surrogates (`connectivity.pooled_block` sub-epochs per block, exactly half the blocks flipped, 100 surrogates). The old per-window surrogate kept about 21 % of a stable coupling and was identical to the data in 6 % of draws |
+| Halves | First and second half of the windows, each balanced on its own |
+| Readouts | Stage 4, `topology/m1.py`: residual permutation with or without distance terms x (maxlog: longest H1 bar as log(death/birth), excess over the surrogates' median; bars: bars above the surrogates' 5 % threshold). Area is a benchmark only |
+| Gates | `milestone1.py`, rules in `configs/m1_rules.yaml`: measurable, calibrated (edge lower tail), reliable, unique beyond comparators, sensitive (planted 4-6 rings) |
+| Speed | `topology.legacy_candidates: false` skips the 60 window-level candidates |
+| Robustness | Per-patient failures are caught and counted by type (`results/failures/stageN.json`) |
+| Switched off | Stage 5, Stages 8-9, the 16-minute AMBER amendment, the 60 Hz notch |
+
+Calibration and sensitivity of the balanced surrogate: `scripts/m1_calibration_sim.py`.
+
 ## Implementation status
 
 - [x] 0. Cohort: ingestion, channel mapping, analysis set (days, layout, duplicates), split, pilot, flow table
