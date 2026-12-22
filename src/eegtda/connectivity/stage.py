@@ -30,6 +30,7 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
+from eegtda.benchmarks.signal_measures import signal_measures
 from eegtda.config import Config
 from eegtda.connectivity.dwpli import (
     SubEpochDesign,
@@ -38,7 +39,15 @@ from eegtda.connectivity.dwpli import (
     split_halves,
     subepoch_spectra,
 )
-from eegtda.connectivity.pooled import block_stats, choose_windows, patient_network
+from eegtda.connectivity.pooled import (
+    block_stats,
+    choose_windows,
+    cross_blocks,
+    estimate,
+    pair_count,
+    patient_network,
+    signed_coupling,
+)
 from eegtda.connectivity.surrogate_null import (
     block_for,
     fraction_above,
@@ -123,12 +132,14 @@ def connectivity_for_patient(
     bench: list[dict[str, float]] = [{} for _ in range(n)]
     cache: dict[str, tuple[np.ndarray, float]] = {}
     # Milestone 1 pooled patient network: the windows are chosen before the loop
-    pn_pos, pn_mixed = np.array([], dtype=int), False
+    pn_pos, pn_info = np.array([], dtype=int), {}
     if cfg.connectivity.pooled:
         n_pn = windows_for_minutes(cfg, float(cfg.decisions.get("window_length_s")))
-        pn_pos, pn_mixed = choose_windows(table, primary, n_pn,
-                                          make_rng(cfg.project.seed, "stage3", patient_id, "pooled"))  # fmt: skip
+        pn_pos, pn_info = choose_windows(table, primary, n_pn)
     pn_stats: dict[int, dict[str, np.ndarray]] = {}
+    pn_cross: dict[int, np.ndarray] = {}
+    pn_x: dict[int, np.ndarray] = {}  # the chosen windows themselves, for the signal measures
+    pn_power: dict[int, np.ndarray] = {}  # (C, F) summed power of the same sub-epochs
     pn_freqs: np.ndarray | None = None
 
     for pos, row in enumerate(table.itertuples(index=False)):
@@ -161,7 +172,10 @@ def connectivity_for_patient(
             z[b][pos], zh[b][pos], n_used[b][pos] = zz, hh, used.size
             used_idx[b], mean_w[b] = used, float(zz.mean())
             if b == primary and pos in set(pn_pos.tolist()):
-                pn_stats[pos] = block_stats(spec, int(cfg.connectivity.pooled_block))
+                blk = int(cfg.connectivity.pooled_block)
+                pn_stats[pos] = block_stats(spec, blk)
+                pn_cross[pos], pn_x[pos] = cross_blocks(spec, blk), x
+                pn_power[pos] = (np.abs(spec[: len(spec) // blk * blk]) ** 2).sum(axis=0)
                 if pn_freqs is None:
                     f = np.fft.rfftfreq(int(round(designs[b].sub_epoch_s * sfreq)), 1.0 / sfreq)
                     pn_freqs = f[(f >= lims[b][0]) & (f <= lims[b][1])]
@@ -204,15 +218,28 @@ def connectivity_for_patient(
     m = (table["scale"] == "primary").to_numpy()
     arrays[f"surrogates_{primary}"] = surr[m]
     if pn_pos.size and len(pn_stats) == pn_pos.size and pn_freqs is not None:
-        arrays.update(pooled_arrays(cfg, patient_id, table, pn_pos, pn_mixed,
-                                    [pn_stats[p] for p in pn_pos], pn_freqs))  # fmt: skip
+        arrays.update(pooled_arrays(cfg, patient_id, table, pn_pos, pn_info,
+                                    [pn_stats[p] for p in pn_pos],
+                                    [pn_power[p] for p in pn_pos], pn_freqs))
+        rng = make_rng(cfg.project.seed, "stage3", patient_id, "pair_count")
+        h = (pn_pos.size + 1) // 2  # the same split as patient_network
+        parts = {"": pn_pos, "_h0": pn_pos[:h], "_h1": pn_pos[h:]}
+        sig = {k: signal_measures([pn_x[p] for p in v], sfreq) for k, v in parts.items()}
+        cnt = {k: pair_count(np.concatenate([pn_cross[p] for p in v]), rng) for k, v in parts.items()}
+        arrays["pn_signal"] = sig[""]
+        arrays["pn_signal_halves"] = np.stack([sig["_h0"], sig["_h1"]])
+        arrays["pn_pair_count"] = np.array(cnt[""])
+        arrays["pn_pair_count_halves"] = np.array([cnt["_h0"], cnt["_h1"]])  # fmt: skip
     return arrays, out_table
 
 
-def pooled_arrays(cfg: Config, patient_id: str, table: pd.DataFrame, pos: np.ndarray, mixed: bool,
-                  stats: list[dict[str, np.ndarray]], freqs: np.ndarray) -> dict[str, np.ndarray]:  # fmt: skip
+def pooled_arrays(cfg: Config, patient_id: str, table: pd.DataFrame, pos: np.ndarray,
+                  info: dict[str, float], stats: list[dict[str, np.ndarray]],
+                  power: list[np.ndarray], freqs: np.ndarray) -> dict[str, np.ndarray]:  # fmt: skip
     """pn_* arrays: the pooled patient network of the primary band (`ta`) and its sub-bands,
-    with balanced surrogates, halves and the chosen windows' day, amplitude and suppression."""
+    with balanced surrogates, halves, the signed coupling (whole and halves), each window's own
+    estimate (pn_ta_windows: does pooling hold?), the spectrum of power and coupling, and the
+    chosen windows' day, span, amplitude and suppression."""
     bins: dict[str, np.ndarray | None] = {"ta": None}
     for name, (lo, hi) in (cfg.connectivity.pooled_subbands or {}).items():
         mask = (freqs >= float(lo)) & (freqs < float(hi))
@@ -224,7 +251,18 @@ def pooled_arrays(cfg: Config, patient_id: str, table: pd.DataFrame, pos: np.nda
     out = {f"pn_{k}": np.asarray(v, dtype=np.float32 if "surrogates" in k else float)
            for k, v in pn.items()}  # fmt: skip
     out["pn_window_id"] = rows["window_id"].to_numpy(dtype=np.int64)
-    out["pn_mixed_days"] = np.array(bool(mixed))
+    out.update({f"pn_{k}": np.array(v) for k, v in info.items()})
+    h = (len(stats) + 1) // 2  # the same split as patient_network
+    out["pn_ta_signed"] = signed_coupling(stats, power)
+    out["pn_ta_signed_halves"] = np.stack([signed_coupling(stats[:h], power[:h]),
+                                           signed_coupling(stats[h:], power[h:])])  # fmt: skip
+    out["pn_ta_windows"] = np.stack([estimate(**s) for s in stats])
+    whole = {k: np.concatenate([s[k] for s in stats]) for k in ("b1", "b2", "ba")}
+    out["pn_freqs"] = np.asarray(freqs, dtype=float)
+    out["pn_z_by_freq"] = np.array([estimate(**whole, bins=np.arange(freqs.size) == i).mean()
+                                    for i in range(freqs.size)])  # fmt: skip
+    pw = np.mean(power, axis=0)
+    out["pn_power_by_freq"] = (pw / pw.sum(axis=1, keepdims=True)).mean(axis=0)
     for col, key in (("days_from_arrest", "pn_day"), ("amplitude_rms_uv", "pn_amplitude"),
                      ("suppression_fraction", "pn_suppression")):  # fmt: skip
         out[key] = np.array(float(rows[col].astype(float).mean()) if col in rows else np.nan)

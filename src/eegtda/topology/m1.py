@@ -1,26 +1,37 @@
-"""Milestone 1 readouts (2026-12-21) on the pooled patient network (connectivity/pooled.py).
+"""Milestone 1 Betti-1 readouts (version 2, 2026-12-22) on the pooled patient network.
 
-Candidates: ranking residual_perm with or without the electrode-distance terms, x readout
-  maxlog  longest H1 bar scored as log(death / birth) in rank (edge-density) units, as the excess
-          over the median of the patient's balanced surrogates. A loop born early, among the
-          strongest edges, is rare by chance and scores high; death - birth would score a bar from
-          0.05 to 0.15 the same as one from 0.45 to 0.55 (log ratio 1.10 vs 0.20).
-  bars    number of H1 bars whose log ratio exceeds the surrogates' upper 5 % threshold for maxlog
-          (`thresholds`); bars >= 1 is the same event as "maxlog significant at 5 %".
-Benchmark (not a candidate): area, the total H1 persistence minus the surrogates' mean, which the
-Euler identity ties to clique counts (formalisation Theorem 7.4).
-Surrogate-as-data: each surrogate scored against the others gives the null's own false-positive
-rate (calibration gate, both tails).
+Ranking: dwPLI^2 residuals after electrode levels and electrode-distance quartiles, rank filtration
+of the clique complex (topology/graph_topology.py). Every readout is the excess over the median of
+the patient's balanced surrogates, which go through identical steps.
+
+Candidates
+  longest_avg  log(death / birth) of the longest H1 bar, averaged over noise
+  count_avg    number of loops open at 5, 10, 15, 20 and 25 % edge density (mean), averaged over noise
+Benchmark (expected to be largely redundant with clique counts, Euler identity)
+  total        total H1 persistence
+Descriptive
+  maxlog       the longest bar without noise averaging (the version 1 readout)
+  loop_nodes   electrodes in the shortest cycle through the edge that opens the longest loop;
+               4 is also what ONE lagged source pair produces through volume conduction
+
+Averaging over noise: AVG_DRAWS copies of the network, each edge shifted by its own surrogate SD,
+scored and averaged. One chance cross-connection closes a 4-electrode loop, so a single reading is
+unstable. In 600 simulated patients the split-half reliability rose from 0.74 to 0.87 (longest)
+and from 0.79 to 0.89 (count); the numbers say which readout to prefer, not what to expect on
+real EEG. A high value is a property of the sensor network, not evidence of a cortical ring.
 """
 
 from __future__ import annotations
 
 import numpy as np
 
-from eegtda.topology.graph_topology import edge_filtration, flag_persistence, ranking_input
+from eegtda.topology.graph_topology import edge_filtration, flag_complex, flag_persistence, residual
 
-M1_RANKINGS = {"residperm": ("residual_perm", False), "residperm_dist": ("residual_perm", True)}
-M1_READOUTS = ("maxlog", "bars")
+CANDIDATES = ("longest_avg", "count_avg")
+BENCHMARK = "total"
+READOUTS = (*CANDIDATES, BENCHMARK, "maxlog")
+AVG_DRAWS = 20
+COUNT_DENSITIES = (0.05, 0.10, 0.15, 0.20, 0.25)
 
 
 def thresholds(vals: np.ndarray, alpha: float = 0.05, axis: int = 0) -> tuple[np.ndarray, np.ndarray]:
@@ -33,51 +44,68 @@ def thresholds(vals: np.ndarray, alpha: float = 0.05, axis: int = 0) -> tuple[np
     return np.take(v, n - k, axis=axis), np.take(v, k - 1, axis=axis)
 
 
-def h1(v: np.ndarray) -> np.ndarray:
-    """(n, 2) H1 bars of the rank filtration of v, in edge-density units (birth >= 1/E)."""
-    _, d1 = flag_persistence(edge_filtration(np.asarray(v, dtype=float), "norm"))
-    return np.asarray(d1, dtype=float).reshape(-1, 2)
+def bar_ranks(z: np.ndarray) -> np.ndarray:
+    """(n, 2) integer edge ranks (1 = strongest) at which each H1 bar of z's residual opens and closes."""
+    f = edge_filtration(residual(z, True), "norm")
+    d = np.asarray(flag_persistence(f)[1], dtype=float).reshape(-1, 2)
+    return np.rint(d * f.size).astype(int)
 
 
-def log_ratios(dgm: np.ndarray) -> np.ndarray:
-    return np.log(dgm[:, 1] / dgm[:, 0]) if dgm.size else np.zeros(0)
+def summary(z: np.ndarray) -> tuple[float, float, float]:
+    """(longest log ratio, mean loop count at COUNT_DENSITIES, total persistence) of one network."""
+    d, e = bar_ranks(z), np.asarray(z).size
+    if not d.size:
+        return 0.0, 0.0, 0.0
+    cuts = np.rint(np.array(COUNT_DENSITIES) * e)
+    open_ = (d[:, :1] <= cuts) & (d[:, 1:] > cuts)
+    return (float(np.log(d[:, 1] / d[:, 0]).max()), float(open_.sum(axis=0).mean()),
+            float((d[:, 1] - d[:, 0]).sum() / e))  # fmt: skip
 
 
-def summary(v: np.ndarray) -> tuple[float, float, np.ndarray]:
-    """(maxlog, total persistence, log ratios) of one ranked vector."""
-    d = h1(v)
-    lr = log_ratios(d)
-    return (float(lr.max()) if lr.size else 0.0), float((d[:, 1] - d[:, 0]).sum()), lr
+def loop_nodes(z: np.ndarray) -> float:
+    """Length of the shortest cycle through the edge that opens the longest loop (NaN: no loop)."""
+    d = bar_ranks(z)
+    if not d.size:
+        return float("nan")
+    birth = int(d[np.argmax(d[:, 1] / d[:, 0]), 0])
+    e = np.asarray(z).size
+    rank = np.rint(edge_filtration(residual(z, True), "norm") * e).astype(int)
+    edges = flag_complex(int(round((1 + np.sqrt(1 + 8 * e)) / 2))).edges
+    a, b = edges[np.flatnonzero(rank == birth)[0]]
+    nb: dict[int, list[int]] = {}
+    for i, j in edges[rank < birth]:
+        nb.setdefault(int(i), []).append(int(j))
+        nb.setdefault(int(j), []).append(int(i))
+    dist, queue = {int(a): 1}, [int(a)]
+    for x in queue:  # breadth first; the list grows while it is read
+        for y in nb.get(x, []):
+            if y not in dist:
+                dist[y] = dist[x] + 1
+                queue.append(y)
+    return float(dist.get(int(b), np.nan))
 
 
-def score(z: np.ndarray, surrogates: np.ndarray, ranking: str, distance: bool) -> dict[str, float | np.ndarray]:
-    """Readouts of one network against its surrogates, plus the surrogate-as-data values."""
-    m0, a0, lr0 = summary(ranking_input(z, ranking, distance))
-    s = [summary(ranking_input(v, ranking, distance)) for v in np.asarray(surrogates, dtype=float)]
-    sm = np.array([x[0] for x in s])
-    sa = np.array([x[1] for x in s])
-    q95 = float(thresholds(sm)[0])
-    n = sm.size
-    # leave-one-out: surrogate j against the others (its excess and whether it clears their q95)
-    loo_excess = np.empty(n)
-    loo_above = np.empty(n, dtype=bool)
-    loo_below = np.empty(n, dtype=bool)
-    for j in range(n):
-        rest = np.delete(sm, j)
-        loo_excess[j] = sm[j] - np.median(rest)
-        hi, lo = thresholds(rest)
-        loo_above[j], loo_below[j] = sm[j] > hi, sm[j] < lo
-    return {
-        "maxlog": m0 - float(np.median(sm)), "maxlog_raw": m0,
-        "bars": float(np.sum(lr0 > q95)),
-        "p_upper": (1 + np.sum(sm >= m0)) / (n + 1), "p_lower": (1 + np.sum(sm <= m0)) / (n + 1),
-        "area": a0 - float(sa.mean()),
-        "surr_maxlog": sm, "loo_excess": loo_excess, "loo_above": loo_above, "loo_below": loo_below,
-    }  # fmt: skip
+def score(z: np.ndarray, surrogates: np.ndarray, rng: np.random.Generator) -> dict[str, float]:
+    """Excess of each readout over the surrogate median, with rank p-values in both tails."""
+    s = np.asarray(surrogates, dtype=float)
+    nets = np.vstack([np.asarray(z, dtype=float)[None], s])
+    sd = s.std(axis=0)
+    raw = np.array([summary(v) for v in nets])
+    avg = np.zeros((len(nets), 2))
+    for _ in range(AVG_DRAWS):
+        avg += [summary(v)[:2] for v in nets + sd * rng.normal(size=nets.shape)]
+    cols = dict(zip(READOUTS, (avg[:, 0] / AVG_DRAWS, avg[:, 1] / AVG_DRAWS, raw[:, 2], raw[:, 0])))
+    out: dict[str, float] = {}
+    for k, v in cols.items():
+        out[k] = float(v[0] - np.median(v[1:]))
+        out[f"{k}_p_upper"] = float((1 + np.sum(v[1:] >= v[0])) / len(v))
+        out[f"{k}_p_lower"] = float((1 + np.sum(v[1:] <= v[0])) / len(v))
+    return out
 
 
 def plant_ring(z: np.ndarray, nodes: list[int], strength: float) -> np.ndarray:
-    """z with `strength` added to the edges of the chordless cycle through `nodes` (in order)."""
+    """z with `strength` added to the edges of the chordless cycle through `nodes` (in order).
+    A code check only: detecting it in noise says nothing about cortical rings."""
     n = int(round((1 + np.sqrt(1 + 8 * z.size)) / 2))
     iu = {(int(i), int(j)): k for k, (i, j) in enumerate(zip(*np.triu_indices(n, k=1)))}
     out = np.array(z, dtype=float)
@@ -86,23 +114,20 @@ def plant_ring(z: np.ndarray, nodes: list[int], strength: float) -> np.ndarray:
     return out
 
 
-def patient_readouts(conn: dict[str, np.ndarray], bands: tuple[str, ...] = ("ta", "theta", "alpha")
-                     ) -> dict[str, np.ndarray]:  # fmt: skip
-    """m1_* arrays for Stage 4 from Stage 3's pn_* arrays (empty if there is no pooled network).
-    Keys m1_{band}_{tag}_{field}; halves as m1_{band}_{tag}_half_{maxlog|bars} (2,)."""
+def patient_readouts(conn: dict[str, np.ndarray], rng: np.random.Generator,
+                     bands: tuple[str, ...] = ("ta", "theta", "alpha")) -> dict[str, np.ndarray]:  # fmt: skip
+    """m1_{band}_{readout}[_p_upper|_p_lower] and, for the pooled band, m1_ta_{readout}_half (2,)
+    and m1_ta_loop_nodes, from Stage 3's pn_* arrays (empty if there is no pooled network)."""
     out: dict[str, np.ndarray] = {}
     for band in bands:
         if f"pn_{band}_z" not in conn:
             continue
-        z = np.asarray(conn[f"pn_{band}_z"], dtype=float)
-        sv = np.asarray(conn[f"pn_{band}_surrogates"], dtype=float)
-        hz = np.asarray(conn[f"pn_{band}_halves"], dtype=float)
-        hs = np.asarray(conn[f"pn_{band}_half_surrogates"], dtype=float)
-        for tag, (ranking, dist) in M1_RANKINGS.items():
-            sc = score(z, sv, ranking, dist)
-            for k, v in sc.items():
-                out[f"m1_{band}_{tag}_{k}"] = np.asarray(v)
-            halves = [score(hz[i], hs[i], ranking, dist) for i in range(2)]
-            for k in ("maxlog", "bars"):
-                out[f"m1_{band}_{tag}_half_{k}"] = np.array([h[k] for h in halves], dtype=float)
+        sc = score(conn[f"pn_{band}_z"], conn[f"pn_{band}_surrogates"], rng)
+        out.update({f"m1_{band}_{k}": np.asarray(v) for k, v in sc.items()})
+        if band != "ta":
+            continue
+        out["m1_ta_loop_nodes"] = np.asarray(loop_nodes(conn["pn_ta_z"]))
+        halves = [score(conn["pn_ta_halves"][i], conn["pn_ta_half_surrogates"][i], rng) for i in range(2)]
+        for k in READOUTS:
+            out[f"m1_ta_{k}_half"] = np.array([h[k] for h in halves], dtype=float)
     return out

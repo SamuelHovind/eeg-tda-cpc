@@ -21,7 +21,7 @@ import numpy as np
 from eegtda.connectivity.dwpli import SubEpochDesign, subepoch_spectra
 from eegtda.connectivity.pooled import block_stats, patient_network
 from eegtda.topology.graph_topology import SCALP_XY
-from eegtda.topology.m1 import score
+from eegtda.topology.m1 import READOUTS, score
 
 FS, WIN_S, N_WIN, K = 128.0, 60.0, 8, 50
 DESIGN = SubEpochDesign(sub_epoch_s=2.0, overlap=0.5)
@@ -68,11 +68,12 @@ def patient(rng, bw: float, sigma: float, ring: float, block: int, n_surr: int) 
     pn = patient_network(stats, n_surr, rng, {"ta": None})
     z, sv = pn["ta_z"], pn["ta_surrogates"]
     q95, q05 = np.quantile(sv, 0.95, axis=0), np.quantile(sv, 0.05, axis=0)
-    sc = score(z, sv, "residual_perm", True)
-    return {"edge_up": float(np.mean(z > q95)), "edge_lo": float(np.mean(z < q05)),
-            "pat_up": sc["p_upper"] <= 0.05, "pat_lo": sc["p_lower"] <= 0.05,
-            "loo_up": float(sc["loo_above"].mean()), "excess": sc["maxlog"],
-            "mean_z": float(z.mean())}  # fmt: skip
+    sc = score(z, sv, rng)
+    out = {"edge_up": float(np.mean(z > q95)), "edge_lo": float(np.mean(z < q05)),
+           "mean_z": float(z.mean())}  # fmt: skip
+    for k in READOUTS:
+        out.update({f"{k}_up": sc[f"{k}_p_upper"] <= 0.05, f"{k}_lo": sc[f"{k}_p_lower"] <= 0.05})
+    return out
 
 
 def main(n_pat: int = 40, seed: int = 1, blocks=(6, 8, 12), n_surr: int = 100) -> list[dict]:

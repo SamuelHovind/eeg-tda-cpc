@@ -367,22 +367,28 @@ def test_stage3_pooled_network_with_balanced_surrogates(cfg_pilot, tmp_path):
     # balanced signs: none of the coupling survives (f = -1 / (K - 1) for a stationary coupling)
     assert abs(float(s[:, coupled].mean())) < 0.03
     assert np.isfinite(a["pn_amplitude"]) and np.isfinite(a["pn_suppression"])
-    # Stage 4, Milestone 1 only: readouts for both rankings and all three bands
+    # close-together windows of one recording, signed coupling, each window's own estimate
+    assert a["pn_n_recordings"] == 1 and 4 <= a["pn_span_min"] <= a["pn_recorded_min"]
+    assert a["pn_ta_signed"].shape == (171,) and a["pn_ta_signed_halves"].shape == (2, 171)
+    assert np.abs(a["pn_ta_signed"]).max() <= 1 and a["pn_ta_windows"].shape == (4, 171)
+    assert a["pn_signal"].shape == (14,) and np.isfinite(a["pn_signal_halves"]).all()
+    assert a["pn_pair_count"] >= 1 and a["pn_pair_count_halves"].shape == (2,)
+    assert a["pn_z_by_freq"].mean() == pytest.approx(z.mean())
+    # Stage 4, Milestone 1 only: readouts in all three bands
     from eegtda.topology.stage import topology_for_patient
 
     c4 = dataclasses.replace(c, topology=dataclasses.replace(c.topology, legacy_candidates=False))
     r = topology_for_patient(c4, "P1", a)
     for band in ("ta", "theta", "alpha"):
-        for tag in ("residperm", "residperm_dist"):
-            assert np.isfinite(r[f"m1_{band}_{tag}_maxlog"])
-            assert r[f"m1_{band}_{tag}_surr_maxlog"].shape == (n,)
-            assert r[f"m1_{band}_{tag}_half_maxlog"].shape == (2,)
+        for k in ("longest_avg", "count_avg", "total", "maxlog"):
+            assert np.isfinite(r[f"m1_{band}_{k}"]) and 0 < r[f"m1_{band}_{k}_p_upper"] <= 1
+    assert r["m1_ta_longest_avg_half"].shape == (2,)
     assert not any(k.startswith("cand_") for k in r)
     from eegtda.topology import stage as stage4
 
     stage4.run(c4, "P1")  # the stage entry point too (it logs n_windows)
     with np.load(Paths.from_config(c4).topology("P1")) as t:
-        assert int(t["n_windows"]) == 4 and "m1_ta_residperm_dist_maxlog" in t.files
+        assert int(t["n_windows"]) == 4 and "m1_ta_longest_avg" in t.files
 
 
 def test_preflight_counts_the_toy_dataset(cfg_pilot, tmp_path, capsys):

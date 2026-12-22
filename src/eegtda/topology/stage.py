@@ -134,7 +134,7 @@ def topology_for_patient(
 ) -> dict[str, np.ndarray] | dict:
     """Readouts for one patient from Stage 3 arrays; returns {'excluded': {...}} if too few windows."""
     s = settings(cfg)
-    m1 = patient_readouts(conn)
+    m1 = patient_readouts(conn, make_rng(cfg.project.seed, "stage4", patient_id, "m1"))
     if not cfg.topology.legacy_candidates:
         if not m1:
             return {"excluded": {"pooled_network": 0, "required_windows": s["n_windows"]}}

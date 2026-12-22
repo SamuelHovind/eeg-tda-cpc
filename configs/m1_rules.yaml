@@ -1,13 +1,14 @@
-# Milestone 1 gates (python -m eegtda.milestone1). Fix before the replication run; the pilot is
-# development data. See src/eegtda/milestone1.py for each gate's definition.
-version: 1
-seed: 20261221
+# Milestone 1 gates (python -m eegtda.milestone1), version 2 (2026-12-22). Outcome-blind. Fixed on
+# principle before the real pilot; never tuned on the npz test data or on simulations. Gate
+# definitions: src/eegtda/milestone1.py. Candidates: src/eegtda/topology/m1.py (CANDIDATES), each
+# judged on its own.
+version: 2
 population_suppression_max: 0.5     # mean suppression of the pooled windows below this
-primary_candidate: residperm_dist_maxlog   # the candidate whose gates decide Aim 1 on replication
 gates:
   min_excess: 0.10        # share flagged upper minus share flagged lower (edge level)
   max_lower_tail: 0.075   # pooled share of data edges below the surrogates' 5th percentile
   min_reliability: 0.5    # Spearman-Brown, halves of the windows
-  min_unique: 0.25        # share of the reliable variance not explained by the comparators
-  strength_sd: 4          # planted 4-ring strength, in surrogate edge SDs
-  min_detection: 0.8
+  min_unique: 0.25        # share of the reliable variance the comparators do not predict
+minutes:                  # could analysis_minutes be longer? reported, applied by hand
+  base: 8
+  keep_share: 0.95        # the longest length that keeps this share of the patients with `base`

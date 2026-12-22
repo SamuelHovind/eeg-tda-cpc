@@ -90,6 +90,50 @@ def global_efficiency(w: np.ndarray, d: np.ndarray | None = None) -> float:
     return float(np.mean(np.where(np.isfinite(off), 1.0 / off, 0.0)))
 
 
+def fiedler_value(w: np.ndarray) -> float:
+    """Second-smallest eigenvalue of the normalised Laplacian: how well connected the graph is."""
+    s = np.asarray(w, dtype=float).sum(axis=1)
+    d = np.where(s > 0, 1.0 / np.sqrt(np.maximum(s, 1e-300)), 0.0)
+    return float(np.linalg.eigvalsh(np.eye(len(s)) - d[:, None] * w * d[None])[1])
+
+
+def weight_statistics(z: np.ndarray) -> list[float]:
+    """Weight CV and skewness, electrode-strength CV, skewness and minimum (relative to the mean),
+    share of edges at or below zero. z: edge vector (debiased, so it can be negative)."""
+    def cv(v): return float(v.std() / v.mean()) if v.mean() > 0 else 0.0  # noqa: E704
+    def skew(v): return float(((v - v.mean()) ** 3).mean() / v.std() ** 3) if v.std() > 0 else 0.0  # noqa: E704
+    c, s = np.clip(np.asarray(z, dtype=float), 0, None), weights(z).sum(axis=1)
+    low = float(s.min() / s.mean()) if s.mean() > 0 else 0.0
+    return [cv(c), skew(c), cv(s), skew(s), low, float(np.mean(np.asarray(z) <= 0))]
+
+
+def modularity(w: np.ndarray) -> float:
+    """Newman's modularity Q of the greedy (Clauset-Newman-Moore) partition of a weighted graph."""
+    w = np.array(w, dtype=float)
+    np.fill_diagonal(w, 0.0)
+    m2 = w.sum()
+    if m2 <= 0:
+        return float("nan")
+    e = w / m2  # share of weight between communities; starts with one node each
+    a = e.sum(axis=1)
+    q = best = float(np.trace(e) - (a**2).sum())
+    while len(a) > 1:
+        gain = 2.0 * (e - np.outer(a, a))
+        gain[e <= 0] = -np.inf  # only connected communities merge
+        np.fill_diagonal(gain, -np.inf)
+        i, j = np.unravel_index(int(np.argmax(gain)), gain.shape)
+        if not np.isfinite(gain[i, j]):
+            break
+        i, j = min(i, j), max(i, j)
+        q += float(gain[i, j])
+        best = max(best, q)
+        e[i] += e[j]
+        e[:, i] += e[:, j]
+        a[i] += a[j]
+        e, a = np.delete(np.delete(e, j, 0), j, 1), np.delete(a, j)
+    return best
+
+
 def window_graph_measures(z: np.ndarray, n_channels: int = 19) -> dict[str, float]:
     w = weights(z, n_channels)
     d = shortest_paths(w)
