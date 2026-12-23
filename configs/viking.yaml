@@ -3,7 +3,8 @@
 extends: default.yaml
 
 dataset:
-  metadata_csv: null         # <- full path to metadata.csv; EDF and JSON files are found relative to it
+  metadata_csv: null         # <- full path to metadata.csv, e.g. "D:/viking/metadata.csv" (use / not \)
+  data_dir: null             # only if the EDF and JSON files are NOT in or below metadata.csv's folder
 
 paths:                       # outputs; use full paths to put them on a larger disk
   interim_dir: data/interim

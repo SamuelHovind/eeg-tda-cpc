@@ -10,6 +10,9 @@ Measures that pass are then tested once against CPC at discharge (1-2 / 3 / 4-5)
 
 ## The real run (secure side)
 
+**What to import:** only the code (about 1 MB): `configs docs scripts src README.md pyproject.toml`.
+Never `data/`, `results/`, `tests/` or `configs/local*.yaml`: they hold test data or refer to it.
+
 ```bash
 python scripts/env_check.py                                  # must end with "OK for the pipeline"
 export PYTHONPATH=src                                        # PowerShell: $env:PYTHONPATH = "src"
@@ -19,17 +22,26 @@ python -m eegtda.study --config configs/viking.yaml --jobs 4 # outcome-blind par
 python -m eegtda.study --config configs/viking.yaml --cpc    # the CPC test, once
 ```
 
+* **Check the preflight counts before going on.** From earlier counts of the real data: 2799 files, 1258
+  patients, all files found, 2612 files with all 19 electrodes; after Stage 0 about 551 patients
+  selected. Clearly other numbers mean a wrong path or column.
+* **Files:** `metadata.csv` lists each EDF and JSON. They are found by the listed path, relative to
+  `metadata.csv` (or `dataset.data_dir`), else by name in any subfolder. If several files share the
+  name and the folders do not settle it, the file counts as not found; it is never guessed. The data
+  are only read, never changed.
+* **Which data were used** and why the rest was not: `results/export/study/data_use.txt`. Every file and
+  every patient is in exactly one line.
 * No installation is needed. Required packages: numpy, scipy, pandas, pyarrow, PyYAML, joblib. If one is
   missing and there is no internet, fetch it outside for Python 3.9 and carry the folder in:
   `pip download pandas pyarrow joblib "numpy==2.0.2" -d wheels --python-version 39 --only-binary=:all: --platform win_amd64`
   (Linux: `--platform manylinux2014_x86_64`), then `pip install --no-index --find-links wheels pandas pyarrow joblib`.
-* Interrupted? Give the same command again; finished patients are skipped. Each stage
-  shows a progress bar with the time left; `--status` in a second window shows all stages.
+* Interrupted? Give the same command again; finished patients are skipped. Each stage shows a progress
+  bar with the time left; `--status` in a second window shows all stages.
 * The program picks the recording length, decides which measures go on, and refuses to run the CPC test
   twice or with changed code. Every rule is in `configs/m1_rules.yaml`.
 * Results to take out: `results/export/study/` only (counts of 1-4 masked, checked for IDs, file names,
-  dates). Read it first; `summary.txt` is the short version. `results/failures/` and everything else
-  contain patient IDs and stay inside.
+  dates). Read it first; `summary.txt` is the short version. Everything else contains patient IDs and
+  stays inside. `--export` writes the folder again.
 
 How it works: [`docs/pipeline.md`](docs/pipeline.md). The dataset and its limits:
 [`docs/dataset.md`](docs/dataset.md).

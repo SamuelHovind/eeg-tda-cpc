@@ -158,6 +158,9 @@ def table(rep: dict[str, Any]) -> list[str]:
     out = ["CPC test (CPC at discharge: 1-2 / 3 / 4-5; a positive trend = higher with worse outcome)"]
     if "note" in rep:
         out.append("  " + rep["note"])
+    if "losses" in rep:
+        out.append("  patients per CPC group: 1-2 / 3 / 4-5 / missing")
+        out += [f"    {' / '.join(v.values())}  {k}" for k, v in rep["losses"].items()]
     for n, v in rep.get("results", {}).items():
         out.append(f"  {n} ({v['part']}, n = {v['n']}): {verdict(v)}")
         num = lambda x: "-" if x is None else f"{x:.2f}"  # noqa: E731

@@ -36,6 +36,7 @@ from typing import Any
 import yaml
 
 from eegtda import cpc_test, milestone1, preflight
+from eegtda.cohort import data_use
 from eegtda.cohort.split import load_patient_ids
 from eegtda.config import Config
 from eegtda.paths import Paths
@@ -79,7 +80,7 @@ def fingerprint(cfg: Config) -> dict[str, Any]:
         h.update(f.relative_to(root).as_posix().encode() + f.read_bytes().replace(b"\r\n", b"\n"))
     both = h.copy()
     c = dataclasses.asdict(dataclasses.replace(cfg, decisions=None))  # type: ignore[arg-type]
-    c.pop("root"), c.pop("paths"), c["dataset"].pop("metadata_csv")
+    c.pop("root"), c.pop("paths"), c["dataset"].pop("metadata_csv"), c["dataset"].pop("data_dir")
     both.update(json.dumps(c, sort_keys=True, default=str).encode())
     for name in ("m1_rules.yaml", "decisions.yaml"):
         both.update((cfg.decisions.spec_path.parent / name).read_bytes().replace(b"\r\n", b"\n"))
@@ -153,7 +154,7 @@ def export(cfg: Config) -> Path:
     paths = Paths.from_config(cfg)
     src, out, ids = paths.results, paths.results / "export" / "study", identifiers(cfg)
     files = {f"m1_{s}": src / "milestone1" / f"m1_report_{s}.json" for s in ("pilot", "replication", "all")}
-    files.update(decision=src / "study" / "decision.json", cpc_test=src / "study" / "cpc_test.json")
+    files.update(data_use=src / "study" / "data_use.json", decision=src / "study" / "decision.json", cpc_test=src / "study" / "cpc_test.json")
     text: dict[str, str] = {}
     for name, f in files.items():
         if f.exists():
@@ -163,6 +164,11 @@ def export(cfg: Config) -> Path:
     dec, c = _read(files["decision"]), files["cpc_test"]
     lines = _summary(cfg, dec, mask(_read(c)) if c.exists() else None)
     check(lines, ids, "summary")
+    if files["data_use"].exists():
+        use = _read(files["data_use"])
+        text["data_use.txt"] = "\n".join(data_use.table(use["selection"], "1. WHAT WAS SELECTED")
+                                         + data_use.table(use["processing"], "2. WHAT WAS USED")) + "\n"  # fmt: skip
+        check([text["data_use.txt"]], ids, "data use")
     text["summary.txt"] = "\n".join(lines) + "\n"
     fp = fingerprint(cfg)
     text["settings.json"] = json.dumps(fp, indent=1)
@@ -175,7 +181,7 @@ def export(cfg: Config) -> Path:
         (out / name).write_text(t, encoding="utf-8")
     (out / "MANIFEST.txt").write_text("".join(f"{hashlib.sha256(t.encode()).hexdigest()}  {n}\n" for n, t in text.items()),
                                       encoding="utf-8")  # fmt: skip
-    print("\n".join(lines))
+    print(text.get("data_use.txt", "") + "\n" + "\n".join(lines))
     print(f"for export (read it first): {out}")
     return out
 
@@ -192,10 +198,15 @@ def blind_part(config: str, jobs: int) -> int:
         return 1
     _json(fp_file, {"started_with": fp})
     run_stage(0, cfg)
+    print("\n".join(data_use.table(data_use.selection(cfg), "WHAT IS SELECTED")))
     for s in PER_PATIENT:
         if s == 3:
             lock_minutes(cfg, rules)
         run_stage(s, cfg, n_jobs=jobs, resume=True)
+    with outcome_blind():
+        _json(paths.results / "study" / "data_use.json",
+              {"selection": data_use.selection(cfg),
+               "processing": data_use.processing(cfg, float(rules["population_suppression_max"]))})  # fmt: skip
     run_stage(0, cfg)  # again: the flow table can now count the patients with enough usable minutes
     for subset in ("pilot", "replication", "all"):
         milestone1.main(["--config", str(config), "--subset", subset], cfg=cfg)
@@ -254,8 +265,12 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--jobs", type=int, default=1, help="patients at the same time (about 2 GB of memory each)")
     ap.add_argument("--cpc", action="store_true", help="the CPC test, after the outcome-blind part; runs once")
     ap.add_argument("--status", action="store_true")
+    ap.add_argument("--export", action="store_true", help="only write results/export/study/ again")
     a = ap.parse_args(argv)
     try:
+        if a.export:
+            export(_load(a.config))
+            return 0
         return status(a.config) if a.status else cpc_part(a.config) if a.cpc else blind_part(a.config, a.jobs)
     except ExportRefused as e:
         print(f"STOP: the export was refused ({e}). Nothing was written to the export folder.")

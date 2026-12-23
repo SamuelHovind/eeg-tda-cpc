@@ -39,6 +39,7 @@ runs inside the outcome guard. "Needs" = decisions that must be locked (or propo
 | Milestone 1 | pilot, main group, everyone | reliable >= 0.5, unique >= 0.25; coupling also measurable and calibrated |
 | Decision | which measures go on | pass every gate in the main group, not contradicted by the pilot |
 | CPC test | `--cpc`, once | trend and added value, Holm over all tests |
+| Data report | `data_use.txt`: every file and patient, used or left out and why (`cohort/data_use.py`) | the lines add up to the total |
 | Export | `results/export/study/` | masked and checked |
 
 `unique` needs at least 200 patients: in simulations a measure fully explained by 33 ordinary measures

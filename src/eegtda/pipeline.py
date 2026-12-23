@@ -16,7 +16,7 @@ from pathlib import Path
 
 from eegtda.cohort.split import Subset
 from eegtda.config import Config
-from eegtda.paths import Paths
+from eegtda.paths import Paths, file_id
 from eegtda.utils.logging import get_logger
 from eegtda.utils.outcome_guard import outcome_blind
 from eegtda.utils.progress import Progress
@@ -253,7 +253,7 @@ LABELS = {1: "cleaning", 2: "usable minutes", 3: "networks", 4: "loops"}  # for 
 
 def _marker(cfg: Config, stage_id: int, patient_id: str, failed: bool = False) -> Path:
     name = f"stage{stage_id}" + ("_failed" if failed else "")
-    return Paths.from_config(cfg).results / "progress" / name / patient_id
+    return Paths.from_config(cfg).results / "progress" / name / file_id(patient_id)
 
 
 def _mark(cfg: Config, stage_id: int, patient_id: str, failed: bool = False) -> None:

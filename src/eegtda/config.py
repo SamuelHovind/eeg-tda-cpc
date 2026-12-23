@@ -40,6 +40,7 @@ class DatasetCfg:
     columns: dict[str, str]
     channel_aliases: dict[str, str]
     non_eeg_labels: list[str]
+    data_dir: Optional[str] = None  # noqa: UP045 - folder of the EDF/JSON files, if not metadata.csv's
 
 
 @dataclass(frozen=True)
