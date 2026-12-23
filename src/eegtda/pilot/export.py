@@ -43,7 +43,8 @@ FORBIDDEN = (
 
 
 NOT_COUNTS = frozenset({"ring_size", "rules_version", "version", "at_strength_sd",
-                        "df", "folds", "repeats", "stage"})  # design constants, not counts
+                        "df", "folds", "repeats", "stage", "n_tests",
+                        "ordinary_components"})  # design constants, not counts
 
 
 class ExportRefused(ValueError):
@@ -100,6 +101,12 @@ def _strings(x: Any):
         yield x
 
 
+def _recognisable(v: str) -> bool:
+    """Short IDs cannot be told from ordinary text: a patient "350" would match every "n = 350" and
+    block the export. The reports hold only counts and fixed words, never values read from a key."""
+    return len(v) >= (6 if v.isdigit() else 3)
+
+
 def identifiers(cfg: Config) -> set[str]:
     """Patient and recording IDs from the Stage 0 tables (empty if they are not there)."""
     import pandas as pd
@@ -114,7 +121,7 @@ def identifiers(cfg: Config) -> set[str]:
             t = pd.read_parquet(table)
             for c in cols:
                 if c in t:
-                    ids |= {str(v) for v in t[c].dropna().unique() if len(str(v)) >= 3}
+                    ids |= {str(v) for v in t[c].dropna().unique() if _recognisable(str(v))}
     return ids
 
 

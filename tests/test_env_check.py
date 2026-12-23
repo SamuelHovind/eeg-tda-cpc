@@ -26,3 +26,9 @@ def test_old_or_32bit_python_is_reported(monkeypatch, capsys):
     assert len(problems) == 2 and "too old" in problems[0] and "32-bit" in problems[1]
     assert env_check.main() == 1
     assert capsys.readouterr().out.count("NOT SUITABLE") == 2
+
+
+def test_missing_required_package_is_reported(monkeypatch, capsys):
+    monkeypatch.setattr(env_check, "REQUIRED", ("numpy", "no_such_package"))
+    assert env_check.main() == 1
+    assert "no_such_package" in capsys.readouterr().out

@@ -8,14 +8,18 @@ Stages flagged `outcome_blind` execute inside the outcome guard.
 from __future__ import annotations
 
 import importlib
+import logging
 from collections.abc import Callable
 from contextlib import nullcontext
 from dataclasses import dataclass
+from pathlib import Path
 
 from eegtda.cohort.split import Subset
 from eegtda.config import Config
+from eegtda.paths import Paths, file_id
 from eegtda.utils.logging import get_logger
 from eegtda.utils.outcome_guard import outcome_blind
+from eegtda.utils.progress import Progress
 
 log = get_logger("pipeline")
 
@@ -204,8 +208,12 @@ def run_stage(
     patient_id: str | None = None,
     subset: Subset = "all",  # all | pilot | discovery | confirmation
     n_jobs: int = 1,
+    resume: bool = False,  # skip patients finished earlier (results/progress/stage{N}/), mark new ones
 ) -> None:
     stage = get_stage(stage_id)
+    if stage.id >= 5 and not cfg.topology.legacy_candidates:
+        raise RuntimeError(f"Stage {stage.id} belongs to the old candidates (topology.legacy_candidates is false) "
+                           "and does not see the study's measures; use `python -m eegtda.study`")  # fmt: skip
     cfg.decisions.assert_available(stage.requires)
     log.info("Stage %d (%s)", stage.id, stage.name)
 
@@ -218,21 +226,66 @@ def run_stage(
     from eegtda.cohort.split import load_patient_ids
 
     ids = load_patient_ids(cfg, subset)
+    n_listed = len(ids)
+    if resume:
+        ids = [i for i in ids if not _marker(cfg, stage.id, i).exists()]
+        if not ids:
+            log.info("Stage %d: all %d patients were done before", stage.id, n_listed)
+            return
     log.info(
         "Running stage %d on %d patients (subset=%s, jobs=%d)", stage.id, len(ids), subset, n_jobs
     )
-    res = Parallel(n_jobs=n_jobs)(delayed(_safe_one)(stage, cfg, pid) for pid in ids)
-    report_failures(cfg, stage, [r for r in res if r is not None], len(ids))
+    work = (delayed(_safe_one)(stage, cfg, pid, resume) for pid in ids)
+    if not resume:
+        res = Parallel(n_jobs=n_jobs)(work)
+    else:
+        failed = _marker(cfg, stage.id, "x", failed=True).parent
+        for f in failed.iterdir() if failed.exists() else ():
+            f.unlink()  # patients that failed earlier are tried again
+        with Progress(f"Stage {stage.id} {LABELS.get(stage.id, stage.name)}", n_listed,
+                      lambda: count_done(cfg, stage.id) + count_done(cfg, stage.id, failed=True)):  # fmt: skip
+            res = Parallel(n_jobs=n_jobs)(work)
+    report_failures(cfg, stage, [r for r in res if r is not None], n_listed)
 
 
-def _safe_one(stage: Stage, cfg: Config, patient_id: str) -> tuple[str, str, str] | None:
+LABELS = {1: "cleaning", 2: "usable minutes", 3: "networks", 4: "loops"}  # for the progress bar
+
+
+def _marker(cfg: Config, stage_id: int, patient_id: str, failed: bool = False) -> Path:
+    name = f"stage{stage_id}" + ("_failed" if failed else "")
+    return Paths.from_config(cfg).results / "progress" / name / file_id(patient_id)
+
+
+def _mark(cfg: Config, stage_id: int, patient_id: str, failed: bool = False) -> None:
+    f = _marker(cfg, stage_id, patient_id, failed)
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.touch()
+
+
+def count_done(cfg: Config, stage_id: int, failed: bool = False) -> int:
+    d = _marker(cfg, stage_id, "x", failed).parent
+    return sum(1 for _ in d.iterdir()) if d.exists() else 0
+
+
+def _safe_one(stage: Stage, cfg: Config, patient_id: str, mark: bool = False) -> tuple[str, str, str] | None:
     """One patient; a failure is caught and returned (id, error type, message) so that one bad
-    recording does not stop the run (2026-12-21)."""
+    recording does not stop the run (2026-12-21). With `mark` (study.py) the per-patient log lines,
+    which name patients, are off and a finished patient is marked."""
+    root = logging.getLogger("eegtda")
+    level = root.level
     try:
+        if mark:
+            root.setLevel(logging.WARNING)
         _run_one(stage, cfg, patient_id)
+        if mark:
+            _mark(cfg, stage.id, patient_id)
         return None
     except Exception as e:  # noqa: BLE001 - every failure is reported by type below
+        if mark:
+            _mark(cfg, stage.id, patient_id, failed=True)  # so that the progress bar counts it
         return patient_id, type(e).__name__, str(e)[:500]
+    finally:
+        root.setLevel(level)
 
 
 def report_failures(cfg: Config, stage: Stage, fails: list[tuple[str, str, str]], n: int) -> None:
@@ -240,8 +293,6 @@ def report_failures(cfg: Config, stage: Stage, fails: list[tuple[str, str, str]]
     and log only counts by error type. Raises if every patient failed."""
     import json
     from collections import Counter
-
-    from eegtda.paths import Paths
 
     out = Paths.from_config(cfg).results / "failures"
     out.mkdir(parents=True, exist_ok=True)

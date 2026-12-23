@@ -15,6 +15,7 @@ _UNIT_TO_UV = {
     "uv": 1.0,
     "µv": 1.0,  # micro sign
     "μv": 1.0,  # greek mu
+    "âμv": 1.0,  # UTF-8 micro sign read as latin-1 ("Âµv", casefolded)
     "microvolt": 1.0,
     "microvolts": 1.0,
     "mv": 1e3,

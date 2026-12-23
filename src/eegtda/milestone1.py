@@ -1,18 +1,23 @@
-"""Milestone 1: outcome-blind gates on the pooled patient network (version 2, 2026-12-22).
+"""Milestone 1: outcome-blind gates on the topological readouts (version 3, 2026-12-22).
 
-Are Betti-1 readouts of real post-arrest EEG reliable, and do they carry information that classical
-measures do not? Reads Stage 3's pn_* arrays, Stage 4's m1_* readouts and the Stage 2 window
+Study question: do topological measures of EEG after cardiac arrest give reliable information that
+ordinary EEG measures do not? Two parts with the same patients, the same minutes and the same
+reliability and uniqueness limits, each with its OWN verdict (`parts`); one never rescues the other,
+no combined score is made, and the two are not ranked (other frequencies, other construction):
+  coupling   loops of the network between electrodes (topology/m1.py; candidates below)
+  signal     loops of the signal over time, all 19 electrodes (topology/delay.py; `loops`)
+Reads Stage 3's pn_* arrays, Stage 4's m1_* readouts and the Stage 2 window
 tables; never reads outcomes. Run on the pilot, then on the replication set (every eligible patient
 not in the pilot) with the same rules.
 
   python -m eegtda.milestone1 --config CFG --subset pilot|replication|all [--out DIR]
 
 Gates (configs/m1_rules.yaml; set on principle, never tuned on test data or simulations):
-  measurable   per patient: share of edges above the surrogates' per-edge 95th percentile (u) and
+  measurable   coupling only. Per patient: share of edges above the surrogates' per-edge 95th percentile (u) and
                below their 5th (l); a patient is flagged upper (lower) when u (l) exceeds the 95th
                threshold of the same share for surrogates scored against the others. Gate: share
                flagged upper minus share flagged lower >= min_excess. Tests coupling, not topology.
-  calibrated   edge level, data below the surrogates' 5th percentile (pooled), at most
+  calibrated   coupling only. Edge level, data below the surrogates' 5th percentile (pooled), at most
                max_lower_tail. A high value means the surrogates do not fit the data, e.g. because
                the direction of the lag flips between the pooled minutes.
   reliable     Spearman-Brown corrected correlation of the readout between the first and second
@@ -20,18 +25,28 @@ Gates (configs/m1_rules.yaml; set on principle, never tuned on test data or simu
   unique       judged only for a reliable readout. Comparators from one half predict the readout in
                the other half (ridge, 10-fold cross-validated, both directions averaged, R^2 floored
                at 0): unique = 1 - R^2 / r_half >= min_unique, with r_half the split-half
-               correlation, the most that anything could explain. Comparators and readout share no
+               correlation, the most that anything could explain. The prediction is made twice, from
+               the comparators and from their ranks (some have extreme outliers), and the better
+               one counts. Comparators and readout share no
                data, so shared estimation noise cannot pass for redundancy. Noise in the comparators
                makes this slightly generous, so the same share with everything from the whole
                recording (`unique_same_data`, too strict) is reported beside it.
+Signal part: gates reliable and unique. It must also beat ordinary measures of how the 19
+electrodes differ and relate (signal_measures.SPATIAL_MEASURES), so three lists are tried (general,
+spatial, both) and the one that explains most counts. The same loops from Fp1, C3 and O1 alone, the
+electrodes of Bhaduri 2026, are reported as `three_electrodes` and never judged. Loops of linear surrogates are reported (`linear_surrogate`), not a
+gate: they reproduce much of this readout, and of the network readouts, so neither part may be
+described as evidence of nonlinear dynamics.
 Comparators (STRUCTURE, benchmarks/signal_measures.SIGNAL_MEASURES, NUISANCE), broad on purpose:
 "unique" only means "not predicted by this list", so it is fixed before the real pilot. Network:
 mean dwPLI^2, triangles, 4-cliques, Betti-0, clustering, modularity, efficiency, Fiedler value,
 weight and electrode-strength statistics, number of lagged source pairs and their dominance (one
 lagged pair makes a chordless 4-cycle). Signal: amplitude, band powers, slope, entropies, kurtosis,
 variability over time, waveform sharpness. Nuisance: suppression, recorded minutes, window span.
-With about 35 comparators and fewer than about 200 patients the ridge R^2 is too low and `unique`
-too high; read the replication run, and `unique_same_data`, before calling anything new.
+With few patients the ridge R^2 is too low and `unique` too high: in simulations a readout fully
+explained by 33 ordinary measures still passed in about 57 % of runs with 100 patients, 35 % with 200,
+25 % with 300 and 7 % with 400 (61 measures: 50, 5, 0 and 0 %). `unique` is therefore judged only with at least
+min_patients_unique patients; the pilot alone cannot settle it. The study-level decision is in study.py.
 Each candidate (topology/m1.CANDIDATES) is judged on its own; total persistence is a benchmark that
 should come out more redundant than the candidates.
 Also reported: theta against alpha, minutes (how many patients would be left at 6-20 minutes) and
@@ -49,6 +64,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 import yaml
+from scipy.special import ndtri
 from scipy.stats import rankdata
 
 from eegtda.benchmarks.graph_measures import (
@@ -59,7 +75,7 @@ from eegtda.benchmarks.graph_measures import (
     weight_statistics,
     weights,
 )
-from eegtda.benchmarks.signal_measures import SIGNAL_MEASURES
+from eegtda.benchmarks.signal_measures import SIGNAL_MEASURES, SPATIAL_MEASURES
 from eegtda.cohort.split import load_patient_ids
 from eegtda.config import Config
 from eegtda.connectivity.pooled import choose_windows, pair_dominance
@@ -72,7 +88,8 @@ from eegtda.utils.logging import get_logger
 from eegtda.utils.outcome_guard import outcome_blind
 
 log = get_logger(__name__)
-NEEDED = ("pn_ta_z", "pn_ta_signed", "pn_span_min", "pn_signal", "pn_pair_count")  # Stage 3 since 2026-12-22
+NEEDED = ("pn_ta_z", "pn_ta_signed", "pn_span_min", "pn_signal", "pn_pair_count",
+          "dl_spatial")  # fmt: skip  # Stage 3 since 2026-12-22, evening
 STRUCTURE = ("mean_dwpli", "triangles", "four_cliques", "betti0", "clustering", "modularity",
              "efficiency", "fiedler", "weight_cv", "weight_skew", "strength_cv", "strength_skew",
              "strength_min", "share_nonpositive", "pair_dominance", "pair_count")  # fmt: skip
@@ -90,11 +107,13 @@ def load(cfg: Config, ids: list[str]) -> list[dict[str, Any]]:
         with np.load(c) as a, np.load(t) as b:
             if "pn_ta_z" not in a.files:
                 continue
-            if any(k not in a.files for k in NEEDED) or f"m1_ta_{CANDIDATES[0]}" not in b.files:
+            if any(k not in a.files for k in NEEDED) or any(
+                k not in b.files for k in (f"m1_ta_{CANDIDATES[0]}", "dl_loops")
+            ):
                 stale += 1
                 continue
-            d = {k: a[k] for k in a.files if k.startswith("pn_")}
-            d.update({k: b[k] for k in b.files if k.startswith("m1_")})
+            d = {k: a[k] for k in a.files if k.startswith(("pn_", "dl_spatial"))}  # not dl_x: large
+            d.update({k: b[k] for k in b.files if k.startswith(("m1_", "dl_", "dl3_"))})
         d["id"] = pid
         out.append(d)
     if stale:
@@ -166,6 +185,14 @@ def structure(z: np.ndarray, signed: np.ndarray, count: float) -> list[float]:
             fiedler_value(w), *weight_statistics(z), dom, float(count)]  # fmt: skip
 
 
+def _fill(x) -> np.ndarray:
+    """Missing values -> column median."""
+    x = np.asarray(x, dtype=float)
+    ok = np.isfinite(x)
+    med = np.array([np.median(c[k]) if k.any() else 0.0 for c, k in zip(x.T, ok.T)])
+    return np.where(ok, x, med)
+
+
 def comparator_matrices(ps: list[dict]) -> tuple[np.ndarray, np.ndarray]:
     """Whole-recording (n, F) and per-half (2, n, F) comparators; missing values -> column median."""
     nui = [[_f(p, "pn_suppression"), _log(_f(p, "pn_recorded_min")), _f(p, "pn_span_min")] for p in ps]
@@ -175,23 +202,90 @@ def comparator_matrices(ps: list[dict]) -> tuple[np.ndarray, np.ndarray]:
                            float(p["pn_pair_count_halves"][i])), *p["pn_signal_halves"][i], *n]
                for p, n in zip(ps, nui)] for i in range(2)]  # fmt: skip
 
-    def fill(x) -> np.ndarray:
-        x = np.asarray(x, dtype=float)
-        ok = np.isfinite(x)
-        med = np.array([np.median(c[k]) if k.any() else 0.0 for c, k in zip(x.T, ok.T)])
-        return np.where(ok, x, med)
+    return _fill(whole), np.stack([_fill(h) for h in halves])
 
-    return fill(whole), np.stack([fill(h) for h in halves])
+
+def rank_normal(x: np.ndarray) -> np.ndarray:
+    """Columns replaced by normal scores of their ranks: no outliers, any monotone relation linear."""
+    return ndtri((np.apply_along_axis(rankdata, 0, np.asarray(x, float)) - 0.5) / len(x))
+
+
+def best_r2(y: np.ndarray, x: np.ndarray) -> float:
+    """The better of two predictions of y: from the comparators as they are and from their ranks."""
+    v = [r for r in (cv_r2(y, x), cv_r2(y, rank_normal(x))) if np.isfinite(r)]
+    return max(0.0, *v) if v else float("nan")
 
 
 def uniqueness(y: np.ndarray, h: np.ndarray, whole: np.ndarray, halves: np.ndarray, rel: dict) -> dict[str, float]:
-    cross = [max(0.0, v) for v in (cv_r2(h[:, 1], halves[0]), cv_r2(h[:, 0], halves[1])) if np.isfinite(v)]
-    same = cv_r2(y, whole)
+    cross = [v for v in (best_r2(h[:, 1], halves[0]), best_r2(h[:, 0], halves[1])) if np.isfinite(v)]
+    same = best_r2(y, whole)
     r, rr = rel["split_half_r"], rel["reliability"]
     out = {"r2_cross_half": float(np.mean(cross)) if len(cross) == 2 else float("nan"),
-           "r2_same_data": max(0.0, same) if np.isfinite(same) else float("nan")}  # fmt: skip
+           "r2_same_data": same}  # fmt: skip
     out["unique"] = 1 - out["r2_cross_half"] / r if r > 0 else float("nan")
     out["unique_same_data"] = 1 - out["r2_same_data"] / rr if rr > 0 else float("nan")
+    return out
+
+
+def _against_surrogates(y: np.ndarray, h: np.ndarray, s: np.ndarray, sh: np.ndarray) -> dict[str, Any] | None:
+    """How much of a loop count its linear surrogates reproduce (descriptive); None without them."""
+    if not np.isfinite(s).all():
+        return None
+    r, e = reliability(h)["split_half_r"], reliability(h - sh)
+    other = [max(0.0, v) for v in (cv_r2(h[:, 1], sh[:, :1]), cv_r2(h[:, 0], sh[:, 1:])) if np.isfinite(v)]
+    return {"mean": float(s.mean()), "rho": spearman(y, s), "share_above": _share(y > s),
+            "excess_reliability": e["reliability"], "excess_reliability_ci": e["reliability_ci"],
+            "explains": float(np.mean(other) / r) if len(other) == 2 and r > 0 else float("nan")}  # fmt: skip
+
+
+def _unique_gate(reliable: bool, unique: float, n: int, g: dict) -> bool | str:
+    if not reliable:
+        return "not assessed"
+    return "too few patients" if n < int(g.get("min_patients_unique", 0)) else bool(unique >= g["min_unique"])
+
+
+def signal_part(pop: list[dict], whole: np.ndarray, halves: np.ndarray, g: dict) -> dict[str, Any]:
+    """Part 2: the delay-embedding loop count, judged on its own."""
+    ps = [i for i, p in enumerate(pop) if np.isfinite(_f(p, "dl_loops"))]
+    out: dict[str, Any] = {"n": len(ps), "n_too_few_segments": len(pop) - len(ps), "pass": False,
+                           "gates": {"reliable": False, "unique": "not assessed"}}  # fmt: skip
+    if len(ps) < 5:
+        return out
+    q = [pop[i] for i in ps]
+    col = lambda k: np.array([np.asarray(p[k], float) for p in q])  # noqa: E731
+    y, h, s, sh = col("dl_loops"), col("dl_loops_half"), col("dl_surrogate"), col("dl_surrogate_half")
+    gen, genh = whole[ps], halves[:, ps]
+    loc = _fill(col("dl_spatial"))
+    loch = np.stack([_fill(col("dl_spatial_halves")[:, i]) for i in range(2)])
+    lists = {"general": (gen, genh), "spatial": (loc, loch),
+             "both": (np.hstack([gen, loc]), np.concatenate([genh, loch], axis=2))}  # fmt: skip
+    rel = reliability(h)
+    by = {k: uniqueness(y, h, a, b, rel) for k, (a, b) in lists.items()}
+    worst = {k: min((v[k] for v in by.values()), key=lambda x: x if np.isfinite(x) else np.inf)
+             for k in ("unique", "unique_same_data")}  # fmt: skip
+    ok = bool(rel["reliability"] >= g["min_reliability"])
+    out.update({
+        "readout": "loops", "mean": float(y.mean()), "sd": float(y.std()), **rel, **worst,
+        "unique_by_list": {k: v["unique"] for k, v in by.items()},
+        "gates": {"reliable": ok, "unique": _unique_gate(ok, worst["unique"], len(q), g)},
+        "rho_comparators": {**{k: spearman(y, gen[:, i]) for i, k in enumerate(COMPARATORS)},
+                            **{k: spearman(y, loc[:, i]) for i, k in enumerate(SPATIAL_MEASURES)}},
+        "rho_coupling": {c: spearman(y, [_f(p, f"m1_ta_{c}") for p in q]) for c in CANDIDATES},
+        "rho_clean_segments": spearman(y, col("dl_n_half").sum(axis=1)),
+        "clean_segments": [float(v) for v in np.percentile(col("dl_n_half").sum(axis=1), [10, 50, 90])],
+        "delay_samples": [float(v) for v in np.percentile(col("dl_delay_half"), [10, 50, 90])],
+    })  # fmt: skip
+    out["linear_surrogate"] = _against_surrogates(y, h, s, sh)
+    if all("dl3_loops" in p for p in q):
+        y3, h3 = col("dl3_loops"), col("dl3_loops_half")
+        r3 = reliability(h3)
+        out["three_electrodes"] = {
+            "role": "descriptive", "mean": float(y3.mean()), "sd": float(y3.std()),
+            "reliability": r3["reliability"], "reliability_ci": r3["reliability_ci"],
+            "rho_all_19": spearman(y, y3),
+            "linear_surrogate": _against_surrogates(y3, h3, col("dl3_surrogate"), col("dl3_surrogate_half")),
+        }  # fmt: skip
+    out["pass"] = out["gates"]["unique"] is True
     return out
 
 
@@ -262,6 +356,7 @@ def analyse(ps: list[dict], rules: dict) -> dict[str, Any]:
     g = rules["gates"]
     pop = [p for p in ps if _f(p, "pn_suppression") < float(rules["population_suppression_max"])]
     rep: dict[str, Any] = {"n": len(ps), "n_population": len(pop), "n_suppressed_out": len(ps) - len(pop),
+                           "enough_patients_for_unique": len(pop) >= int(g.get("min_patients_unique", 0)),
                            "n_mixed_days": int(sum(_f(p, "pn_mixed_days") > 0 for p in ps)),
                            "n_several_recordings": int(sum(_f(p, "pn_n_recordings") > 1 for p in ps))}  # fmt: skip
     tails = [edge_tails(p) for p in pop]
@@ -276,16 +371,17 @@ def analyse(ps: list[dict], rules: dict) -> dict[str, Any]:
             rep[f"measurable_{band}"] = {"excess": _share([t["flag_up"] for t in bt]) - _share([t["flag_lo"] for t in bt]),
                                          "n": len(bt)}  # fmt: skip
     if not pop:
-        return {**rep, "readouts": {}, "passing": []}
+        return {**rep, "readouts": {}, "passing": [], "parts": {"coupling": False, "signal": False}}
     whole, halves = comparator_matrices(pop)
     rel_edge = [sb(float(np.corrcoef(p["pn_ta_halves"])[0, 1])) for p in pop]
     names, res = COMPARATORS, {}
+    judged = judged_coupling(rules)
     for c in (*CANDIDATES, BENCHMARK, "maxlog"):
         y = np.array([_f(p, f"m1_ta_{c}") for p in pop])
         h = np.array([np.asarray(p[f"m1_ta_{c}_half"], float) for p in pop])
         rel = reliability(h)
         v: dict[str, Any] = {
-            "role": "candidate" if c in CANDIDATES else "benchmark" if c == BENCHMARK else "descriptive",
+            "role": "candidate" if c in judged else "reported only" if c in CANDIDATES else "benchmark" if c == BENCHMARK else "descriptive",
             "mean": float(np.nanmean(y)), "sd": float(np.nanstd(y)),
             "share_above_null": _share([_f(p, f"m1_ta_{c}_p_upper") <= 0.05 for p in pop]),
             "share_below_null": _share([_f(p, f"m1_ta_{c}_p_lower") <= 0.05 for p in pop]),
@@ -296,17 +392,29 @@ def analyse(ps: list[dict], rules: dict) -> dict[str, Any]:
         }  # fmt: skip
         if c in CANDIDATES:
             ok = bool(rel["reliability"] >= g["min_reliability"])
-            v["gates"] = {"reliable": ok, "unique": bool(v["unique"] >= g["min_unique"]) if ok else "not assessed"}
-            v["pass"] = bool(rep["measurable"]["pass"] and rep["calibrated"]["pass"] and v["gates"]["unique"] is True)
+            v["gates"] = {"reliable": ok, "unique": _unique_gate(ok, v["unique"], rel["n"], g)}
+            if c in judged:
+                v["pass"] = bool(rep["measurable"]["pass"] and rep["calibrated"]["pass"] and v["gates"]["unique"] is True)
         res[c] = v
     rep["readouts"] = res
     rep["candidates_correlation"] = spearman(*[[_f(p, f"m1_ta_{c}") for p in pop] for c in CANDIDATES])
-    rep["passing"] = [c for c in CANDIDATES if res[c]["pass"]]
+    rep["passing"] = [c for c in judged if res[c]["pass"]]
+    rep["signal"] = signal_part(pop, whole, halves, g)
+    rep["parts"] = {"coupling": bool(rep["passing"]), "signal": bool(rep["signal"]["pass"])}
     rep["profile"] = profile(pop, whole)
     return rep
 
 
-def main(argv: list[str] | None = None) -> int:
+def judged_coupling(rules: dict) -> tuple[str, ...]:
+    """The coupling measures that can pass; the other candidates are reported only."""
+    names = tuple(rules.get("judged_coupling") or CANDIDATES)
+    if set(names) - set(CANDIDATES):
+        raise ValueError(f"judged_coupling {names}: options are {CANDIDATES}")
+    return names
+
+
+def main(argv: list[str] | None = None, cfg: Config | None = None) -> int:
+    """`cfg`: used instead of loading --config (study.py, with the locked recording length)."""
     ap = argparse.ArgumentParser(prog="python -m eegtda.milestone1")
     ap.add_argument("--config", default="configs/default.yaml")
     ap.add_argument("--rules", default=None, help="default: configs/m1_rules.yaml next to the config")
@@ -314,11 +422,28 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--out", default=None)
     a = ap.parse_args(argv)
     with outcome_blind():
-        return _report(a)
+        return _report(a, cfg or Config.load(a.config, allow_proposed=True))
 
 
-def _report(a: argparse.Namespace) -> int:
-    cfg = Config.load(a.config, allow_proposed=True)
+def _print_signal(v: dict[str, Any]) -> None:
+    if "reliability" not in v:
+        print("  signal loops: too few patients with enough clean segments -> FAIL")
+        return
+    ci, by = v["reliability_ci"], v["unique_by_list"]
+    print(f"  {'signal loops':12s} {v['reliability']:5.2f} ({ci[0]:.2f} to {ci[1]:.2f}){'':6s} {v['unique']:7.2f} "
+          f"{v['unique_same_data']:12.2f} {'':11s} {'':12s}  -> {'PASS' if v['pass'] else 'fail'}")  # fmt: skip
+    print("    unique against: " + ", ".join(f"{k} {x:.2f}" for k, x in by.items()) + " (the lowest counts)")
+    s = v.get("linear_surrogate")
+    if s:
+        print(f"    linear surrogates (descriptive): rank correlation {s['rho']:.2f}, explain {s['explains']:.0%}, "
+              f"reliability of what is left {s['excess_reliability']:.2f}")  # fmt: skip
+    t = v.get("three_electrodes")
+    if t:
+        print(f"    Fp1, C3, O1 only (descriptive): reliability {t['reliability']:.2f}, "
+              f"rank correlation with all 19 {t['rho_all_19']:.2f}")  # fmt: skip
+
+
+def _report(a: argparse.Namespace, cfg: Config) -> int:
     rules_f = Path(a.rules) if a.rules else Path(a.config).parent / "m1_rules.yaml"
     rules = yaml.safe_load(rules_f.read_text(encoding="utf-8"))
     if a.subset == "replication":
@@ -347,6 +472,10 @@ def _report(a: argparse.Namespace) -> int:
         verdict = ("PASS" if v["pass"] else "fail") if "pass" in v else v["role"]
         print(f"  {c:12s} {v['reliability']:5.2f} ({ci[0]:.2f} to {ci[1]:.2f}){'':6s} {v['unique']:7.2f} "
               f"{v['unique_same_data']:12.2f} {v['share_above_null']:11.0%} {v['rho_theta_alpha']:12.2f}  -> {verdict}")  # fmt: skip
+    _print_signal(rep["signal"])
+    if not rep["enough_patients_for_unique"]:
+        print("  too few patients to judge `unique`: no pass is possible here")
+    print("  verdict per part: " + ", ".join(f"{k} {yn(v)}" for k, v in rep["parts"].items()))
     print("  patients left by usable minutes: " + ", ".join(f"{k} min {tab_n}" for k, tab_n in
           ((k, rep["minutes"][f"{k}_min"]["n"]) for k in MINUTES)))  # fmt: skip
     print(f"  longest that keeps {mr['keep_share']:.0%} of the patients with {mr['base']} min: {best} min")

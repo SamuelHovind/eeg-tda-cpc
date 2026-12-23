@@ -112,7 +112,7 @@ def harmonize_recording(cfg: Config, edf_path: str | Path, out_path: Path, meta_
     qc_path = qc_path or out_path.with_name(out_path.stem + ".qc.npz")
     try:
         edf = EdfFile(edf_path)
-    except EdfError as exc:
+    except (EdfError, OSError, ValueError) as exc:
         raise HarmonizeError("unreadable_edf") from exc
     try:
         mapping = map_channel_names(edf.labels, cfg.dataset.channel_aliases)
@@ -138,6 +138,8 @@ def harmonize_recording(cfg: Config, edf_path: str | Path, out_path: Path, meta_
                                  flat_out=flat_chunks, flat_bin_s=QC_BIN_S)  # fmt: skip
         except ResampleError as exc:
             raise HarmonizeError("unsupported_rate") from exc
+        except (OSError, EdfError) as exc:  # e.g. the file became unreachable: the other files go on
+            raise HarmonizeError("unreadable_edf") from exc
         if y.size < 64:
             raise HarmonizeError("too_short")
         flat_rows.append(np.concatenate(flat_chunks))
@@ -214,12 +216,15 @@ def harmonize_patient(cfg: Config, patient_id: str) -> list[Path]:
             )  # fmt: skip
             skipped[reason] = skipped.get(reason, 0) + 1
             continue
-        out = paths.harmonized(str(r.recording_id))
+        out, note = paths.harmonized(str(r.recording_id)), paths.harmonized_skip(str(r.recording_id))
+        note.unlink(missing_ok=True)
         try:
             harmonize_recording(cfg, r.edf_path, out, paths.harmonized_meta(str(r.recording_id)))
             written.append(out)
         except HarmonizeError as exc:
             skipped[exc.reason] = skipped.get(exc.reason, 0) + 1
+            note.parent.mkdir(parents=True, exist_ok=True)
+            note.write_text(json.dumps({"reason": exc.reason}), encoding="utf-8")  # for cohort/data_use.py
     if skipped:
         log.warning("Stage 1: %d of %d recording(s) not written, by reason: %s", sum(skipped.values()), len(rec), skipped)
     return written

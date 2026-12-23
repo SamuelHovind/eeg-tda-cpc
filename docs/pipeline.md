@@ -25,39 +25,53 @@ runs inside the outcome guard. "Needs" = decisions that must be locked (or propo
 | 9 | Statistics (group curves, incremental value, held-out classification) | `stats.stage:run_discovery` / `run_confirmation` | global | no | outcome_coding, covariate_set, h0_h1_weighting, landscape_n_components, topology_null, topology_aggregation, primary_readout (+ all, for confirmation) | topology + benchmarks + temporal tables, outcomes | `results/stats/{discovery,confirmation}/` (see docs/statistics.md) |
 | 10 | Interpretation (quantitative; Mapper deferred) | `interpretation.stage` | global | no | - | all | `results/interpretation/` |
 
-## Typical session
+## The study run (2026-12-23)
 
-```bash
-eegtda stages
-eegtda run 0                                        # analysis set, split, flow table
-for s in 1 2 3 4 5 6; do eegtda run $s --subset pilot --allow-proposed --jobs 4 || break; done
-eegtda run 7 --allow-proposed                       # pilot diagnostics -> results/pilot/
-# outside: Stage 8 simulations at the measured levels, then lock every decision:
-eegtda decisions lock edge_ranking node_residual --rationale "pilot gate ... (results/pilot/...)"
-eegtda decisions status
-# inside again: Stages 1-6 on everyone with the locked decisions, Stage 9 on discovery
-eegtda run 9
-eegtda confirm                                      # exactly once
-eegtda run 10
-```
+`python -m eegtda.study` runs everything in a fixed order (`src/eegtda/study.py`):
 
-## Milestone 1 (outcome-blind, Aim 1; version 2, 2026-12-22)
+| Step | What happens | Rule |
+| --- | --- | --- |
+| Preflight | packages, settings, files | stops if something is missing |
+| Stage 0 | cohort, pilot of 150, all others = main group | single bad rows or files are left out and counted; stops above 5 % |
+| Stages 1-2 | clean signal, usable minutes | |
+| Length | minutes per patient, chosen and locked | the longest that keeps 95 % of the patients who have 8 |
+| Stages 3-4 | networks, signal clouds, loops | failures are caught per patient and counted |
+| Milestone 1 | pilot, main group, everyone | reliable >= 0.5, unique >= 0.25; coupling also measurable and calibrated |
+| Decision | which measures go on | pass every gate in the main group, not contradicted by the pilot |
+| CPC test | `--cpc`, once | trend and added value, Holm over all tests |
+| Data report | `data_use.txt`: every file and patient, used or left out and why (`cohort/data_use.py`) | the lines add up to the total |
+| Export | `results/export/study/` | masked and checked |
 
-Milestone 1 asks whether Betti-1 readouts of real post-arrest EEG are reliable and carry information
-that classical measures do not. It does not try to detect cortical rings: through volume conduction
+`unique` needs at least 200 patients: in simulations a measure fully explained by 33 ordinary measures
+still passed in about 57 % of runs with 100 patients, 35 % with 200, 25 % with 300 and 7 % with 400 (61
+measures: 50, 5, 0 and 0 %). The prediction is made from the ordinary measures and from their ranks, and
+the better one counts: before that (2026-12-23), outliers in the ordinary measures let every redundant
+measure pass. The pilot is therefore only asked for the other gates. If
+the main group is below 200, everyone together is judged instead; below that nothing can pass.
+
+All patients are used in the CPC test: which measures are tested is decided without outcomes, so there
+is nothing left for a discovery/confirmation split to protect. Every other topological measure, passed
+or not, is reported beside it as an effect size with an interval and no p-value. If nothing passes, nothing is tested.
+
+## Milestone 1 (outcome-blind, Aim 1; version 3, 2026-12-22)
+
+**Study question:** do topological measures of EEG after cardiac arrest give reliable information that
+ordinary EEG measures do not? Two parts, each with its own verdict:
+
+1. **Coupling:** loops of the network between the 19 electrodes (one dot = one electrode).
+2. **Signal:** loops of the signal over time in all 19 electrodes together (one dot = one moment;
+   delay embedding). The same with only Fp1, C3 and O1 is reported for comparison, never judged.
+
+Same patients, same minutes, same limits for reliability and uniqueness. One part never rescues the
+other, there is no combined score, and the parts are not ranked against each other. Linear surrogates
+reproduce most of both, so neither is evidence of hidden or nonlinear dynamics.
+
+The coupling part does not try to detect cortical rings: through volume conduction
 one lagged source pair makes a chordless 4-electrode loop, and in head-model simulations ring-free
-coupling was flagged as often as rings. Stages 8-9 are frozen until it passes and the clinical
-covariates arrive. The npz test data only check that the program runs; no result on them counts.
+coupling was flagged as often as rings. Stages 5-10 belong to the older design. The npz test data only check that the program runs; no result on them counts.
 
-```
-python -m eegtda.preflight --config CFG                  # read-only checks, counts only
-eegtda run 0 --config CFG                                  # cohort, split, pilot
-eegtda run 1|2|3|4 --config CFG --subset pilot --allow-proposed --jobs N
-python -m eegtda.milestone1 --config CFG --subset pilot
-# with configs/m1_rules.yaml unchanged, outcome-blind on everyone else:
-eegtda run 1|2|3|4 --config CFG --subset all --allow-proposed --jobs N
-python -m eegtda.milestone1 --config CFG --subset replication
-```
+To run single steps instead of the study command: `eegtda run 0`, `eegtda run 1|2|3|4 --allow-proposed --jobs N`,
+`python -m eegtda.milestone1 --subset pilot|replication|all`, all with `--config CFG`.
 
 | Part | As built |
 | --- | --- |
@@ -70,9 +84,13 @@ python -m eegtda.milestone1 --config CFG --subset replication
 | Gates | `milestone1.py`, `configs/m1_rules.yaml`: measurable, calibrated, reliable, unique (comparators from the other half; only judged for a reliable readout). The planted-ring gate was removed |
 | Comparators | 33, fixed before the real pilot. Network: mean dwPLI^2, triangles, 4-cliques, Betti-0, clustering, modularity, efficiency, Fiedler value, weight and strength statistics, pair count and pair dominance. Signal (`benchmarks/signal_measures.py`): amplitude, band powers, slope, entropies, kurtosis, skewness, variability and autocorrelation of band power, sharpness. Nuisance: suppression, recorded minutes, window span |
 | Also reported | theta against alpha; patients left at 6-20 usable minutes; `profile`: aggregates for realistic simulations |
-| Speed | `topology.legacy_candidates: false` skips the 60 window-level candidates, `connectivity.n_surrogates: 0` the per-window surrogates; Milestone 1 uses neither. Stage 4 takes about 15 s per patient |
+| Signal part | `topology/delay.py`, settings in `delay:` (fixed after Bhaduri 2026, not to be tuned): 5 s segments of the same minutes, only if every sub-epoch touching them is clean; all 19 electrodes, seven coordinates each (133), delay at the first zero of the autocorrelation; `loops` = Betti-1 at the 10th percentile of the distances, mean over segments. More loops = less regular. Amplitude drops out, so read it next to suppression |
+| Signal gates | Reliable and unique, where unique is the lowest value against three lists: the 33 comparators, 28 ordinary measures of how the electrodes differ and relate (`SPATIAL_MEASURES`), and both. Linear surrogates (2 per segment) are reported, not a gate |
+| Why all 19 | Simulation, 100 patients: unique 0.36 for all 19, 0.39 for five principal components, 0.27 for three, 0.26 for Fp1, C3 and O1, 0.20 for the mean of the left and right three, 0.14-0.20 for one cloud per electrode. All 19 needs no choice of components and was least affected by one loose electrode |
+| No extra packages | `topology/rips_betti.py` counts the loops exactly (checked against ripser in the tests) |
+| Speed | `topology.legacy_candidates: false` skips the 60 window-level candidates and, in Stage 3, every window outside the chosen minutes, the delta band and the per-window benchmarks (2026-12-23; the stored `pn_`/`dl_` arrays are bit-identical, and Stage 2's table is no longer rewritten); `connectivity.n_surrogates: 0` the per-window surrogates. Stage 4 takes about 15 s per patient, plus 10-60 s for the signal part (`delay.n_surrogates: 0` cuts that to less than half) |
 | Robustness | Per-patient failures are caught and counted by type (`results/failures/stageN.json`) |
-| Switched off | Stage 5, Stages 8-9, the 16-minute AMBER amendment, the 60 Hz notch |
+| Switched off | Stages 5-10, the 16-minute AMBER amendment, the 60 Hz notch |
 
 Calibration of the balanced surrogate: `scripts/m1_calibration_sim.py`.
 

@@ -49,6 +49,19 @@ def suitability() -> list[str]:
     return problems
 
 
+REQUIRED = ("numpy", "scipy", "pandas", "pyarrow", "yaml", "joblib")  # the rest are only for plots or tests
+
+
+def missing() -> list[str]:
+    out = []
+    for name in REQUIRED:
+        try:
+            importlib.import_module(name)
+        except Exception:  # noqa: BLE001 - a broken install counts as missing
+            out.append(name)
+    return out
+
+
 def main() -> int:
     bits = 64 if sys.maxsize > 2**32 else 32
     print(
@@ -64,12 +77,12 @@ def main() -> int:
             print(f"  {name:<12} -")
         except Exception as exc:  # a broken install should not stop the report
             print(f"  {name:<12} import failed ({type(exc).__name__})")
-    problems = suitability()
+    problems = suitability() + [f"required package missing or broken: {m}" for m in missing()]
     if problems:
         for p in problems:
             print(f"NOT SUITABLE: {p}")
         return 1
-    print(f"OK for the pipeline: Python >= {MIN_PYTHON[0]}.{MIN_PYTHON[1]}, 64-bit")
+    print(f"OK for the pipeline: Python >= {MIN_PYTHON[0]}.{MIN_PYTHON[1]}, 64-bit, required packages present")
     return 0
 
 

@@ -63,14 +63,20 @@ def test_outcomes_are_guarded(dcfg: Config):
         assert len(metadata.load_patients(dcfg)) == 40
 
 
+def _strict(cfg: Config) -> Config:
+    return dataclasses.replace(cfg, cohort=dataclasses.replace(cfg.cohort, max_problem_share=0.0))
+
+
 def test_conflicting_cpc_across_recordings_is_rejected(dcfg: Config):
     csv = dcfg.dataset.metadata_csv
     df = pd.read_csv(csv, dtype=str)
     two = df.index[df["patient_key"] == "P002"]  # patient with 3 recordings
     df.loc[two[0], "cpc_discharge"], df.loc[two[1], "cpc_discharge"] = "1", "5"
     df.to_csv(csv, index=False)
+    out = metadata.read_metadata(dcfg)  # 1 of 40 patients: tolerated, CPC set to missing
+    assert out.loc[out["patient_key"] == "P002", "cpc"].isna().all()
     with pytest.raises(MetadataError, match="conflicting cpc"):
-        metadata.read_metadata(dcfg)
+        metadata.read_metadata(_strict(dcfg))
 
 
 def test_missing_header_and_missing_file(dcfg: Config):
@@ -80,7 +86,24 @@ def test_missing_header_and_missing_file(dcfg: Config):
     assert dcfg.dataset.metadata_csv is not None
     sorted((Path(dcfg.dataset.metadata_csv).parent / "json").glob("*.json"))[0].unlink()
     with pytest.raises(MetadataError, match="missing EDF/JSON"):
-        metadata.build_patient_tables(dcfg)
+        metadata.build_patient_tables(_strict(dcfg))
+    s = metadata.build_patient_tables(dcfg)  # one missing file: left out and counted
+    assert s["n_recordings_left_out"] == 1 and s["n_patients"] == 40
+
+
+def test_single_bad_rows_do_not_stop_stage0(dcfg: Config):
+    csv = dcfg.dataset.metadata_csv
+    df = pd.read_csv(csv, dtype=str)
+    df.loc[0, "edf_sequence"] = "x"  # P000 has this one recording: ordered last, still analysed
+    df.loc[1, "json_file"] = ""  # P001's first of two: left out
+    df.to_csv(csv, index=False)
+    bad = sorted((Path(csv).parent / "json").glob("P003*.json"))[0]  # P003's only recording
+    bad.write_bytes(b"\xff\xfe not json")
+    s = metadata.build_patient_tables(dcfg)
+    p = metadata.load_patients(dcfg).set_index("patient_id")
+    assert s["n_recordings_left_out"] == 1 and p.loc["P000", "eligible"] and p.loc["P001", "n_recordings"] == 1
+    assert p.loc["P003", "n_recordings"] == 0 and not p.loc["P003", "eligible"]
+    split.make_split(dcfg)
 
 
 def test_split_is_stratified_deterministic_and_locked(dcfg: Config):

@@ -21,6 +21,10 @@ Output `Paths.connectivity(pid)` (.npz), rows aligned with the window table, NaN
                        the shared-sign surrogate edge vectors, for Stage 4's surrogate null
     variability scale: window_id_var, z_{band}_var, z_{band}_var_halves, usable_{band}_var,
                        n_used_{band}_var
+    pooled network:    pn_* (connectivity/pooled.py) and, for the delay-embedding readout, dl_x
+                       (S, 19, T) float16 uV, clean 5 s segments of the same windows, dl_half (S,),
+                       dl_spatial and dl_spatial_halves (ordinary measures of how the electrodes
+                       differ and relate)
 and the window table rewritten with `schemas.window_benchmark_columns(bands)` appended.
 Stage 4 reads the primary-scale keys; Stage 5 the `_var` ones.
 """
@@ -30,7 +34,7 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
-from eegtda.benchmarks.signal_measures import signal_measures
+from eegtda.benchmarks.signal_measures import signal_measures, spatial_measures
 from eegtda.config import Config
 from eegtda.connectivity.dwpli import (
     SubEpochDesign,
@@ -58,6 +62,7 @@ from eegtda.connectivity.window_benchmarks import window_benchmarks
 from eegtda.paths import Paths
 from eegtda.preprocessing.harmonize import apply_reference, load_harmonized
 from eegtda.schemas import N_CHANNELS, window_benchmark_columns
+from eegtda.topology.delay import clean_segments
 from eegtda.utils.logging import get_logger
 from eegtda.utils.seeds import make_rng
 from eegtda.windows.subepochs import str_to_mask, subepoch_plan
@@ -139,10 +144,17 @@ def connectivity_for_patient(
     pn_stats: dict[int, dict[str, np.ndarray]] = {}
     pn_cross: dict[int, np.ndarray] = {}
     pn_x: dict[int, np.ndarray] = {}  # the chosen windows themselves, for the signal measures
+    pn_seg: dict[int, np.ndarray] = {}  # clean 5 s segments (topology/delay.py)
     pn_power: dict[int, np.ndarray] = {}  # (C, F) summed power of the same sub-epochs
     pn_freqs: np.ndarray | None = None
 
+    # The study uses only the chosen minutes in the primary band. All other windows, the secondary
+    # band and the per-window benchmarks serve the old candidates (Stages 4-10) alone.
+    legacy = cfg.topology.legacy_candidates
+    chosen = set(pn_pos.tolist())
     for pos, row in enumerate(table.itertuples(index=False)):
+        if not legacy and pos not in chosen:
+            continue
         rid = str(row.recording_id)
         if rid not in cache:
             data, meta = load_harmonized(cfg, rid)
@@ -153,7 +165,7 @@ def connectivity_for_patient(
         used_idx: dict[str, np.ndarray] = {}
         mean_w: dict[str, float] = {}
         frac, gap_ok = float("nan"), float("nan")
-        for b in bands:
+        for b in bands if legacy else bands[:1]:
             plan = subepoch_plan(cfg, b, length, sfreq)
             if plan.n_max != int(getattr(row, f"n_subepochs_{b}")) or plan.k != int(
                 getattr(row, f"k_{b}")
@@ -171,15 +183,19 @@ def connectivity_for_patient(
             zz, hh, spec = window_connectivity(x, sfreq, lims[b], designs[b], used, taper)
             z[b][pos], zh[b][pos], n_used[b][pos] = zz, hh, used.size
             used_idx[b], mean_w[b] = used, float(zz.mean())
-            if b == primary and pos in set(pn_pos.tolist()):
+            if b == primary and pos in chosen:
                 blk = int(cfg.connectivity.pooled_block)
                 pn_stats[pos] = block_stats(spec, blk)
                 pn_cross[pos], pn_x[pos] = cross_blocks(spec, blk), x
+                pn_seg[pos] = clean_segments(
+                    x, str_to_mask(str(getattr(row, f"clean_mask_{b}"))), plan.starts,
+                    int(round(designs[b].sub_epoch_s * sfreq)), int(round(cfg.delay.segment_s * sfreq)),
+                )  # fmt: skip
                 pn_power[pos] = (np.abs(spec[: len(spec) // blk * blk]) ** 2).sum(axis=0)
                 if pn_freqs is None:
                     f = np.fft.rfftfreq(int(round(designs[b].sub_epoch_s * sfreq)), 1.0 / sfreq)
                     pn_freqs = f[(f >= lims[b][0]) & (f <= lims[b][1])]
-            if b == primary and row.scale == "primary" and cfg.connectivity.n_surrogates > 0:
+            if legacy and b == primary and row.scale == "primary" and cfg.connectivity.n_surrogates > 0:
                 srng = make_rng(
                     cfg.project.seed, "stage3", patient_id, int(row.window_id), b, "surrogate"
                 )
@@ -191,12 +207,42 @@ def connectivity_for_patient(
                 )  # fmt: skip
                 frac, gap_ok = fraction_above(zz, float(res["q95"])), float(bool(res["gap_ok"]))
                 surr[pos] = np.asarray(res.get("shared", res["null"]), dtype=np.float32)
+        if not legacy:
+            continue
         rec = window_benchmarks(x, sfreq, lims, designs, used_idx, mean_w, primary)
         rec["frac_edges_above_null"], rec["null_gap_ok"] = frac, gap_ok
         for b in bands:
             rec[f"n_used_{b}"] = float(n_used[b][pos])
         bench[pos] = rec
 
+    arrays: dict[str, np.ndarray] = {}
+    out_table = table
+    if legacy:
+        arrays, out_table = _window_arrays(table, bands, primary, z, zh, n_used, surr, bench)
+    if pn_pos.size and len(pn_stats) == pn_pos.size and pn_freqs is not None:
+        arrays.update(pooled_arrays(cfg, patient_id, table, pn_pos, pn_info,
+                                    [pn_stats[p] for p in pn_pos],
+                                    [pn_power[p] for p in pn_pos], pn_freqs))
+        rng = make_rng(cfg.project.seed, "stage3", patient_id, "pair_count")
+        h = (pn_pos.size + 1) // 2  # the same split as patient_network
+        parts = {"": pn_pos, "_h0": pn_pos[:h], "_h1": pn_pos[h:]}
+        sig = {k: signal_measures([pn_x[p] for p in v], sfreq) for k, v in parts.items()}
+        cnt = {k: pair_count(np.concatenate([pn_cross[p] for p in v]), rng) for k, v in parts.items()}
+        arrays["pn_signal"] = sig[""]
+        arrays["pn_signal_halves"] = np.stack([sig["_h0"], sig["_h1"]])
+        arrays["pn_pair_count"] = np.array(cnt[""])
+        arrays["pn_pair_count_halves"] = np.array([cnt["_h0"], cnt["_h1"]])  # fmt: skip
+        seg = [np.concatenate([pn_seg[p] for p in parts[k]]) for k in ("_h0", "_h1")]
+        arrays["dl_x"] = np.concatenate(seg).astype(np.float16)  # relative error < 0.05 %
+        arrays["dl_half"] = np.repeat([0, 1], [len(s) for s in seg])
+        arrays["dl_spatial"] = spatial_measures(np.concatenate(seg), sfreq)
+        arrays["dl_spatial_halves"] = np.stack([spatial_measures(s, sfreq) for s in seg])
+    return arrays, out_table
+
+
+def _window_arrays(table: pd.DataFrame, bands: list[str], primary: str, z: dict, zh: dict, n_used: dict,
+                   surr: np.ndarray, bench: list[dict]) -> tuple[dict, pd.DataFrame]:  # fmt: skip
+    """Per-window arrays and the window table with benchmark columns (old candidates only)."""
     cols = list(window_benchmark_columns(bands))
     bench_df = pd.DataFrame(bench, columns=cols, index=table.index)
     for b in bands:
@@ -217,19 +263,6 @@ def connectivity_for_patient(
     # the surrogate edge vectors themselves (Stage 4 surrogate null): primary band, 60 s windows
     m = (table["scale"] == "primary").to_numpy()
     arrays[f"surrogates_{primary}"] = surr[m]
-    if pn_pos.size and len(pn_stats) == pn_pos.size and pn_freqs is not None:
-        arrays.update(pooled_arrays(cfg, patient_id, table, pn_pos, pn_info,
-                                    [pn_stats[p] for p in pn_pos],
-                                    [pn_power[p] for p in pn_pos], pn_freqs))
-        rng = make_rng(cfg.project.seed, "stage3", patient_id, "pair_count")
-        h = (pn_pos.size + 1) // 2  # the same split as patient_network
-        parts = {"": pn_pos, "_h0": pn_pos[:h], "_h1": pn_pos[h:]}
-        sig = {k: signal_measures([pn_x[p] for p in v], sfreq) for k, v in parts.items()}
-        cnt = {k: pair_count(np.concatenate([pn_cross[p] for p in v]), rng) for k, v in parts.items()}
-        arrays["pn_signal"] = sig[""]
-        arrays["pn_signal_halves"] = np.stack([sig["_h0"], sig["_h1"]])
-        arrays["pn_pair_count"] = np.array(cnt[""])
-        arrays["pn_pair_count_halves"] = np.array([cnt["_h0"], cnt["_h1"]])  # fmt: skip
     return arrays, out_table
 
 
@@ -280,6 +313,10 @@ def run(cfg: Config, patient_id: str | None = None) -> None:
     dst = paths.connectivity(patient_id)
     dst.parent.mkdir(parents=True, exist_ok=True)
     np.savez_compressed(dst, **arrays)
+    if not cfg.topology.legacy_candidates:
+        # Stage 2's table is left alone: interrupted while rewriting it, a restart could not recover
+        log.info("Stage 3 %s: pooled network from %d window(s)", patient_id, len(arrays.get("pn_window_id", [])))
+        return
     out_table.to_parquet(src, index=False)
     prim = out_table["scale"] == "primary"
     primary = bands_in_order(cfg)[0]

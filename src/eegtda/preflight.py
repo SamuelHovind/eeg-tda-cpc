@@ -2,7 +2,7 @@
 
   python -m eegtda.preflight --config CFG
 
-Checks: Python and package versions, free disk at the results folder, metadata.csv readable with
+Checks: Python and package versions, that the settings are those of the study, free disk at the results folder, metadata.csv readable with
 the configured columns, how many listed EDF and JSON files exist, and from the JSON sidecars how
 many recordings have all 19 channels, their sampling rates and units. Exit code 1 if something
 blocks Stage 0.
@@ -15,9 +15,14 @@ import platform
 import shutil
 import sys
 from collections import Counter
-from pathlib import Path
 
-from eegtda.cohort.metadata import _PathResolver, layout_features, read_channels, read_metadata
+from eegtda.cohort.metadata import (
+    _PathResolver,
+    data_root,
+    layout_features,
+    read_channels,
+    read_metadata,
+)
 from eegtda.config import Config
 
 
@@ -34,6 +39,15 @@ def main(argv: list[str] | None = None, cfg: Config | None = None) -> int:
     import numpy
     import scipy
 
+    try:
+        import joblib  # noqa: F401
+        import pyarrow  # noqa: F401
+    except ImportError as e:
+        print(f"BLOCKING: package {e.name} is missing")
+        return 1
+    if cfg.topology.legacy_candidates or cfg.connectivity.n_surrogates:
+        print("BLOCKING: use configs/viking.yaml (legacy_candidates must be false and n_surrogates 0)")
+        return 1
     print(f"python {platform.python_version()}, numpy {numpy.__version__}, scipy {scipy.__version__}")
     from eegtda.paths import Paths
 
@@ -46,14 +60,20 @@ def main(argv: list[str] | None = None, cfg: Config | None = None) -> int:
         print(f"BLOCKING: metadata.csv: {type(e).__name__}: {e}")
         return 1
     print(f"metadata rows: {_mask(len(md))}, patients: {_mask(md['patient_key'].nunique())}")
-    resolve = _PathResolver(Path(cfg.dataset.metadata_csv).parent)
+    resolve = _PathResolver(data_root(cfg))
     edf = [resolve(v) for v in md["edf_file"]]
     js = [resolve(v) for v in md["json_file"]]
     n_edf, n_js = sum(p is not None for p in edf), sum(p is not None for p in js)
     print(f"EDF files found: {_mask(n_edf)} of {_mask(len(edf))}; JSON sidecars: {_mask(n_js)} of {_mask(len(js))}")
-    ok &= n_edf > 0 and n_js > 0
+    if resolve.ambiguous:
+        print(f"files counted as not found because several share the name: {_mask(resolve.ambiguous)}")
+    limit = float(cfg.cohort.max_problem_share)
+    for n, total in ((n_edf, len(edf)), (n_js, len(js))):
+        ok &= n >= (1 - limit) * total  # Stage 0 stops above this share
+    days = {float(d) for d in cfg.cohort.analysis_days}
+    chosen, need_h = 0, 0.0
     complete, fs, units, issues, bad = 0, Counter(), Counter(), Counter(), 0
-    for p in js:
+    for p, day in zip(js, md["days_from_arrest"]):
         if p is None:
             continue
         try:
@@ -62,16 +82,26 @@ def main(argv: list[str] | None = None, cfg: Config | None = None) -> int:
             bad += 1
             continue
         complete += bool(f["eeg_complete"])
+        if f["eeg_complete"] and day in days:
+            chosen += 1
+            need_h += (f["json_duration_s"] if f["json_duration_s"] == f["json_duration_s"] else 0.0) / 3600
         fs[f["eeg_fs_hz"]] += 1
         units[f["eeg_unit"] or "?"] += 1
         if f["layout_issue"]:
             issues[f["layout_issue"]] += 1
     print(f"sidecars with all 19 EEG channels: {_mask(complete)}; unreadable: {_mask(bad)}")
+    need_gb = need_h * 3600 * 19 * cfg.preprocessing.target_sfreq_hz * 4 / 1e9 + 10
+    free = shutil.disk_usage(res).free / 1e9
+    print(f"of these on day {min(cfg.cohort.analysis_days)}-{max(cfg.cohort.analysis_days)}: {_mask(chosen)}, "
+          f"{need_h:.0f} hours; disk needed: about {need_gb:.0f} GB")  # fmt: skip
+    if need_gb > free:
+        print("BLOCKING: not enough free disk; set other folders under `paths` in the config")
+        ok = False
     print("sampling rates (Hz): " + ", ".join(f"{k:g}: {_mask(v)}" for k, v in fs.most_common(6)))
-    print("units: " + ", ".join(f"{k}: {_mask(v)}" for k, v in units.most_common(6)))
+    print("units: " + ", ".join(f"{k}: {_mask(v)}" for k, v in units.most_common(6)).encode("ascii", "replace").decode())
     if issues:
         print("layout issues: " + ", ".join(f"{k}: {_mask(v)}" for k, v in issues.most_common()))
-    ok &= complete > 0
+    ok &= chosen > 0
     print("preflight " + ("OK" if ok else "BLOCKING problems above"))
     return 0 if ok else 1
 

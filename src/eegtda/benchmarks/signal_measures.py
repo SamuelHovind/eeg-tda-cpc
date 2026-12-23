@@ -69,3 +69,57 @@ def signal_measures(windows: list[np.ndarray], sfreq: float) -> np.ndarray:
         np.log(max(float((z**4).mean()), 1e-12)), np.abs((z**3).mean(axis=(0, 2))).mean(),
         rms.std() / max(float(rms.mean()), 1e-12), np.sqrt(var).mean(), ac.mean(), sharp.mean(),
     ])  # fmt: skip
+
+
+# ---- all electrodes, scale-free: how they differ and relate (part 2 of Milestone 1) ---------------
+SHARE_BANDS = ((0.5, 4.0), (4.0, 8.0), (8.0, 13.0), (13.0, 30.0), (30.0, 45.0))
+PAIR_BANDS = ((0.5, 4.0), (4.0, 13.0), (13.0, 45.0))
+_PER_ELECTRODE = (*(f"log_share_{a:g}_{b:g}" for a, b in SHARE_BANDS),
+                  "spectral_entropy", "permutation_entropy", "log_kurtosis", "amplitude_cv")  # fmt: skip
+N_EIGEN = 5
+SPATIAL_MEASURES: tuple[str, ...] = (
+    *(f"mean_{k}" for k in _PER_ELECTRODE),
+    *(f"spread_{k}" for k in _PER_ELECTRODE),  # SD between electrodes
+    *(f"log_eigenvalue_{i + 1}" for i in range(N_EIGEN)),  # shares of variance: how many patterns
+    "mean_abs_correlation",
+    *(f"mean_coherence_{a:g}_{b:g}" for a, b in PAIR_BANDS),
+    "embedding_delay",
+)
+
+
+def spatial_measures(seg: np.ndarray, sfreq: float) -> np.ndarray:
+    """SPATIAL_MEASURES of (S, C, T) segments, each electrode scaled as in topology/delay.py: what
+    ordinary analysis says about the data the signal loops are made from. NaN without segments."""
+    from eegtda.topology.delay import embedding_delay, standardise
+
+    if len(seg) < 2:
+        return np.full(len(SPATIAL_MEASURES), np.nan)
+    x = standardise(np.asarray(seg, dtype=float))
+    x = x - x.mean(axis=2, keepdims=True)
+    c = x.shape[1]
+    n = min(int(round(2 * sfreq)), x.shape[2])
+    w = np.lib.stride_tricks.sliding_window_view(x, n, axis=2)[:, :, :: n // 2] * np.hanning(n)
+    f, s = np.fft.rfftfreq(n, 1 / sfreq), np.fft.rfft(w, axis=3)
+    s = np.moveaxis(s, 1, 0).reshape(c, -1, f.size)  # (C, sub-segments, F)
+    p = (np.abs(s) ** 2).mean(axis=1)
+    use = (f >= 0.5) & (f < 45)
+    q = p[:, use] / np.maximum(p[:, use].sum(axis=1, keepdims=True), 1e-30)
+    share = [np.log(np.maximum(q[:, (f[use] >= a) & (f[use] < b)].sum(axis=1), 1e-9)) for a, b in SHARE_BANDS]
+    var = np.maximum((x**2).mean(axis=(0, 2)), 1e-30)
+    rms = np.sqrt((x**2).mean(axis=2))
+    each = np.stack([
+        *share, -(q * np.log(np.maximum(q, 1e-30))).sum(axis=1),
+        np.array([_perm_entropy(x[:, [e]]) for e in range(c)]),
+        np.log(np.maximum((x**4).mean(axis=(0, 2)) / var**2, 1e-12)),
+        rms.std(axis=0) / np.maximum(rms.mean(axis=0), 1e-12),
+    ])  # fmt: skip
+    r = np.corrcoef(np.moveaxis(x, 1, 0).reshape(c, -1))
+    eig = np.sort(np.linalg.eigvalsh(r))[::-1][:N_EIGEN] / c
+    iu = np.triu_indices(c, 1)
+    coh = []
+    for a, b in PAIR_BANDS:
+        m = (f >= a) & (f < b)
+        cross = np.einsum("ikf,jkf->ijf", s[..., m], np.conj(s[..., m])) / s.shape[1]
+        coh.append(float((np.abs(cross) ** 2 / np.maximum(p[:, None, m] * p[None, :, m], 1e-30))[iu].mean()))
+    return np.array([*each.mean(axis=1), *each.std(axis=1), *np.log(np.maximum(eig, 1e-9)),
+                     float(np.abs(r[iu]).mean()), *coh, float(embedding_delay(x))])  # fmt: skip

@@ -40,6 +40,7 @@ import numpy as np
 
 from eegtda.config import Config
 from eegtda.paths import Paths
+from eegtda.topology import delay
 from eegtda.topology.candidates import fixed_nulls, patient_candidates
 from eegtda.topology.graph_topology import (
     EDGE_RANKINGS,
@@ -135,6 +136,10 @@ def topology_for_patient(
     """Readouts for one patient from Stage 3 arrays; returns {'excluded': {...}} if too few windows."""
     s = settings(cfg)
     m1 = patient_readouts(conn, make_rng(cfg.project.seed, "stage4", patient_id, "m1"))
+    d = cfg.delay
+    m1.update(delay.patient_readouts(conn, make_rng(cfg.project.seed, "stage4", patient_id, "delay"),
+                                     d.dim, d.n_points, d.quantile, d.n_surrogates, d.min_segments,
+                                     d.comparison_channels))  # fmt: skip
     if not cfg.topology.legacy_candidates:
         if not m1:
             return {"excluded": {"pooled_network": 0, "required_windows": s["n_windows"]}}
@@ -205,7 +210,7 @@ def run(cfg: Config, patient_id: str | None = None) -> None:
     with np.load(src) as npz:
         conn = {k: npz[k] for k in npz.files}
     band = str(cfg.decisions.get("band"))
-    if cfg.connectivity.n_surrogates > 0 and f"surrogates_{band}" not in conn:
+    if cfg.topology.legacy_candidates and cfg.connectivity.n_surrogates > 0 and f"surrogates_{band}" not in conn:
         raise ValueError(
             f"{patient_id}: Stage 3 output has no surrogates_{band} (made before 2026-11-27); "
             "rerun Stage 3"

@@ -374,6 +374,8 @@ def test_stage3_pooled_network_with_balanced_surrogates(cfg_pilot, tmp_path):
     assert a["pn_signal"].shape == (14,) and np.isfinite(a["pn_signal_halves"]).all()
     assert a["pn_pair_count"] >= 1 and a["pn_pair_count_halves"].shape == (2,)
     assert a["pn_z_by_freq"].mean() == pytest.approx(z.mean())
+    assert a["dl_x"].shape[1:] == (19, 5 * FS) and 0 < len(a["dl_x"]) == len(a["dl_half"]) <= 48
+    assert a["dl_spatial"].shape == (28,) and np.isfinite(a["dl_spatial_halves"]).all()
     # Stage 4, Milestone 1 only: readouts in all three bands
     from eegtda.topology.stage import topology_for_patient
 
@@ -395,6 +397,25 @@ def test_preflight_counts_the_toy_dataset(cfg_pilot, tmp_path, capsys):
     from eegtda.preflight import main
 
     c = _dataset(tmp_path, cfg_pilot)
+    assert main(cfg=c) == 1 and "configs/viking.yaml" in capsys.readouterr().out  # old candidates on
+    c = dataclasses.replace(c, topology=dataclasses.replace(c.topology, legacy_candidates=False),
+                            connectivity=dataclasses.replace(c.connectivity, n_surrogates=0))  # fmt: skip
     assert main(cfg=c) == 0
     out = capsys.readouterr().out
     assert "EDF files found: <5 of <5" in out and "preflight OK" in out
+
+
+def test_study_settings_give_the_same_pooled_network_and_leave_stage2_alone(cfg_pilot, tmp_path):
+    c = _cfg(_dataset(tmp_path, cfg_pilot), analysis_minutes=4)
+    c = dataclasses.replace(c, connectivity=dataclasses.replace(c.connectivity, n_surrogates=0))
+    lean = dataclasses.replace(c, topology=dataclasses.replace(c.topology, legacy_candidates=False))
+    paths = Paths.from_config(c)
+    stage2 = paths.windows("P1").read_bytes()
+    stage3.run(lean, "P1")
+    a = dict(np.load(paths.connectivity("P1")))
+    assert paths.windows("P1").read_bytes() == stage2  # an interrupted rewrite could not be recovered
+    stage3.run(c, "P1")
+    b = dict(np.load(paths.connectivity("P1")))
+    assert "pn_ta_z" in a and "dl_x" in a and "z_theta_alpha" not in a and "z_theta_alpha" in b
+    for k in a:
+        np.testing.assert_array_equal(a[k], b[k])
