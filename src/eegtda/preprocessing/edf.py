@@ -41,7 +41,7 @@ class EdfSignal:
 
 
 def _field(buf: bytes, start: int, length: int) -> str:
-    return buf[start : start + length].decode("ascii", errors="replace").strip()
+    return buf[start : start + length].decode("latin-1").strip()  # "\xb5V" is common; ASCII would lose the unit
 
 
 def _num(text: str, what: str) -> float:

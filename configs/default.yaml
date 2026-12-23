@@ -107,6 +107,17 @@ topology:
                                         # patient-mean readouts keep the fixed analysis_minutes subset
   surrogate_null_vectors: 400           # pooled surrogate vectors for the window-mean surrogate null
 
+delay:                       # Milestone 1 part 2: loops of the signal over time (topology/delay.py).
+  # Fixed before any real data, after Bhaduri 2026 (arXiv 2612.11605). Do not tune.
+  # The judged readout uses all 19 electrodes together.
+  comparison_channels: [Fp1, C3, O1]   # reported beside it, never judged ([] = off)
+  segment_s: 5.0
+  dim: 7                     # coordinates per electrode; delay = first zero of the autocorrelation
+  n_points: 300              # per cloud, farthest-point sampling
+  quantile: 0.10             # scale = this quantile of the pairwise distances
+  n_surrogates: 2            # linear surrogates per segment, descriptive (0 = off, much faster)
+  min_segments: 12           # clean 5 s segments needed in each half (48 possible)
+
 pilot_tests:                 # Stage 7, outcome-blind (docs/pipeline.md "Stage 7")
   # null calibration: each surrogate in turn is treated as data (it has the recording's noise but
   # no coupling), so the share of windows / patient means with a bar above the null is the false

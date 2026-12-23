@@ -2,7 +2,7 @@
 
   python -m eegtda.preflight --config CFG
 
-Checks: Python and package versions, free disk at the results folder, metadata.csv readable with
+Checks: Python and package versions, that the settings are those of the study, free disk at the results folder, metadata.csv readable with
 the configured columns, how many listed EDF and JSON files exist, and from the JSON sidecars how
 many recordings have all 19 channels, their sampling rates and units. Exit code 1 if something
 blocks Stage 0.
@@ -34,6 +34,15 @@ def main(argv: list[str] | None = None, cfg: Config | None = None) -> int:
     import numpy
     import scipy
 
+    try:
+        import joblib  # noqa: F401
+        import pyarrow  # noqa: F401
+    except ImportError as e:
+        print(f"BLOCKING: package {e.name} is missing")
+        return 1
+    if cfg.topology.legacy_candidates or cfg.connectivity.n_surrogates:
+        print("BLOCKING: use configs/viking.yaml (legacy_candidates must be false and n_surrogates 0)")
+        return 1
     print(f"python {platform.python_version()}, numpy {numpy.__version__}, scipy {scipy.__version__}")
     from eegtda.paths import Paths
 
@@ -51,7 +60,9 @@ def main(argv: list[str] | None = None, cfg: Config | None = None) -> int:
     js = [resolve(v) for v in md["json_file"]]
     n_edf, n_js = sum(p is not None for p in edf), sum(p is not None for p in js)
     print(f"EDF files found: {_mask(n_edf)} of {_mask(len(edf))}; JSON sidecars: {_mask(n_js)} of {_mask(len(js))}")
-    ok &= n_edf > 0 and n_js > 0
+    limit = float(cfg.cohort.max_problem_share)
+    for n, total in ((n_edf, len(edf)), (n_js, len(js))):
+        ok &= n >= (1 - limit) * total  # Stage 0 stops above this share
     complete, fs, units, issues, bad = 0, Counter(), Counter(), Counter(), 0
     for p in js:
         if p is None:

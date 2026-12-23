@@ -41,14 +41,14 @@ class Decisions:
 
     # -- I/O ---------------------------------------------------------------------------------
     def reload(self) -> None:
-        self._spec = yaml.safe_load(self.spec_path.read_text()) or {}
+        self._spec = yaml.safe_load(self.spec_path.read_text(encoding="utf-8")) or {}
         self._locked = (
-            yaml.safe_load(self.locked_path.read_text()) if self.locked_path.exists() else {}
+            yaml.safe_load(self.locked_path.read_text(encoding="utf-8")) if self.locked_path.exists() else {}
         ) or {}
 
     def _save_locked(self) -> None:
         header = "# Audit trail of locked decisions. Written by `eegtda decisions lock`.\n"
-        self.locked_path.write_text(header + yaml.safe_dump(self._locked, sort_keys=False))
+        self.locked_path.write_text(header + yaml.safe_dump(self._locked, sort_keys=False), encoding="utf-8")
 
     # -- queries -----------------------------------------------------------------------------
     @property

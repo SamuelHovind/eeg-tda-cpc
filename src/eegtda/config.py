@@ -58,6 +58,7 @@ class CohortCfg:
     analysis_days: list[int]  # days_from_arrest values that are analysed (decided: days 1-2)
     split: SplitCfg
     pilot: PilotSelectionCfg
+    max_problem_share: float = 0.05  # Stage 0 leaves out unusable rows/files and stops above this share
 
 
 @dataclass(frozen=True)
@@ -124,11 +125,25 @@ class TopologyCfg:
     # window-mean readouts use all usable windows (2026-12-14), at most max_windows (seeded random
     # subset beyond it; None = no cap); the patient-mean (static) readouts keep the fixed
     # analysis_minutes subset
-    max_windows: int | None = 60
+    max_windows: Optional[int] = 60  # noqa: UP045 (hints are evaluated; "X | None" fails on 3.9)
     surrogate_null_vectors: int = 400  # pooled surrogate vectors for the window-mean surrogate null
     # False: Stage 4 computes only the Milestone 1 readouts (topology/m1.py), not the 60 legacy
     # window-level candidates (much faster; the legacy Stage 7-9 then have nothing to read)
     legacy_candidates: bool = True
+
+
+@dataclass(frozen=True)
+class DelayCfg:
+    """Delay-embedding loops, part 2 of Milestone 1 (topology/delay.py). Fixed before real data."""
+
+    # the judged readout uses all 19 electrodes; these three (Bhaduri 2026) only for comparison
+    comparison_channels: list[str] = field(default_factory=lambda: ["Fp1", "C3", "O1"])
+    segment_s: float = 5.0
+    dim: int = 7  # coordinates per electrode
+    n_points: int = 300  # points per cloud (farthest-point sampling)
+    quantile: float = 0.10  # scale: this quantile of the pairwise distances
+    n_surrogates: int = 2  # per segment, descriptive only
+    min_segments: int = 12  # clean segments needed in each half of the recording
 
 
 @dataclass(frozen=True)
@@ -231,6 +246,7 @@ class Config:
     mapper: MapperCfg
     interpretation: InterpretationCfg
     pilot_tests: PilotTestsCfg = field(default_factory=PilotTestsCfg)
+    delay: DelayCfg = field(default_factory=DelayCfg)
     root: Path = field(default=Path("."))
     decisions: Decisions = field(default=None)  # type: ignore[assignment]  # set in load()
 
@@ -246,7 +262,7 @@ class Config:
         """Load config + decisions. `root` defaults to the parent of the config's directory."""
         path = Path(path).resolve()
         root_dir = Path(root).resolve() if root else path.parent.parent
-        data = yaml.safe_load(path.read_text())
+        data = _read_yaml(path)
         cfg = _build(cls, {**data, "root": root_dir}, "config")
         decisions = Decisions(
             Path(decisions_path) if decisions_path else path.parent / "decisions.yaml",
@@ -254,6 +270,21 @@ class Config:
             allow_proposed=allow_proposed,
         )
         return dataclasses.replace(cfg, decisions=decisions)
+
+
+def _read_yaml(path: Path) -> dict[str, Any]:
+    """A config file; `extends: other.yaml` (same folder) fills in every key it does not set."""
+    data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    base = data.pop("extends", None)
+    return _merge(_read_yaml(path.parent / base), data) if base else data
+
+
+def _merge(base: Mapping[str, Any], over: Mapping[str, Any]) -> dict[str, Any]:
+    out = dict(base)
+    for k, v in over.items():
+        both = isinstance(v, Mapping) and isinstance(out.get(k), Mapping)
+        out[k] = _merge(out[k], v) if both else v
+    return out
 
 
 def _build(cls: type[T], data: Mapping[str, Any], where: str) -> T:

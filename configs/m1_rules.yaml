@@ -1,14 +1,26 @@
-# Milestone 1 gates (python -m eegtda.milestone1), version 2 (2026-12-22). Outcome-blind. Fixed on
+# Milestone 1 gates (python -m eegtda.milestone1), version 3 (2026-12-22). Outcome-blind. Fixed on
 # principle before the real pilot; never tuned on the npz test data or on simulations. Gate
 # definitions: src/eegtda/milestone1.py. Candidates: src/eegtda/topology/m1.py (CANDIDATES), each
-# judged on its own.
-version: 2
+# judged on its own. Version 3 adds part 2 of the study question, the loops of the signal over time
+# (src/eegtda/topology/delay.py): the same reliability and uniqueness limits, its own verdict, and
+# also measured against ordinary measures of how the 19 electrodes differ and relate. It uses all
+# 19 electrodes; the version with Fp1, C3 and O1 is descriptive. min_excess and max_lower_tail
+# concern the coupling network only. 2026-12-23: min_patients_unique, the recording length applied by
+# the program, and the CPC test, all before any real data.
+version: 3
+judged_coupling: [longest_avg, count_avg]   # every other measure is reported, never judged
 population_suppression_max: 0.5     # mean suppression of the pooled windows below this
 gates:
   min_excess: 0.10        # share flagged upper minus share flagged lower (edge level)
   max_lower_tail: 0.075   # pooled share of data edges below the surrogates' 5th percentile
   min_reliability: 0.5    # Spearman-Brown, halves of the windows
   min_unique: 0.25        # share of the reliable variance the comparators do not predict
-minutes:                  # could analysis_minutes be longer? reported, applied by hand
+  min_patients_unique: 200  # below this `unique` is not judged (simulated false passes, milestone1.py)
+minutes:                  # recording length per patient; study.py applies and locks it after Stage 2
   base: 8
   keep_share: 0.95        # the longest length that keeps this share of the patients with `base`
+cpc_test:                 # step 2, only for measures that passed (src/eegtda/cpc_test.py)
+  comparator_variance: 0.90   # ordinary measures enter as components holding this share of variance
+  min_group: 20               # smallest CPC group for a test
+  n_permutations: 10000
+  n_permutations_added: 1000

@@ -1,25 +1,40 @@
 # eeg-tda-cpc
 
-Proof-of-concept: do post-cardiac-arrest CPC groups differ in the **topology of their
-connectivity-state clouds** (and in how those states are traversed over time), beyond classical EEG
-measures? Debiased wPLI per 30/60 s window -> one point cloud per patient -> persistent homology
-(H0 + H1 landscapes), with a temporal recurrence endpoint, strong benchmarks, and a locked
-discovery/confirmation design.
+Proof of concept on EEG after cardiac arrest. **Question:** do topological measures of the EEG give
+reliable information that ordinary EEG measures do not? Two parts, judged separately:
 
-Project plan: [`docs/plan.md`](docs/plan.md). Stage map and checklist: [`docs/pipeline.md`](docs/pipeline.md).
-How the private dataset maps on, and what it cannot support: [`docs/dataset.md`](docs/dataset.md).
+1. **Coupling:** loops in the network between the 19 electrodes.
+2. **Signal:** loops in the shape of the signal over time, all 19 electrodes together.
 
-## Status
+Measures that pass are then tested once against CPC at discharge (1-2 / 3 / 4-5).
 
-Pipeline v2 (`docs/pipeline_v2.md`): within-window topology of the 19-electrode dwPLI^2 graph.
-Stages are numbered in run order (`eegtda stages`): 0-7 run on the secure side, outcome-blind,
-before the lock (cohort, harmonisation, windows, connectivity, topology, variability, benchmarks,
-pilot diagnostics); 8 runs outside (validation simulations, then the lock); 9-10 run on the secure
-side after the lock (statistics with one confirmation run, interpretation). Stages 0-7 are built
-and tested end to end, including the pre-registered pilot decision rules and the masked export;
-Stages 8 and 9 (v2) are next. See `docs/pipeline.md` for the stage map and status.
+## The real run (secure side)
 
-## Install
+```bash
+python scripts/env_check.py                                  # must end with "OK for the pipeline"
+export PYTHONPATH=src                                        # PowerShell: $env:PYTHONPATH = "src"
+# write the full path to metadata.csv in configs/viking.yaml, then:
+python -m eegtda.preflight --config configs/viking.yaml      # reads only, prints counts
+python -m eegtda.study --config configs/viking.yaml --jobs 4 # outcome-blind part
+python -m eegtda.study --config configs/viking.yaml --cpc    # the CPC test, once
+```
+
+* No installation is needed. Required packages: numpy, scipy, pandas, pyarrow, PyYAML, joblib. If one is
+  missing and there is no internet, fetch it outside for Python 3.9 and carry the folder in:
+  `pip download pandas pyarrow joblib "numpy==2.0.2" -d wheels --python-version 39 --only-binary=:all: --platform win_amd64`
+  (Linux: `--platform manylinux2014_x86_64`), then `pip install --no-index --find-links wheels pandas pyarrow joblib`.
+* Interrupted? Give the same command again; finished patients are skipped. Each stage
+  shows a progress bar with the time left; `--status` in a second window shows all stages.
+* The program picks the recording length, decides which measures go on, and refuses to run the CPC test
+  twice or with changed code. Every rule is in `configs/m1_rules.yaml`.
+* Results to take out: `results/export/study/` only (counts of 1-4 masked, checked for IDs, file names,
+  dates). Read it first; `summary.txt` is the short version. `results/failures/` and everything else
+  contain patient IDs and stay inside.
+
+How it works: [`docs/pipeline.md`](docs/pipeline.md). The dataset and its limits:
+[`docs/dataset.md`](docs/dataset.md).
+
+## Development install
 
 Needs a **64-bit Python 3.9 or newer** (the secure environment has 3.9) (a 32-bit Python is limited to about 2 GB of memory). Check
 any machine first; this needs no packages and also runs on older Pythons:
@@ -28,16 +43,14 @@ any machine first; this needs no packages and also runs on older Pythons:
 python scripts/env_check.py      # versions, then "OK for the pipeline" or "NOT SUITABLE: ..."
 ```
 
-Then install into a virtual environment in the repository folder (`.venv/` is git-ignored).
+To develop, install into a virtual environment in the repository folder (`.venv/` is git-ignored).
 Windows, Git Bash (`py -0p` lists the installed Pythons; pick a 64-bit 3.9+ one, e.g. 3.12):
 
 ```bash
 py -3.12 -m venv .venv
 source .venv/Scripts/activate        # cmd: .venv\Scripts\activate.bat   PowerShell: .venv\Scripts\Activate.ps1
 python -m pip install -e ".[dev]"
-python scripts/env_check.py
 pytest
-eegtda stages
 ```
 
 Linux / macOS: `python3 -m venv .venv && source .venv/bin/activate`, then the same `pip install`.
@@ -49,12 +62,15 @@ Heavy libraries are imported lazily inside functions, so the plumbing and tests 
 
 ```
 configs/
+  viking.yaml               the real run: fill in the path to metadata.csv
+  m1_rules.yaml             every rule of the study: gates, recording length, CPC test
   default.yaml              all non-decision parameters ("proposed" values are flagged)
   decisions.yaml            the decisions the pilot must fix (options + proposals)
   decisions.locked.yaml     audit trail of locks (commit this)
 docs/                       plan.md, pipeline.md, dataset.md
 scripts/                    inspect_edf_structure.py (header-only, privacy-preserving EDF summary)
 src/eegtda/
+  study.py         the two study commands   milestone1.py  gates   cpc_test.py  the CPC test
   config.py decisions.py paths.py schemas.py pipeline.py cli.py
   cohort/          S0   metadata (covariates vs outcomes), coverage, split, reporting
   preprocessing/   S1   channel map, units, filter, re-reference
@@ -74,24 +90,12 @@ data/{raw,interim,processed}/    not committed
 results/                         not committed
 ```
 
-## Workflow
+## The older design
 
-1. Copy `configs/default.yaml` to `configs/local.yaml` (git-ignored), set `dataset.metadata_csv`, then
-   `eegtda run 0 --config configs/local.yaml` - ingest, audit coverage by CPC, lock the split and pilot sample.
-2. Commit `configs/pilot_rules.yaml` (the pre-registered rules). Run S1-S7 on the pilot subset with
-   `--allow-proposed` (outcome-blind); S7 writes `results/pilot/proposed_locks.yaml`.
-3. `python -m eegtda.pilot.export --config configs/local.yaml --allow-proposed`: only
-   `results/export/pilot/` (counts under 5 masked, identifiers refused) leaves the secure side.
-   Outside: `python -m eegtda.plots pilot results/export/pilot` draws the core pilot plots.
-4. `eegtda decisions lock <name> <value> --rationale "..."` for each proposal (the file lists the
-   commands); Stage 8 runs outside on the export:
-   `python -m eegtda.validation run results/export/pilot --config configs/local.yaml --jobs 4`.
-5. Run S1-S6 on everyone, then S9 on discovery (`python -m eegtda.stats.export --subset discovery`
-   for the masked copy); `eegtda confirm` - **once**. Then `eegtda run 10`.
-
-`eegtda decisions status` shows what is still unlocked.
+Stages 5-10, `configs/pilot_rules.yaml`, `eegtda decisions lock` and `eegtda confirm` belong to the
+design before 2026-12-21 (60 window-level candidates). They still work with
+`topology.legacy_candidates: true`, are not part of the study, and refuse to run with `viking.yaml`.
 
 ## Data hygiene
 
-Patient data never enters git: `data/` and `results/` are ignored. Only
-`configs/decisions.locked.yaml` is meant to be committed.
+Patient data never enters git: `data/` and `results/` are ignored.

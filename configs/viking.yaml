@@ -1,0 +1,19 @@
+# Settings for the real run on the secure side. Everything not set here comes from default.yaml.
+# Fill in the first line, then:  python -m eegtda.study --config configs/viking.yaml --jobs 8
+extends: default.yaml
+
+dataset:
+  metadata_csv: null         # <- full path to metadata.csv; EDF and JSON files are found relative to it
+
+paths:                       # outputs; use full paths to put them on a larger disk
+  interim_dir: data/interim
+  processed_dir: data/processed
+  results_dir: results
+
+# Do not change below: these switch off the old candidates, which the study no longer uses.
+topology:
+  legacy_candidates: false
+connectivity:
+  n_surrogates: 0
+delay:
+  n_surrogates: 1            # descriptive only; the judged loop count does not use them

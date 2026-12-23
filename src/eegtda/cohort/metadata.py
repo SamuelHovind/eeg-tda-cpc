@@ -18,6 +18,12 @@ Output (outcome-linked data is kept in its own table, readable only outside outc
   patients.parquet    one row per patient (schemas.PATIENT_COLUMNS)         outcome-blind
   outcomes.parquet    patient_id, cpc (CPC at discharge)                    outcome-linked
 
+Problems in single rows do not stop the run (2026-12-23): a recording with an empty key, a missing
+EDF/JSON file or an unreadable sidecar is left out; a row without a numeric edf_sequence is ordered
+last within its day; a patient whose rows disagree on CPC or sex gets that value set to missing.
+All are counted in the summary. If more than cohort.max_problem_share (5 %) of the rows (patients,
+for the conflicts) are affected, Stage 0 stops: then the paths or columns are probably wrong.
+
 Error messages report counts and row numbers only, never keys, IDs or file names.
 """
 
@@ -55,6 +61,8 @@ CANONICAL_COLUMNS = (
     "recording_duration_s",
 )
 
+REQUIRED_KEYS = ("recording_key", "patient_key", "edf_file", "json_file")
+NO_SEQUENCE = 999_999  # edf_sequence of a row that has none: last within its day
 _CPC_PATTERN = r"(?i)^\s*(?:cpc\s*)?([1-5])(?:\.0+)?\s*$"
 
 # Canonical columns metadata.csv may lack (the real file has no EDF-duration column): the value is
@@ -104,11 +112,11 @@ def read_metadata(cfg: Config) -> pd.DataFrame:
 
     df = raw.rename(columns={actual: canon for canon, actual in columns.items()})[list(CANONICAL_COLUMNS)].copy()
 
-    for key in ("recording_key", "patient_key", "edf_file", "json_file"):
+    for key in REQUIRED_KEYS:
         df[key] = df[key].astype("string").str.strip()
-        n_missing = int(df[key].isna().sum() + (df[key] == "").sum())
-        if n_missing:
-            raise MetadataError(f"{n_missing} row(s) have an empty {key}")
+    empty = pd.concat([df[k].isna() | (df[k] == "") for k in REQUIRED_KEYS], axis=1).fillna(True).any(axis=1)
+    _tolerate(cfg, int(empty.sum()), len(df), "row(s) have an empty key or file name; left out")
+    df = df[~empty].reset_index(drop=True)
     df["sex"] = df["sex"].astype("string").str.strip()
     for num in ("edf_sequence", "days_from_arrest", "edf_duration_s", "recording_duration_s"):
         df[num] = pd.to_numeric(df[num], errors="coerce")
@@ -117,8 +125,7 @@ def read_metadata(cfg: Config) -> pd.DataFrame:
     if n_unparseable:
         log.warning("%d non-empty CPC value(s) could not be parsed as 1-5 and were set to missing", n_unparseable)
 
-    _validate(df)
-    return df
+    return _resolve_conflicts(cfg, df)
 
 
 def unique_recording_ids(df: pd.DataFrame) -> tuple[pd.DataFrame, dict[str, int]]:
@@ -162,13 +169,26 @@ def order_recordings(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
-def _validate(df: pd.DataFrame) -> None:
-    if df["edf_sequence"].isna().any():
-        raise MetadataError(f"{int(df['edf_sequence'].isna().sum())} row(s) have no numeric edf_sequence")
+def _tolerate(cfg: Config, n: int, total: int, what: str) -> None:
+    """Warn about n problems, or stop if they are more than cohort.max_problem_share of the total."""
+    if n == 0:
+        return
+    if n > float(cfg.cohort.max_problem_share) * total:
+        raise MetadataError(f"{n} of {total} {what}: more than cohort.max_problem_share allows; check "
+                            "dataset.metadata_csv, dataset.columns and the file locations")  # fmt: skip
+    log.warning("Stage 0: %s %s", "<5" if n < 5 else n, what)
+
+
+def _resolve_conflicts(cfg: Config, df: pd.DataFrame) -> pd.DataFrame:
+    bad = df["edf_sequence"].isna()
+    _tolerate(cfg, int(bad.sum()), len(df), "row(s) have no numeric edf_sequence; ordered last in their day")
+    df.loc[bad, "edf_sequence"] = NO_SEQUENCE
     for col in ("cpc", "sex"):
-        n_conflict = int((df.groupby("patient_key")[col].nunique(dropna=True) > 1).sum())
-        if n_conflict:
-            raise MetadataError(f"{n_conflict} patient(s) have conflicting {col} values across recordings")
+        conflict = df.groupby("patient_key")[col].transform(lambda s: s.nunique(dropna=True) > 1).astype(bool)
+        n = int(df.loc[conflict, "patient_key"].nunique())
+        _tolerate(cfg, n, df["patient_key"].nunique(), f"patient(s) have conflicting {col} values; set to missing")
+        df.loc[conflict, col] = float("nan") if col == "cpc" else pd.NA
+    return df
 
 
 # --------------------------------------------------------------------------------------------
@@ -318,7 +338,7 @@ def build_patient_tables(cfg: Config) -> dict[str, int]:
             continue
         try:
             feats = layout_features(read_channels(js), cfg.dataset.channel_aliases)
-        except (MetadataError, json.JSONDecodeError, OSError):
+        except (MetadataError, ValueError, TypeError, AttributeError, OSError):  # ValueError: bad JSON or text
             bad_json += 1
             continue
         rows.append(
@@ -337,11 +357,8 @@ def build_patient_tables(cfg: Config) -> dict[str, int]:
                 **feats,
             }
         )
-    if unresolved or bad_json:
-        raise MetadataError(
-            f"{unresolved} recording(s) with a missing EDF/JSON file and {bad_json} unreadable JSON sidecar(s); "
-            "check dataset.metadata_csv and the file locations."
-        )
+    _tolerate(cfg, unresolved + bad_json, len(meta),
+              "recording(s) with a missing EDF/JSON file or an unreadable JSON sidecar; left out")  # fmt: skip
 
     recordings = pd.DataFrame(rows)
     recordings["edf_duration_s"] = recordings["edf_duration_s"].fillna(recordings["json_duration_s"])
@@ -365,6 +382,7 @@ def build_patient_tables(cfg: Config) -> dict[str, int]:
     patients.index.name = "patient_id"
     patients["n_analysed_recordings"] = patients["n_analysed_recordings"].fillna(0).astype(int)
     patients["analysed_h"] = patients["analysed_h"].fillna(0.0)
+    patients["n_recordings"] = patients["n_recordings"].fillna(0).astype(int)  # every file was left out
     patients["eligible"] = patients["n_analysed_recordings"] > 0
     patients = patients.reset_index()[list(PATIENT_COLUMNS)]
     outcomes = (
@@ -380,6 +398,7 @@ def build_patient_tables(cfg: Config) -> dict[str, int]:
     summary = {
         "n_patients": len(patients),
         "n_recordings": len(recordings),
+        "n_recordings_left_out": unresolved + bad_json,
         "n_cpc_missing": int(outcomes["cpc"].isna().sum()),
         "n_recordings_eeg_incomplete": int((~recordings["eeg_complete"]).sum()),
         "n_recordings_non_uv_or_unknown_unit": int((recordings["eeg_unit_scale_to_uv"] != 1.0).sum()),

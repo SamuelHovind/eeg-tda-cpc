@@ -57,7 +57,12 @@ def _patient(rng, i, lagged=0.0, n_surr=40, sources=None):
         "pn_n_recordings": np.array(1.0), "pn_span_min": np.array(8.0 + i % 3),
         "pn_recorded_min": np.array(20.0 + i % 5), "pn_usable_min": np.array(15.0 + i % 4),
     })  # fmt: skip
-    return {**conn, **patient_readouts(conn, rng), "id": f"P{i}"}
+    dl = {"dl_loops": np.array(5 + rng.normal()), "dl_loops_half": 5 + rng.normal(size=2),
+          "dl_surrogate": np.array(5 + rng.normal()), "dl_surrogate_half": 5 + rng.normal(size=2),
+          "dl_delay_half": np.array([5.0, 6.0]), "dl_n_half": np.array([40, 44]),
+          "dl_spatial": rng.normal(size=28), "dl_spatial_halves": rng.normal(size=(2, 28))}
+    dl.update({k.replace("dl_", "dl3_"): v for k, v in dl.items() if "spatial" not in k})  # fmt: skip
+    return {**conn, **dl, **patient_readouts(conn, rng), "id": f"P{i}"}
 
 
 def test_balanced_signs_cancel_a_stationary_coupling():
@@ -188,6 +193,7 @@ def test_milestone1_report_on_null_patients():
         if not v["gates"]["reliable"]:  # noise cannot count as non-redundant
             assert v["gates"]["unique"] == "not assessed"
     assert len(rep["profile"]["recorded_min"]) == 3 and "spectrum" in rep["profile"]
+    assert rep["parts"] == {"coupling": False, "signal": False} and rep["signal"]["n"] == 24
     json.dumps(mask(rep), default=float)
     assert "note" in analyse(ps[:10], RULES)["profile"]  # too few patients for percentiles
 
@@ -226,6 +232,17 @@ def test_report_command_end_to_end(cfg_pilot, tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(m, "load", lambda *a: ps)
     assert m.main(["--rules", "configs/m1_rules.yaml", "--out", str(tmp_path)]) == 0
     out = capsys.readouterr().out
+    assert "Fp1, C3, O1 only" in out and "signal loops" in out and "verdict per part" in out
     assert "longest_avg" in out and "benchmark" in out and "8 min <5" in out
     rep = json.loads((tmp_path / "m1_report_pilot.json").read_text())
-    assert rep["minutes"]["8_min"]["n"] == "<5" and rep["rules_version"] == 2
+    assert rep["minutes"]["8_min"]["n"] == "<5" and rep["rules_version"] == 3
+
+
+def test_uniqueness_survives_outliers_and_constant_comparators():
+    rng = np.random.default_rng(5)
+    f = rng.normal(size=(250, 4))
+    x = np.exp(1.5 * (np.repeat(f, 5, axis=1) + 0.3 * rng.normal(size=(250, 20))))  # heavy tails
+    x[:, 0] = 0.1  # constant, with a rounding-size SD
+    h = f.sum(axis=1)[:, None] + rng.normal(size=(250, 2))  # fully explained by the four factors
+    y = h.mean(axis=1)
+    assert uniqueness(y, h, x, np.stack([x, x]), reliability(h))["unique"] < 0.25

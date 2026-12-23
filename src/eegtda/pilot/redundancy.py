@@ -108,7 +108,9 @@ def _ridge_loo_lambda(x: np.ndarray, y: np.ndarray) -> float:
     for lam in LAMBDAS:
         d = s**2 / (s**2 + lam)
         fit = u @ (d * uty)
-        h = (u**2 * d).sum(axis=1)
+        # 1 / n: the mean was fitted too. Without it a penalty near 0 looked perfect when there were
+        # about as many features as patients (fixed 2026-12-22)
+        h = (u**2 * d).sum(axis=1) + 1.0 / len(y)
         err = np.mean(((y - fit) / np.clip(1 - h, 1e-6, None)) ** 2)
         if err < best_err:
             best, best_err = lam, err
@@ -129,7 +131,7 @@ def cv_r2(y: np.ndarray, x: np.ndarray, folds: int = 10, seed: int = 0) -> float
         te = idx[k::folds]
         tr = np.setdiff1d(idx, te)
         mu, sd = x[tr].mean(axis=0), x[tr].std(axis=0)
-        keep = sd > 0
+        keep = sd > 1e-9 * (1.0 + np.abs(mu))  # a constant column has a tiny SD from rounding
         if not keep.any():
             pred[te] = y[tr].mean()
             continue

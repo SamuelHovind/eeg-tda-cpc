@@ -43,7 +43,8 @@ FORBIDDEN = (
 
 
 NOT_COUNTS = frozenset({"ring_size", "rules_version", "version", "at_strength_sd",
-                        "df", "folds", "repeats", "stage"})  # design constants, not counts
+                        "df", "folds", "repeats", "stage", "n_tests",
+                        "ordinary_components"})  # design constants, not counts
 
 
 class ExportRefused(ValueError):
