@@ -385,12 +385,16 @@ def test_stage3_pooled_network_with_balanced_surrogates(cfg_pilot, tmp_path):
         for k in ("longest_avg", "total_avg", "entropy_avg", "landscape_avg", "count_avg", "maxlog"):
             assert np.isfinite(r[f"m1_{band}_{k}"]) and 0 < r[f"m1_{band}_{k}_p_upper"] <= 1
     assert r["m1_ta_longest_avg_half"].shape == (2,) and r["m1_ta_curve"].shape == (171,)
-    # a later version reuses what is there: marked values survive, a missing part is computed again
-    old = {k: np.full_like(np.asarray(v, float), 7) for k, v in r.items() if k.startswith(("m1_", "dl"))}
-    assert (topology_for_patient(c4, "P1", a, old)["m1_ta_total_avg"] == 7).all()
-    old.pop("m1_ta_landscape_avg")
-    again = topology_for_patient(c4, "P1", a, old)
+    # a later run keeps a part only if version and settings are the same (marked values survive)
+    old = {k: v if k.endswith("stamp") else np.full_like(np.asarray(v, float), 7)
+           for k, v in r.items() if k.startswith(("m1_", "e1_", "dl_"))}  # fmt: skip
+    kept = topology_for_patient(c4, "P1", a, old)
+    assert (kept["m1_ta_total_avg"] == 7).all() and (kept["dl_entropy"] == 7).all() and (kept["e1_total"] == 7).all()
+    fewer = dataclasses.replace(c4, delay=dataclasses.replace(c4.delay, one_electrode_segments=13))
+    old["m1_stamp"] = np.array("an older version")
+    again = topology_for_patient(fewer, "P1", a, old)
     assert again["m1_ta_total_avg"] == r["m1_ta_total_avg"] and (again["dl_entropy"] == 7).all()
+    assert (again["e1_total"] != 7).all() and max(again["e1_n_half"]) <= 13
     assert not any(k.startswith("cand_") for k in r)
     from eegtda.topology import stage as stage4
 

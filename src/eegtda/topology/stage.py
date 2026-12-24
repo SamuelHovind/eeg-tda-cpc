@@ -40,7 +40,7 @@ import numpy as np
 
 from eegtda.config import Config
 from eegtda.paths import Paths
-from eegtda.topology import delay
+from eegtda.topology import delay, one_electrode
 from eegtda.topology.candidates import fixed_nulls, patient_candidates
 from eegtda.topology.graph_topology import (
     EDGE_RANKINGS,
@@ -51,6 +51,7 @@ from eegtda.topology.graph_topology import (
     select_windows,
 )
 from eegtda.topology.landscapes import make_grid
+from eegtda.topology.m1 import VERSION as M1_VERSION
 from eegtda.topology.m1 import patient_readouts
 from eegtda.utils.logging import get_logger
 from eegtda.utils.seeds import make_rng
@@ -135,14 +136,22 @@ def topology_for_patient(
 ) -> dict[str, np.ndarray] | dict:
     """Readouts for one patient from Stage 3 arrays; returns {'excluded': {...}} if too few windows."""
     s = settings(cfg)
-    # `earlier`: readouts of an earlier run on the same Stage 3 output; a part is kept if it already
-    # has this version's measures and computed again if not
-    keep = lambda key, *start: {k: v for k, v in (earlier or {}).items() if k.startswith(start)} if key in (earlier or {}) else {}  # noqa: E731, E501
-    m1 = keep("m1_ta_landscape_avg", "m1_") or patient_readouts(conn, make_rng(cfg.project.seed, "stage4", patient_id, "m1"))
-    d = cfg.delay
-    m1.update(keep("dl_entropy", "dl_", "dl3_") or delay.patient_readouts(conn, make_rng(cfg.project.seed, "stage4", patient_id, "delay"),
-                                     d.dim, d.n_points, d.quantile, d.n_surrogates, d.min_segments,
-                                     d.comparison_channels))  # fmt: skip
+    # `earlier`: readouts of an earlier run on the same Stage 3 output. A part is kept only if it was
+    # made by the same version of its calculation with the same settings (`*_stamp`)
+    seed, d, old = cfg.project.seed, cfg.delay, earlier or {}
+
+    def part(prefix: str, stamp: str, make) -> dict:
+        if str(old.get(f"{prefix}stamp", "")) == stamp:
+            return {k: v for k, v in old.items() if k.startswith(prefix)}
+        res = make()
+        return {**res, f"{prefix}stamp": np.array(stamp)} if res else {}
+
+    one = (d.dim, d.one_electrode_points, d.one_electrode_segments, d.one_electrode_surrogates, d.min_segments)
+    all19 = (d.dim, d.n_points, d.quantile, d.min_segments)
+    m1 = part("m1_", f"{M1_VERSION}, seed {seed}", lambda: patient_readouts(conn, make_rng(seed, "stage4", patient_id, "m1")))
+    m1.update(part("e1_", f"{one_electrode.VERSION}, seed {seed}, {one}", lambda: one_electrode.patient_readouts(
+        conn, make_rng(seed, "stage4", patient_id, "one_electrode"), *one)))  # fmt: skip
+    m1.update(part("dl_", f"{delay.VERSION}, {all19}", lambda: delay.patient_readouts(conn, *all19)))
     m1.update(delay.betti0(conn, d.dim, d.n_points, d.min_segments))
     if not cfg.topology.legacy_candidates:
         if not m1:
@@ -223,7 +232,7 @@ def run(cfg: Config, patient_id: str | None = None) -> None:
     old = None
     if not cfg.topology.legacy_candidates and dst.exists() and dst.stat().st_mtime >= src.stat().st_mtime:
         with np.load(dst) as npz:
-            old = {k: npz[k] for k in npz.files if k.startswith(("m1_", "dl_", "dl3_"))}
+            old = {k: npz[k] for k in npz.files if k.startswith(("m1_", "e1_", "dl_"))}
     res = topology_for_patient(cfg, patient_id, conn, old)
     dst.parent.mkdir(parents=True, exist_ok=True)
     marker = dst.with_suffix(".excluded.json")

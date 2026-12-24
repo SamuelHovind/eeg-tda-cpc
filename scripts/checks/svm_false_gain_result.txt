@@ -1,0 +1,3 @@
+n=450 topology nothing  gain -0.001 (SD 0.002); interval above 0: 0%, below 0: 8%; AUROC ordinary 0.78 topology 0.50 both 0.77
+n=450 topology repeats  gain +0.018 (SD 0.013); interval above 0: 52%, below 0: 0%; AUROC ordinary 0.78 topology 0.78 both 0.79
+n=450 topology new      gain +0.023 (SD 0.019); interval above 0: 48%, below 0: 0%; AUROC ordinary 0.75 topology 0.60 both 0.78

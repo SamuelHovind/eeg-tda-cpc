@@ -16,6 +16,10 @@ All p-values of all measures share one Holm correction. Every other topological 
 that failed and the descriptive ones, Betti-0 included) is reported per CPC group, with the same trend and its
 AUROC alone, each with an interval, without a p-value (2026-12-23): nothing is hidden, and nothing
 that did not earn a test in Milestone 1 can change a verdict. If nothing passed, nothing is tested.
+Classification (classify.py, both parts, whatever passed): does a support vector machine separate CPC 3-5
+from 1-2 better with all of a part's topology (curves, landscapes, image, single numbers) added to the
+ordinary measures? Reported as a gain in AUROC with its interval, no p-value.
+Coupling measures are compared with the ordinary measures without triangle and 4-clique counts.
 Sensitivity (descriptive, no p): CPC 1-2 against 4-5; only patients whose minutes come from one
 recording. `losses` counts, per CPC group, who left the analysis at each step.
 
@@ -31,9 +35,11 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from eegtda.classify import compare
 from eegtda.config import Config
 from eegtda.milestone1 import (
     COMPARATORS,
+    ORDINARY,
     _f,
     _fill,
     comparator_matrices,
@@ -45,24 +51,32 @@ from eegtda.stats.association import trend_test
 from eegtda.stats.data import GROUP_NAMES, GROUP_OF_CPC, make_strata
 from eegtda.stats.incremental import auroc, fit_reduction, incremental_value
 from eegtda.stats.report import holm
-from eegtda.topology.delay import CURVE, SUMMARIES
+from eegtda.topology.m1 import CANDIDATES
+from eegtda.topology.one_electrode import GRID, MEASURES, NAMES, key
 from eegtda.utils.seeds import make_rng
 
 COUPLING = ("longest_avg", "total_avg", "entropy_avg", "count_avg", "landscape_avg", "maxlog", "loop_nodes", "betti0")
-SIGNAL = tuple(f"signal_{c}" for c in (*SUMMARIES, "betti0"))
+SIGNAL = tuple(f"signal_{c}" for c in (*MEASURES, "all19_betti0"))
 ALL = (*COUPLING, *SIGNAL)  # every one is reported
 
 
 def _value(p: dict, name: str) -> float:
-    return _f(p, "dl_" + name.replace("signal_", "", 1) if name in SIGNAL else f"m1_ta_{name}")
+    return _f(p, key(name.replace("signal_", "", 1)) if name in SIGNAL else f"m1_ta_{name}")
 
 
-def _curves(pop: list[dict], cpc: np.ndarray, min_group: int, key: str, grid: np.ndarray) -> dict[str, Any]:
+def _topology(p: dict, part: str) -> np.ndarray:
+    """Everything one part's loops give, each minus its surrogates, as one vector."""
+    if part == "signal":
+        return np.r_[[_f(p, f"e1_{c}") for c in NAMES], np.asarray(p["e1_vec"], float) - np.asarray(p["e1_vec_surr"], float)]
+    return np.r_[[_f(p, f"m1_ta_{c}") for c in CANDIDATES], p["m1_ta_curve"], p["m1_ta_vec"]]
+
+
+def _curves(pop: list[dict], cpc: np.ndarray, min_group: int, get: Any, grid: np.ndarray) -> dict[str, Any]:
     """Mean Betti-1 curve per CPC group (for a figure; descriptive)."""
     out: dict[str, Any] = {"grid": [float(x) for x in grid]}
     for k, g in enumerate(GROUP_NAMES):
-        c = [p[key] for p, v in zip(pop, cpc)
-             if np.isfinite(v) and GROUP_OF_CPC[int(v)] == k and key in p and np.isfinite(p[key]).all()]  # fmt: skip
+        c = [get(p) for p, v in zip(pop, cpc) if np.isfinite(v) and GROUP_OF_CPC[int(v)] == k]
+        c = [x for x in c if np.isfinite(x).all()]
         if len(c) >= min_group:
             c = np.array(c, float)
             out[g] = {"n": len(c), "mean": [float(x) for x in c.mean(axis=0)],
@@ -157,7 +171,7 @@ def run(cfg: Config, rules: dict, measures: list[str], exploratory: list[str]) -
             del v["trend"]["p"]
             continue
         v["role"] = "tested"
-        comp = np.hstack([whole, spatial])[ok] if name in SIGNAL else whole[ok]
+        comp = np.hstack([whole, spatial])[ok] if name in SIGNAL else whole[ok][:, ORDINARY]
         cl = st.classification
         # what the ordinary measures predict of this measure in a curved way counts as ordinary too
         guess = curved_prediction(x[ok], comp)
@@ -180,9 +194,11 @@ def run(cfg: Config, rules: dict, measures: list[str], exploratory: list[str]) -
     out.update({"n_tests": len(pv), "alpha": alpha, "correction": "Holm over all tests", "results": res,
                 "betti1_curves": {
                     "coupling, over the share of edges included, minus surrogates":
-                        _curves(pop, c_all, int(r["min_group"]), "m1_ta_curve", np.arange(1, 172) / 171),
-                    "signal, over the radius / median distance":
-                        _curves(pop, c_all, int(r["min_group"]), "dl_curve", CURVE)}})  # fmt: skip
+                        _curves(pop, c_all, int(r["min_group"]), lambda p: p["m1_ta_curve"], np.arange(1, 172) / 171),
+                    "signal, one electrode, over the radius / median distance":
+                        _curves(pop, c_all, int(r["min_group"]), lambda p: p["e1_vec"][: GRID.size], GRID),
+                    "signal, one electrode, linear surrogates":
+                        _curves(pop, c_all, int(r["min_group"]), lambda p: p["e1_vec_surr"][: GRID.size], GRID)}})  # fmt: skip
     ok = np.isfinite(c_all)
     y = np.array([GROUP_OF_CPC[int(c)] for c in c_all[ok]])
     if len(np.unique(y)) == 3 and np.bincount(y).min() >= int(r["min_group"]):
@@ -193,8 +209,19 @@ def run(cfg: Config, rules: dict, measures: list[str], exploratory: list[str]) -
                               reduction=fit_reduction(comp, [str(i) for i in range(comp.shape[1])], share))  # fmt: skip
         m0 = m["discrimination"]["models"]["M0"]  # the model without the (random) extra column
         out["ordinary_measures_together"] = {"n": len(y), "measures": int(comp.shape[1]), "auroc": m0["auc"], "ci": m0["auc_ci"]}
+    out["classification"] = {}
+    for part, comp in (("coupling", whole[:, ORDINARY]), ("signal", np.hstack([whole, spatial]))):
+        top = np.array([_topology(p, part) for p in pop])
+        ok = np.isfinite(top).all(axis=1) & np.isfinite(c_all)
+        y = np.array([GROUP_OF_CPC[int(c)] >= 1 for c in c_all[ok]], dtype=int)
+        if y.size and min(y.sum(), (1 - y).sum()) >= int(r["min_group"]):
+            out["classification"][part] = {
+                **compare(np.hstack([comp, z_all])[ok], top[ok], y, cfg.project.seed, n_boot=st.n_bootstrap),
+                "ordinary_measures": f"{comp.shape[1]}, and sex"}  # fmt: skip
+        else:
+            out["classification"][part] = {"not_done": f"a group has fewer than {int(r['min_group'])} patients"}
     if not measures:
-        out["note"] = "no measure passed both gates: nothing was tested against CPC (effect sizes only, no p-values)"
+        out["note"] = "no measure passed both gates: nothing was tested against CPC one by one (effect sizes only, no p-values)"
     return out
 
 
@@ -220,10 +247,10 @@ def _group_table(rep: dict[str, Any]) -> list[str]:
         return "-" if q is None else f"{q[1]:.3g} ({q[0]:.3g} to {q[2]:.3g})"
 
     out = ["  every measure per CPC group: median (middle half of the patients); SD per group step; AUROC alone for CPC 3-5",
-           f"    {'':17s}{'':10s}" + "".join(f"{g:26s}" for g in GROUP_NAMES) + f"{'SD per step':24s}AUROC"]  # fmt: skip
+           f"    {'':25s}{'':10s}" + "".join(f"{g:26s}" for g in GROUP_NAMES) + f"{'SD per step':24s}AUROC"]  # fmt: skip
     for n, v in rows:
         t, a = v["trend"], v["auroc_alone"]
-        out.append(f"    {n:17s}{'tested' if 'added' in v else 'reported':10s}" + "".join(f"{cell(v, g):26s}" for g in GROUP_NAMES)
+        out.append(f"    {n:25s}{'tested' if 'added' in v else 'reported':10s}" + "".join(f"{cell(v, g):26s}" for g in GROUP_NAMES)
                    + f"{t['sd_per_group_step']:+.2f} ({t['ci'][0]:+.2f} to {t['ci'][1]:+.2f})  "
                    + f"{a['estimate']:.2f} ({a['ci'][0]:.2f} to {a['ci'][1]:.2f})")  # fmt: skip
     o = rep.get("ordinary_measures_together")
@@ -233,6 +260,7 @@ def _group_table(rep: dict[str, Any]) -> list[str]:
     k = len(rows)
     out.append(f"    AUROC 0.5 = no separation, below 0.5 = lower with worse outcome. With {k} measures the best one looks "
                "good partly by chance: only 'tested' ones carry a conclusion")  # fmt: skip
+    out.append("    signal_: one electrode at a time, minus linear surrogates; _raw: without subtraction; all19_: all electrodes in one cloud")
     return out
 
 
@@ -245,6 +273,14 @@ def table(rep: dict[str, Any]) -> list[str]:
         out.append("  patients per CPC group: 1-2 / 3 / 4-5 / missing")
         out += [f"    {' / '.join(v.values())}  {k}" for k, v in rep["losses"].items()]
     out += _group_table(rep)
+    if rep.get("classification"):
+        out.append("  all topology of a part together, support vector machine, CPC 3-5 against 1-2: AUROC in patients not used to fit it")
+        f = lambda v, k="auroc": f"{v[k]:.2f} ({v['ci'][0]:.2f} to {v['ci'][1]:.2f})"  # noqa: E731
+        for part, v in rep["classification"].items():
+            out.append(f"    {part:10s}" + (f"not done: {v['not_done']}" if "not_done" in v else
+                       f"ordinary {f(v['ordinary'])}, topology alone {f(v['topology'])}, both {f(v['both'])}; "
+                       f"gain {v['gain']['estimate']:+.3f} ({v['gain']['ci'][0]:+.3f} to {v['gain']['ci'][1]:+.3f})"))  # fmt: skip
+        out.append("    look at the gain: topology alone can look good by repeating ordinary measures. A gain can also come from measuring the same thing more precisely, so read it together with `unique` in Milestone 1")
     for n, v in rep.get("results", {}).items():
         if "added" not in v and "not_tested" not in v:
             continue  # all it has is in the table above

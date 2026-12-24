@@ -11,9 +11,10 @@ import pytest
 import yaml
 
 from eegtda import cpc_test, study
+from eegtda.classify import compare
 from eegtda.config import Config
 from eegtda.paths import Paths
-from eegtda.topology.delay import CURVE
+from eegtda.topology.one_electrode import GRID, MEASURES, N_VECTOR, key
 
 RULES = yaml.safe_load((Path(__file__).parents[1] / "configs" / "m1_rules.yaml").read_text(encoding="utf-8"))
 
@@ -23,7 +24,7 @@ def _report(unique=True, reliable=True, measurable=True, signal=True):
     return {"measurable": {"pass": measurable}, "calibrated": {"pass": True},
             "readouts": {"longest_avg": v, **{k: {"gates": {"reliable": False, "unique": "not assessed"}} for k in ("total_avg", "entropy_avg")}},
             "signal": {"measures": {c: {"gates": {"reliable": c == "entropy", "unique": signal if c == "entropy" else "not assessed"}}
-                                    for c in ("longest", "total", "entropy")}}}  # fmt: skip
+                                    for c in ("total", "number", "entropy")}}}  # fmt: skip
 
 
 def test_decision_rule():
@@ -66,15 +67,15 @@ def _cohort(monkeypatch, cfg: Config, effect: float, n: int = 150):
     other = rng.normal(size=(n, 5)) @ rng.normal(size=(5, 33)) + rng.normal(size=(n, 33))
     ids = [f"PAT{i:04d}" for i in range(n)]
     ps = [{"id": i, "pn_suppression": 0.1, "pn_n_recordings": 1.0, "dl_spatial": rng.normal(size=28), "k": k,
-           "dl_entropy": effect * grp[k] + rng.normal(), "dl_longest": rng.normal(), "dl_total": rng.normal(),
-           "dl_landscape": rng.normal(), "dl_level10": rng.normal(), "dl_curve": rng.normal(size=CURVE.size),
+           **{key(c): rng.normal() for c in MEASURES}, "e1_entropy": effect * grp[k] + rng.normal(),
+           "e1_vec": rng.normal(size=N_VECTOR), "e1_vec_surr": rng.normal(size=N_VECTOR), "m1_ta_vec": rng.normal(size=5),
            "m1_ta_longest_avg": rng.normal(),
            "m1_ta_count_avg": rng.normal(), "m1_ta_total_avg": 1.0, "m1_ta_entropy_avg": rng.normal(), "m1_ta_landscape_avg": 0.1 * k,
            "m1_ta_curve": rng.normal(size=171), "dl_betti0": rng.normal(), "m1_ta_maxlog": rng.normal(),
            "m1_ta_loop_nodes": float(rng.integers(4, 8))}
           for k, i in enumerate(ids)]  # fmt: skip
     ps[0]["pn_suppression"] = 0.9
-    ps[1]["dl_entropy"] = np.nan
+    ps[1]["e1_entropy"] = np.nan
     p = Paths.from_config(cfg)
     p.cohort_dir.mkdir(parents=True, exist_ok=True)
     pd.DataFrame({"patient_id": ids, "cpc": cpc.astype(float)}).to_parquet(p.outcomes_table)
@@ -95,11 +96,11 @@ def test_cpc_test_finds_a_planted_relation_and_not_noise(monkeypatch, vcfg):
     a, b = rep["results"]["signal_entropy"], rep["results"]["longest_avg"]
     assert a["n"] == 148 and b["n"] == 149  # one suppressed, one without the signal measure
     assert a["trend"]["significant"] and a["trend"]["sd_per_group_step"] > 0.3 and a["added"]["significant"]
-    assert a["added"]["ordinary_measures"] == 61 and b["added"]["ordinary_measures"] == 33
+    assert a["added"]["ordinary_measures"] == 61 and b["added"]["ordinary_measures"] == 31
     assert a["added"]["auroc_gain"]["estimate"] > 0.05
     assert not b["trend"]["significant"] and not b["added"]["significant"]
     assert rep["n_tests"] == 4 and rep["losses"]["not suppressed (analysed)"]["1-2"] == "59"
-    assert [len(c["CPC 4-5"]["mean"]) for c in rep["betti1_curves"].values()] == [171, CURVE.size]
+    assert [len(c["CPC 4-5"]["mean"]) for c in rep["betti1_curves"].values()] == [171, GRID.size, GRID.size]
     assert a["auroc_alone"]["ci"][0] > 0.6 and b["auroc_alone"]["ci"][0] < 0.5 < b["auroc_alone"]["ci"][1]
     assert len(a["groups"]["CPC 3"]["q25_q50_q75"]) == 3 and rep["ordinary_measures_together"]["measures"] == 61
     assert "adds to ordinary measures" in "\n".join(cpc_test.table(rep))
@@ -222,3 +223,26 @@ def test_new_version_keeps_the_stages_moves_the_reports_and_stops_after_the_cpc_
 def test_groups_smaller_than_the_limit_show_no_quartiles():
     g = cpc_test._quartiles(np.arange(30.0), np.repeat([0, 1, 2], [20, 7, 3]), 20)
     assert "q25_q50_q75" in g["CPC 1-2"] and g["CPC 3"] == {"n": 7} and g["CPC 4-5"] == {"n": 3}
+
+
+def test_a_measure_that_only_repeats_cliques_is_called_network_structure():
+    r = _report()
+    r["readouts"]["longest_avg"]["beyond_cliques"] = False
+    d = study.decide(r, r, "x")
+    assert "longest_avg" in d["measures"] and "not loops specifically" in d["reasons"]["longest_avg"]
+    for calm, said in ((0.2, True), (float("nan"), True), (0.8, False)):
+        r["signal"]["measures"]["entropy"]["reliability_little_suppression"] = calm
+        assert ("may only reflect bursts" in study.decide(r, r, "x")["reasons"]["signal_entropy"]) is said
+
+
+def test_svm_gain_needs_information_of_its_own():
+    rng = np.random.default_rng(1)
+    f = rng.normal(size=(300, 4))
+    own = rng.normal(size=300)
+    x = f @ rng.normal(size=(4, 20)) + rng.normal(size=(300, 20))
+    y = (f[:, 0] + own + 0.7 * rng.normal(size=300) > -0.3).astype(int)
+    wave = np.sin(np.arange(40) / 6)
+    kw = {"seed": 0, "n_repeats": 1, "n_boot": 200}
+    new = compare(x, np.outer(own, wave) + 0.5 * rng.normal(size=(300, 40)), y, **kw)
+    old = compare(x, f @ rng.normal(size=(4, 40)) + rng.normal(size=(300, 40)), y, **kw)
+    assert new["gain"]["ci"][0] > 0.02 and old["topology"]["auroc"] > 0.6 and old["gain"]["ci"][0] < 0.005 > old["gain"]["estimate"] - 0.03

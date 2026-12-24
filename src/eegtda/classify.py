@@ -9,8 +9,15 @@ Each block (ordinary, topology) is standardised, reduced to the components holdi
 variance and scaled to the same average distance, so a long block does not drown a short one. The
 weight of the topology block (0, 0.3 or 1), the kernel width and the cost are chosen by
 cross-validation INSIDE the training folds; weight 0 is the ordinary model, so uninformative
-topology can be left out. Everything is fitted on training patients only. Scores are ranks within
-each test fold, averaged over the repeats.
+topology can be left out. Scaling, components, settings and the classifier are fitted on training
+patients only (ranks and missing values of the ordinary measures are set on all patients, without
+outcomes). Scores are ranks within each test fold, averaged over the repeats.
+
+Reading the gain (made-up data, 450 patients, 60 runs each, scripts/checks/svm_false_gain_result.txt):
+topology without any information never gave an interval above 0. Topology that measures the SAME thing
+as the ordinary measures, but more precisely, did in half of the runs. So a gain shows that topology
+helps to classify, not that it holds a new kind of information; that is what Milestone 1's `unique`
+is for.
 """
 
 from __future__ import annotations

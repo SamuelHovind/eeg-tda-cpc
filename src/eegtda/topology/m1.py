@@ -14,6 +14,7 @@ Reported only
   landscape_avg  area of the persistence landscape = sum of (bar length)^2 / 4, averaged over noise
   count_avg    loops open at 5, 10, 15, 20 and 25 % edge density (mean), averaged over noise
   curve        Betti-1 at every rank, averaged over noise, minus the surrogates' mean
+  vec          three landscapes and the persistence image, likewise (for classify.py)
   maxlog       the longest bar without noise averaging (the version 1 readout)
   loop_nodes   electrodes in the shortest cycle through the edge that opens the longest loop;
                4 is also what ONE lagged source pair produces through volume conduction
@@ -32,11 +33,16 @@ from typing import Any
 import numpy as np
 
 from eegtda.topology.graph_topology import edge_filtration, flag_complex, flag_persistence, residual
+from eegtda.topology.vectors import image, landscapes
 
 CANDIDATES = ("longest_avg", "total_avg", "entropy_avg")
 READOUTS = (*CANDIDATES, "count_avg", "landscape_avg", "maxlog")
 AVG_DRAWS = 20
+VERSION = 5  # of the calculation; stage 4 keeps an earlier result only with the same version
 COUNT_DENSITIES = (0.05, 0.10, 0.15, 0.20, 0.25)
+GRID = np.linspace(0.02, 0.8, 40)  # share of edges included
+BIRTH, LENGTH = np.linspace(0.02, 0.68, 12), np.linspace(0.02, 0.42, 9)
+N_VECTOR = GRID.size * 3 + BIRTH.size * LENGTH.size
 
 
 def thresholds(vals: np.ndarray, alpha: float = 0.05, axis: int = 0) -> tuple[np.ndarray, np.ndarray]:
@@ -58,17 +64,17 @@ def bar_ranks(z: np.ndarray) -> np.ndarray:
 
 def summary(z: np.ndarray) -> np.ndarray:
     """[longest log ratio, total persistence, entropy, mean loop count at COUNT_DENSITIES, landscape
-    area, then Betti-1 at every rank] of one network."""
+    area, then Betti-1 at every rank, three landscapes and the persistence image] of one network."""
     d, e = bar_ranks(z), np.asarray(z).size
     if not d.size:
-        return np.zeros(5 + e)
+        return np.zeros(5 + e + N_VECTOR)
     ranks = np.arange(1, e + 1)
     curve = ((d[:, :1] <= ranks) & (d[:, 1:] > ranks)).sum(axis=0)
     cuts = np.rint(np.array(COUNT_DENSITIES) * e).astype(int)
     x = (d[:, 1] - d[:, 0]) / e
     p = x / x.sum()
     return np.array([np.log(d[:, 1] / d[:, 0]).max(), x.sum(), -(p * np.log(p)).sum(), curve[cuts - 1].mean(),
-                     (x**2).sum() / 4, *curve])  # fmt: skip
+                     (x**2).sum() / 4, *curve, *landscapes(d / e, GRID), *image(d / e, BIRTH, LENGTH)])  # fmt: skip
 
 
 def loop_nodes(z: np.ndarray) -> float:
@@ -100,12 +106,13 @@ def score(z: np.ndarray, surrogates: np.ndarray, rng: np.random.Generator) -> di
     nets = np.vstack([np.asarray(z, dtype=float)[None], s])
     sd = s.std(axis=0)
     raw = np.array([summary(v)[0] for v in nets])
-    avg = np.zeros((len(nets), 5 + nets.shape[1]))
+    avg = np.zeros((len(nets), 5 + nets.shape[1] + N_VECTOR))
     for _ in range(AVG_DRAWS):
         avg += [summary(v) for v in nets + sd * rng.normal(size=nets.shape)]
     avg /= AVG_DRAWS
     cols = dict(zip(READOUTS, (*avg[:, :5].T, raw)))
-    out: dict[str, Any] = {"curve": avg[0, 5:] - avg[1:, 5:].mean(axis=0)}
+    out: dict[str, Any] = {}
+    out["curve"], out["vec"] = np.split(avg[0, 5:] - avg[1:, 5:].mean(axis=0), [nets.shape[1]])
     for k, v in cols.items():
         out[k] = float(v[0] - np.median(v[1:]))
         out[f"{k}_p_upper"] = float((1 + np.sum(v[1:] >= v[0])) / len(v))

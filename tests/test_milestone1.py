@@ -15,7 +15,6 @@ from eegtda.connectivity.pooled import (
     signed_coupling,
 )
 from eegtda.milestone1 import analyse, longest_minutes, reliability, spearman, uniqueness
-from eegtda.topology.delay import CURVE, SUMMARIES
 from eegtda.topology.m1 import (
     CANDIDATES,
     READOUTS,
@@ -25,6 +24,7 @@ from eegtda.topology.m1 import (
     summary,
     thresholds,
 )
+from eegtda.topology.one_electrode import MEASURES, N_VECTOR, NAMES, key
 
 RULES = {"population_suppression_max": 0.5,
          "gates": {"min_excess": 0.10, "max_lower_tail": 0.075, "min_reliability": 0.5, "min_unique": 0.25}}  # fmt: skip
@@ -58,12 +58,11 @@ def _patient(rng, i, lagged=0.0, n_surr=40, sources=None):
         "pn_n_recordings": np.array(1.0), "pn_span_min": np.array(8.0 + i % 3),
         "pn_recorded_min": np.array(20.0 + i % 5), "pn_usable_min": np.array(15.0 + i % 4),
     })  # fmt: skip
-    dl = {f"dl_{c}{s}": 5 + rng.normal(size=() if "half" not in s else 2)
-          for c in SUMMARIES for s in ("", "_half", "_surr", "_surr_half")}  # fmt: skip
-    dl = {**dl, "dl_curve": rng.normal(size=CURVE.size),
-          "dl_delay_half": np.array([5.0, 6.0]), "dl_n_half": np.array([40, 44]),
+    dl = {k + s: 5 + rng.normal(size=() if "half" not in s else 2)
+          for k in [*map(key, MEASURES), *(f"e1_{c}_surr" for c in NAMES)] for s in ("", "_half")}  # fmt: skip
+    dl = {**dl, "dl_betti0": np.array(1.0), "e1_delay_half": np.full((2, 19), 5.0), "e1_n_half": np.array([20, 20]),
+          "e1_vec": rng.normal(size=N_VECTOR), "e1_vec_surr": rng.normal(size=N_VECTOR),
           "dl_spatial": rng.normal(size=28), "dl_spatial_halves": rng.normal(size=(2, 28))}
-    dl.update({k.replace("dl_", "dl3_"): v for k, v in dl.items() if "spatial" not in k})  # fmt: skip
     return {**conn, **dl, **patient_readouts(conn, rng), "id": f"P{i}"}
 
 
@@ -234,10 +233,10 @@ def test_report_command_end_to_end(cfg_pilot, tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(m, "load", lambda *a: ps)
     assert m.main(["--rules", "configs/m1_rules.yaml", "--out", str(tmp_path)]) == 0
     out = capsys.readouterr().out
-    assert "entropy" in out and "signal (Rips" in out and "verdict per part" in out
+    assert "entropy" in out and "signal (Rips" in out and "beyond cliques" in out and "verdict per part" in out
     assert "longest_avg" in out and "reported only" in out and "8 min <5" in out
     rep = json.loads((tmp_path / "m1_report_pilot.json").read_text())
-    assert rep["minutes"]["8_min"]["n"] == "<5" and rep["rules_version"] == 3
+    assert rep["minutes"]["8_min"]["n"] == "<5" and rep["rules_version"] == 4
 
 
 def test_uniqueness_survives_outliers_and_constant_comparators():

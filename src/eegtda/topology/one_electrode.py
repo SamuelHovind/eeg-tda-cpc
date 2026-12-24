@@ -2,10 +2,17 @@
 
 One dot is a moment of one electrode: its value now and at six later delays (7 numbers). Every
 electrode gets its own cloud, full Vietoris-Rips filtration and H1 bars (delay.py has the shared
-steps). The same is done for matched linear surrogates of the same segment, and each measure is
+steps). The same is done for linear surrogates of the same stretch of signal, and each measure is
   data minus surrogates, averaged over the 19 electrodes and the segments.
-Surrogates keep each electrode's values and spectrum and the phase differences between electrodes,
-so what a linear signal with the same spectrum already gives is taken out.
+A surrogate keeps the electrode's values and spectrum, so what a linear signal with the same spectrum
+already gives is taken out. Two things are needed for that (found and fixed 2026-12-24, before any
+real run; scripts/checks/surrogate_check.py):
+  ends       a surrogate treats the stretch as if it repeated, so a jump between its end and its start
+             would become fast activity that the data do not have. Up to 1 s is cut from the ends, for
+             data and surrogate alike, so that value and slope join (end matching, Schreiber and
+             Schmitz 2000)
+  alone      made from this electrode only; one phase shift shared by 19 electrodes spoils each spectrum
+A small remainder is left for very narrow rhythms.
 
 Judged (configs/m1_rules.yaml `judged_signal`): total (total persistence = area under the Betti-1
 curve), number (of loops), entropy (persistent entropy). Reported: longest, landscape, the three
@@ -15,9 +22,9 @@ without subtraction (`_raw`), and all 19 electrodes in one cloud (`all19_`, the 
 Why (docs/literature, scripts/checks; before any result on real data was read): with delays, the
 published studies of several electrodes use one cloud per electrode; no precedent was found for 19
 electrodes times 7 delays. In simulations no raw measure is unique (they follow the share of slow
-activity), and with all 19 together data minus surrogates mostly reacts to burst suppression (about
-7 SD, against 1.4 SD here). It was NOT shown to find more than the other designs. A difference from
-the surrogates means "not a stationary linear signal": bursts, discharges and artifacts count too.
+activity). It was NOT shown to find more than the other designs. A difference from the surrogates
+means "not a stationary linear signal": bursts, discharges and artifacts count too. In made-up patients
+burst suppression was the main thing left (2.6-5.2 SD); Milestone 1 reports the measures without it.
 
   segments   n_segments per half, evenly spread over the clean 5 s segments that Stage 3 stored
   scaling    per electrode over all segments of the half; delay per electrode and half
@@ -38,6 +45,21 @@ MEASURES = (*NAMES, *(f"{c}_raw" for c in JUDGED), *ALL19)  # everything Milesto
 GRID = np.linspace(0.02, 1.5, 40)  # radius / median distance
 BIRTH, LENGTH = np.linspace(0.1, 1.4, 12), np.linspace(0.05, 0.85, 9)
 N_VECTOR = GRID.size * 4 + BIRTH.size * LENGTH.size
+
+
+VERSION = 2  # of the calculation; stage 4 keeps an earlier result only with the same version and settings
+
+
+def end_match(x: np.ndarray, longest_cut: int) -> np.ndarray:
+    """The stretch of x (T,) that joins up best when repeated, at most `longest_cut` samples shorter."""
+    cut = np.arange(0, longest_cut + 1, 2)
+    a, b = cut[:, None], x.size - cut[None, :]  # start, end (exclusive)
+    step = np.mean(np.diff(x) ** 2) + 1e-300
+    jump = (x[a] - x[b - 1]) ** 2 / step
+    slope = ((x[a + 1] - x[a]) - (x[b - 1] - x[b - 2])) ** 2 / step
+    cost = np.where(a + cut[None, :] <= longest_cut, jump + slope, np.inf)
+    i, j = np.unravel_index(cost.argmin(), cost.shape)
+    return x[cut[i] : x.size - cut[j]]
 
 
 def key(name: str) -> str:
@@ -74,11 +96,15 @@ def patient_readouts(conn: dict[str, np.ndarray], rng: np.random.Generator, dim:
         for i in range(2):
             seg = delay.standardise(x[half == i])
             tau[i] = lag = [delay.embedding_delay(seg[:, [e]]) for e in range(c)]
-            one = lambda w: np.mean([cloud(delay.distances(w[[e]], lag[e], dim, n_points)) for e in range(c)], axis=0)  # noqa: E731, B023, E501
             pick = np.unique(np.rint(np.linspace(0, n[i] - 1, min(n_segments, n[i]))).astype(int))
-            used[i] = pick.size
-            v[i] = np.mean([one(w) for w in seg[pick]], axis=0)
-            s[i] = np.mean([one(delay.surrogate(w, rng)) for w in seg[pick] for _ in range(n_surrogates)], axis=0)
+            used[i], data, surr = pick.size, [], []
+            for w in seg[pick]:
+                for e in range(c):
+                    y = end_match(w[e], w.shape[1] // 5)[None]
+                    data.append(cloud(delay.distances(y, lag[e], dim, n_points)))
+                    surr += [cloud(delay.distances(delay.surrogate(y, rng), lag[e], dim, n_points))
+                             for _ in range(n_surrogates)]  # fmt: skip
+            v[i], s[i] = np.mean(data, axis=0), np.mean(surr, axis=0)
     out = {"vec": v[:, k:].mean(axis=0), "vec_surr": s[:, k:].mean(axis=0), "delay_half": tau, "n_half": used}
     for j, m in enumerate(NAMES):
         for tag, h in (("", v[:, j] - s[:, j]), ("_raw", v[:, j]), ("_surr", s[:, j])):

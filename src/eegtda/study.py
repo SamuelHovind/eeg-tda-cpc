@@ -136,6 +136,12 @@ def decide(pilot: dict, main: dict, main_name: str, judged: tuple[str, ...] = mi
         elif not blocked:
             expl.append(name)
         why[name] = "goes on to the CPC test" if not reasons else "stops: " + "; ".join(reasons)
+        if not reasons and one(main, name).get("beyond_cliques") is False:
+            why[name] += (" (as structure of the network, not loops specifically: not shown to be unique once "
+                          "the numbers of triangles and 4-cliques are added)")
+        calm = one(main, name).get("reliability_little_suppression")
+        if not reasons and calm is not None and not calm >= 0.5:  # also when it could not be judged
+            why[name] += " (not shown to be repeatable in patients with little suppression: may only reflect bursts)"
     parts = {"coupling": any(n in go for n in milestone1.CANDIDATES), "signal": any(n in go for n in signal)}
     return {"main_group": main_name, "measures": go, "exploratory": expl, "reasons": why,
             "gives_reliable_information_ordinary_measures_do_not": parts}  # fmt: skip

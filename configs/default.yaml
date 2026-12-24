@@ -107,16 +107,16 @@ topology:
                                         # patient-mean readouts keep the fixed analysis_minutes subset
   surrogate_null_vectors: 400           # pooled surrogate vectors for the window-mean surrogate null
 
-delay:                       # Milestone 1 part 2: loops of the signal over time (topology/delay.py).
-  # Embedding after Bhaduri 2026 (arXiv 2612.11605); since 2026-12-23 the full Vietoris-Rips filtration
-  # and its standard summaries instead of one level. Fixed before any result on real data. Do not tune.
-  # The judged measures use all 19 electrodes together.
-  comparison_channels: [Fp1, C3, O1]   # reported beside it, never judged ([] = off)
+delay:                       # Milestone 1 part 2: loops of the signal over time. Do not tune.
+  # Judged: one electrode at a time, minus linear surrogates (topology/one_electrode.py, 2026-12-24).
+  # Reported: all 19 electrodes in one cloud (topology/delay.py). Full Vietoris-Rips filtration.
   segment_s: 5.0
   dim: 7                     # coordinates per electrode; delay = first zero of the autocorrelation
-  n_points: 300              # per cloud, farthest-point sampling
+  one_electrode_points: 150    # per cloud, farthest-point sampling
+  one_electrode_segments: 20   # per half of the recording, evenly spread over the clean segments
+  one_electrode_surrogates: 2  # linear surrogates per segment
+  n_points: 300              # per cloud of all 19 electrodes
   quantile: 0.10             # radius of the reported one-level count (level10); no judged measure uses it
-  n_surrogates: 2            # linear surrogates per segment, descriptive (0 = off, much faster)
   min_segments: 12           # clean 5 s segments needed in each half (48 possible)
 
 pilot_tests:                 # Stage 7, outcome-blind (docs/pipeline.md "Stage 7")

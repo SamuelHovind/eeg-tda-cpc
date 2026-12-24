@@ -4,7 +4,7 @@ Proof of concept on EEG after cardiac arrest. **Question:** do topological measu
 reliable information that ordinary EEG measures do not? Two parts, judged separately:
 
 1. **Coupling:** loops in the network between the 19 electrodes.
-2. **Signal:** loops in the shape of the signal over time, all 19 electrodes together.
+2. **Signal:** loops in the shape of the signal over time, one electrode at a time, minus linear surrogates.
 
 Measures that pass are then tested once against CPC at discharge (1-2 / 3 / 4-5).
 
@@ -38,8 +38,8 @@ python -m eegtda.study --config configs/viking.yaml --cpc    # the CPC test, onc
   (Linux: `--platform manylinux2014_x86_64`), then `pip install --no-index --find-links wheels pandas pyarrow joblib ripser`.
 * Interrupted? Give the same command again; finished patients are skipped. Each stage shows a progress
   bar with the time left; `--status` in a second window shows all stages.
-* New code after a run was started, before the CPC test: add `--new-version` once. Stages 0-3 and the
-  coupling loops are kept, the rest is redone, and the old reports are moved to `results/earlier_version_1/`.
+* New code after a run was started, before the CPC test: add `--new-version` once. Stages 0-3 and
+  every loop calculation that did not change are kept, the rest is redone, and the old reports are moved to `results/earlier_version_1/`.
 * The program picks the recording length, decides which measures go on, and refuses to run the CPC test
   twice or with changed code. Every rule is in `configs/m1_rules.yaml`.
 * Results to take out: `results/export/study/` only (counts of 1-4 masked, checked for IDs, file names,
