@@ -1,7 +1,7 @@
 """Betti-1 of a Vietoris-Rips complex at ONE scale, exact over GF(2), without ripser.
 
-The secure environment has no persistent-homology package, and the delay-embedding readout needs
-only the number of loops at one distance. The flag complex of the neighbour graph is shrunk with
+Since 2026-12-23 the pipeline uses ripser over the whole filtration; this is kept only as an
+independent check of it in the tests. The flag complex of the neighbour graph is shrunk with
 moves that keep its homotopy type, then beta1 is read off with linear algebra:
   1. a vertex v is removed when some neighbour w is adjacent to everything v is adjacent to
      (N[v] inside N[w], strong collapse; Barmak and Minian 2012);

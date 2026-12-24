@@ -133,7 +133,7 @@ def processing(cfg: Config, suppression_max: float) -> dict[str, Any]:
                 used_days[" and ".join(f"day {int(d)}" for d in sorted(u["days_from_arrest"].unique()))] += 1
                 several += len(chosen) > 1
             patients[f"suppressed at least {suppression_max:.0%} of the time" if quiet else "ANALYSED"] += 1
-            no_signal += (not quiet) and not np.isfinite(float(p["dl_loops"]))
+            no_signal += (not quiet) and not np.isfinite(float(p["dl_longest"]))
         elif "ok" not in state.values():
             patients["no file could be cleaned"] += 1
         elif w.exists() and n_usable < need:

@@ -4,12 +4,16 @@ Ranking: dwPLI^2 residuals after electrode levels and electrode-distance quartil
 of the clique complex (topology/graph_topology.py). Every readout is the excess over the median of
 the patient's balanced surrogates, which go through identical steps.
 
-Candidates
-  longest_avg  log(death / birth) of the longest H1 bar, averaged over noise
-  count_avg    number of loops open at 5, 10, 15, 20 and 25 % edge density (mean), averaged over noise
-Benchmark (expected to be largely redundant with clique counts, Euler identity)
-  total        total H1 persistence
-Descriptive
+Candidates, all from the whole filtration (edges added one at a time, strongest first, to the
+complete graph; no density is chosen) and averaged over noise. The same three as in the signal part
+(2026-12-24; count_avg was judged before, total and entropy were not):
+  longest_avg  log(death / birth) of the longest H1 bar
+  total_avg    total H1 persistence = area under the Betti-1 curve over all densities
+  entropy_avg  persistent entropy of the bar lengths
+Reported only
+  landscape_avg  area of the persistence landscape = sum of (bar length)^2 / 4, averaged over noise
+  count_avg    loops open at 5, 10, 15, 20 and 25 % edge density (mean), averaged over noise
+  curve        Betti-1 at every rank, averaged over noise, minus the surrogates' mean
   maxlog       the longest bar without noise averaging (the version 1 readout)
   loop_nodes   electrodes in the shortest cycle through the edge that opens the longest loop;
                4 is also what ONE lagged source pair produces through volume conduction
@@ -23,13 +27,14 @@ real EEG. A high value is a property of the sensor network, not evidence of a co
 
 from __future__ import annotations
 
+from typing import Any
+
 import numpy as np
 
 from eegtda.topology.graph_topology import edge_filtration, flag_complex, flag_persistence, residual
 
-CANDIDATES = ("longest_avg", "count_avg")
-BENCHMARK = "total"
-READOUTS = (*CANDIDATES, BENCHMARK, "maxlog")
+CANDIDATES = ("longest_avg", "total_avg", "entropy_avg")
+READOUTS = (*CANDIDATES, "count_avg", "landscape_avg", "maxlog")
 AVG_DRAWS = 20
 COUNT_DENSITIES = (0.05, 0.10, 0.15, 0.20, 0.25)
 
@@ -51,15 +56,19 @@ def bar_ranks(z: np.ndarray) -> np.ndarray:
     return np.rint(d * f.size).astype(int)
 
 
-def summary(z: np.ndarray) -> tuple[float, float, float]:
-    """(longest log ratio, mean loop count at COUNT_DENSITIES, total persistence) of one network."""
+def summary(z: np.ndarray) -> np.ndarray:
+    """[longest log ratio, total persistence, entropy, mean loop count at COUNT_DENSITIES, landscape
+    area, then Betti-1 at every rank] of one network."""
     d, e = bar_ranks(z), np.asarray(z).size
     if not d.size:
-        return 0.0, 0.0, 0.0
-    cuts = np.rint(np.array(COUNT_DENSITIES) * e)
-    open_ = (d[:, :1] <= cuts) & (d[:, 1:] > cuts)
-    return (float(np.log(d[:, 1] / d[:, 0]).max()), float(open_.sum(axis=0).mean()),
-            float((d[:, 1] - d[:, 0]).sum() / e))  # fmt: skip
+        return np.zeros(5 + e)
+    ranks = np.arange(1, e + 1)
+    curve = ((d[:, :1] <= ranks) & (d[:, 1:] > ranks)).sum(axis=0)
+    cuts = np.rint(np.array(COUNT_DENSITIES) * e).astype(int)
+    x = (d[:, 1] - d[:, 0]) / e
+    p = x / x.sum()
+    return np.array([np.log(d[:, 1] / d[:, 0]).max(), x.sum(), -(p * np.log(p)).sum(), curve[cuts - 1].mean(),
+                     (x**2).sum() / 4, *curve])  # fmt: skip
 
 
 def loop_nodes(z: np.ndarray) -> float:
@@ -85,17 +94,18 @@ def loop_nodes(z: np.ndarray) -> float:
     return float(dist.get(int(b), np.nan))
 
 
-def score(z: np.ndarray, surrogates: np.ndarray, rng: np.random.Generator) -> dict[str, float]:
+def score(z: np.ndarray, surrogates: np.ndarray, rng: np.random.Generator) -> dict[str, Any]:
     """Excess of each readout over the surrogate median, with rank p-values in both tails."""
     s = np.asarray(surrogates, dtype=float)
     nets = np.vstack([np.asarray(z, dtype=float)[None], s])
     sd = s.std(axis=0)
-    raw = np.array([summary(v) for v in nets])
-    avg = np.zeros((len(nets), 2))
+    raw = np.array([summary(v)[0] for v in nets])
+    avg = np.zeros((len(nets), 5 + nets.shape[1]))
     for _ in range(AVG_DRAWS):
-        avg += [summary(v)[:2] for v in nets + sd * rng.normal(size=nets.shape)]
-    cols = dict(zip(READOUTS, (avg[:, 0] / AVG_DRAWS, avg[:, 1] / AVG_DRAWS, raw[:, 2], raw[:, 0])))
-    out: dict[str, float] = {}
+        avg += [summary(v) for v in nets + sd * rng.normal(size=nets.shape)]
+    avg /= AVG_DRAWS
+    cols = dict(zip(READOUTS, (*avg[:, :5].T, raw)))
+    out: dict[str, Any] = {"curve": avg[0, 5:] - avg[1:, 5:].mean(axis=0)}
     for k, v in cols.items():
         out[k] = float(v[0] - np.median(v[1:]))
         out[f"{k}_p_upper"] = float((1 + np.sum(v[1:] >= v[0])) / len(v))

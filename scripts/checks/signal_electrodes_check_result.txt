@@ -1,0 +1,14 @@
+240 made-up patients; wave shape in the 86 with strong rhythms and no bursts; groups [5, 3, 4, 6, 1]
+design                    measure           raw: repeatable  unique  slow EEG | minus surr.: repeatable  unique  wave shape
+all 19, no delays         total                        0.99    0.05     -0.74 |                    0.72    0.17       -0.07
+all 19, no delays         number of loops              0.99    0.03     -0.81 |                    0.88    0.05       +0.04
+all 19, no delays         entropy                      0.99    0.04     -0.81 |                    0.95    0.12       +0.08
+all 19, 7 delays          total                        0.99    0.06     -0.84 |                    0.84    0.17       -0.06
+all 19, 7 delays          number of loops              0.99    0.06     -0.80 |                    0.91    0.11       -0.03
+all 19, 7 delays          entropy                      0.99    0.04     -0.79 |                    0.90    0.13       +0.04
+5 groups, 7 delays        total                        0.99    0.03     -0.86 |                    0.85    0.15       +0.07
+5 groups, 7 delays        number of loops              0.99    0.02     -0.87 |                    0.93    0.09       -0.04
+5 groups, 7 delays        entropy                      0.99    0.02     -0.87 |                    0.93    0.09       -0.05
+one electrode, 7 delays   total                        0.99    0.01     -0.82 |                    0.79    0.17       +0.01
+one electrode, 7 delays   number of loops              0.99    0.01     -0.84 |                    0.88    0.10       +0.01
+one electrode, 7 delays   entropy                      0.99    0.01     -0.84 |                    0.92    0.11       +0.01

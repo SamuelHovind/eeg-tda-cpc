@@ -1,0 +1,45 @@
+plain 151, bursts 54, discharges 43, plain with strong rhythms 77
+direct phase-coupling measure against the planted wave shape: 0.61 (strong rhythms)
+data - surrogates   measure                      repeatable, all  plain only  wave shape  bursts, SD
+all 19              total                                   0.91        0.14       -0.06        -6.9
+all 19              entropy                                 0.94        0.70       -0.02        -5.5
+all 19              longest                                 0.71        0.08       -0.01        +4.3
+all 19              number of loops                         0.94        0.19       +0.05        -9.2
+all 19              peak of Betti curve                     0.85       -0.15       +0.05        -4.8
+all 19              mean length                             0.82        0.25       -0.07        +3.9
+all 19              entropy / log(number)                   0.72        0.27       +0.02        -2.0
+all 19              variation of lengths                    0.54        0.34       +0.01        +1.7
+all 19              gap score (1st-2nd)/1st                 0.59        0.20       -0.22        +2.8
+all 19              landscape area                          0.67        0.19       -0.08        -2.9
+all 19              scale of the loops                      0.91        0.87       +0.01        -2.7
+all 19              spread of the scales                    0.90        0.48       +0.03        +5.5
+all 19              longest ratio death/birth               0.78       -0.05       -0.01        +5.6
+all 19              significant loops                       0.36        0.06       -0.12        +1.4
+all 19, 4-13 Hz     total                                   0.96       -0.04       -0.17       -11.3
+all 19, 4-13 Hz     entropy                                 0.99        0.01       -0.00       -23.3
+all 19, 4-13 Hz     longest                                 0.62       -0.32       +0.14        +0.8
+all 19, 4-13 Hz     number of loops                         0.97        0.09       -0.01       -11.0
+all 19, 4-13 Hz     peak of Betti curve                     0.78        0.01       -0.02        -2.4
+all 19, 4-13 Hz     mean length                             0.86        0.23       -0.25        -5.8
+all 19, 4-13 Hz     entropy / log(number)                   0.98       -0.21       +0.01       -25.6
+all 19, 4-13 Hz     variation of lengths                    0.96       -0.11       +0.04       +19.3
+all 19, 4-13 Hz     gap score (1st-2nd)/1st                 0.48       -0.26       +0.25        +0.2
+all 19, 4-13 Hz     landscape area                          0.93        0.16       -0.19        -7.9
+all 19, 4-13 Hz     scale of the loops                      0.93        0.29       -0.16        -4.7
+all 19, 4-13 Hz     spread of the scales                    0.92        0.02       +0.14        -7.9
+all 19, 4-13 Hz     longest ratio death/birth               0.77       -0.17       +0.10        +3.5
+all 19, 4-13 Hz     significant loops                       0.90       -0.07       -0.10        +7.9
+one electrode       total                                   0.69        0.66       -0.34        -1.4
+one electrode       entropy                                 0.89        0.92       -0.26        -1.5
+one electrode       longest                                 0.70        0.71       -0.07        +1.0
+one electrode       number of loops                         0.80        0.80       -0.27        -2.2
+one electrode       peak of Betti curve                     0.64        0.52       -0.25        -2.2
+one electrode       mean length                             0.58        0.46       -0.17        +1.5
+one electrode       entropy / log(number)                   0.89        0.89       -0.13        -0.9
+one electrode       variation of lengths                    0.85        0.85       +0.08        +0.8
+one electrode       gap score (1st-2nd)/1st                 0.51        0.49       +0.05        +0.1
+one electrode       landscape area                          0.45        0.22       -0.36        -0.0
+one electrode       scale of the loops                      0.60        0.43       -0.27        -1.6
+one electrode       spread of the scales                    0.76        0.87       +0.04        +0.6
+one electrode       longest ratio death/birth               0.78        0.73       -0.02        +1.4
+one electrode       significant loops                       0.83        0.82       -0.00        +0.9

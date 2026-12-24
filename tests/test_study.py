@@ -13,6 +13,7 @@ import yaml
 from eegtda import cpc_test, study
 from eegtda.config import Config
 from eegtda.paths import Paths
+from eegtda.topology.delay import CURVE
 
 RULES = yaml.safe_load((Path(__file__).parents[1] / "configs" / "m1_rules.yaml").read_text(encoding="utf-8"))
 
@@ -20,31 +21,36 @@ RULES = yaml.safe_load((Path(__file__).parents[1] / "configs" / "m1_rules.yaml")
 def _report(unique=True, reliable=True, measurable=True, signal=True):
     v = {"gates": {"reliable": reliable, "unique": unique if reliable else "not assessed"}}
     return {"measurable": {"pass": measurable}, "calibrated": {"pass": True},
-            "readouts": {"longest_avg": v, "count_avg": {"gates": {"reliable": False, "unique": "not assessed"}}},
-            "signal": {"gates": {"reliable": True, "unique": signal}}}  # fmt: skip
+            "readouts": {"longest_avg": v, **{k: {"gates": {"reliable": False, "unique": "not assessed"}} for k in ("total_avg", "entropy_avg")}},
+            "signal": {"measures": {c: {"gates": {"reliable": c == "entropy", "unique": signal if c == "entropy" else "not assessed"}}
+                                    for c in ("longest", "total", "entropy")}}}  # fmt: skip
 
 
 def test_decision_rule():
     few = "too few patients"
     d = study.decide(_report(unique=few, signal=few), _report(), "x")  # the pilot cannot judge unique
-    assert d["measures"] == ["longest_avg", "loops"] and d["exploratory"] == []
+    assert d["measures"] == ["longest_avg", "signal_entropy"] and d["exploratory"] == []
     d = study.decide(_report(), _report(unique=False, signal=few), "x")
-    assert d["measures"] == [] and d["exploratory"] == ["longest_avg", "loops"]
-    assert "too few" in d["reasons"]["loops"]
+    assert d["measures"] == [] and d["exploratory"] == ["longest_avg", "signal_entropy"]
+    assert "too few" in d["reasons"]["signal_entropy"]
     d = study.decide(_report(measurable=False), _report(), "x")  # coupling fails in the pilot
-    assert d["measures"] == ["loops"] and d["exploratory"] == []
+    assert d["measures"] == ["signal_entropy"] and d["exploratory"] == []
     d = study.decide(_report(), _report(reliable=False, signal=False), "x")
-    assert d["measures"] == [] and d["exploratory"] == ["loops"]
+    assert d["measures"] == [] and d["exploratory"] == ["signal_entropy"]
 
 
 def test_a_coupling_measure_left_out_of_the_rules_is_reported_only():
-    d = study.decide(_report(), _report(), "x", judged=("count_avg",))
-    assert d["measures"] == ["loops"] and d["exploratory"] == ["longest_avg"]
+    d = study.decide(_report(), _report(), "x", judged=("total_avg",))
+    assert d["measures"] == ["signal_entropy"] and d["exploratory"] == ["longest_avg"]
     assert not d["gives_reliable_information_ordinary_measures_do_not"]["coupling"]
     assert "reported only" in d["reasons"]["longest_avg"]
     assert study.milestone1.judged_coupling({"judged_coupling": ["longest_avg"]}) == ("longest_avg",)
     with pytest.raises(ValueError, match="options"):
         study.milestone1.judged_coupling({"judged_coupling": ["typo"]})
+    with pytest.raises(ValueError, match="options"):
+        study.milestone1.judged_signal({"judged_signal": ["typo"]})
+    assert "signal_longest" not in study.decide(_report(), _report(), "x")["reasons"]
+    assert "signal_longest" in study.decide(_report(), _report(), "x", judged_signal=("longest",))["reasons"]
 
 
 @pytest.fixture
@@ -53,19 +59,22 @@ def vcfg(tmp_configs: Path) -> Config:
 
 
 def _cohort(monkeypatch, cfg: Config, effect: float, n: int = 150):
-    """n patients in memory: `loops` moves with the outcome group by `effect` SD per step."""
+    """n patients in memory: `signal_entropy` moves with the outcome group by `effect` SD per step."""
     rng = np.random.default_rng(3)
     cpc = np.array([1, 1, 3, 5, 5])[np.arange(n) % 5]
     grp = np.array([0, 0, 1, 2, 2])[np.arange(n) % 5]
     other = rng.normal(size=(n, 5)) @ rng.normal(size=(5, 33)) + rng.normal(size=(n, 33))
     ids = [f"PAT{i:04d}" for i in range(n)]
     ps = [{"id": i, "pn_suppression": 0.1, "pn_n_recordings": 1.0, "dl_spatial": rng.normal(size=28), "k": k,
-           "dl_loops": effect * grp[k] + rng.normal(), "m1_ta_longest_avg": rng.normal(),
-           "m1_ta_count_avg": rng.normal(), "m1_ta_total": 1.0, "m1_ta_maxlog": rng.normal(),
+           "dl_entropy": effect * grp[k] + rng.normal(), "dl_longest": rng.normal(), "dl_total": rng.normal(),
+           "dl_landscape": rng.normal(), "dl_level10": rng.normal(), "dl_curve": rng.normal(size=CURVE.size),
+           "m1_ta_longest_avg": rng.normal(),
+           "m1_ta_count_avg": rng.normal(), "m1_ta_total_avg": 1.0, "m1_ta_entropy_avg": rng.normal(), "m1_ta_landscape_avg": 0.1 * k,
+           "m1_ta_curve": rng.normal(size=171), "dl_betti0": rng.normal(), "m1_ta_maxlog": rng.normal(),
            "m1_ta_loop_nodes": float(rng.integers(4, 8))}
           for k, i in enumerate(ids)]  # fmt: skip
     ps[0]["pn_suppression"] = 0.9
-    ps[1]["dl_loops"] = np.nan
+    ps[1]["dl_entropy"] = np.nan
     p = Paths.from_config(cfg)
     p.cohort_dir.mkdir(parents=True, exist_ok=True)
     pd.DataFrame({"patient_id": ids, "cpc": cpc.astype(float)}).to_parquet(p.outcomes_table)
@@ -82,28 +91,31 @@ def _fast(rules: dict) -> dict:
 
 def test_cpc_test_finds_a_planted_relation_and_not_noise(monkeypatch, vcfg):
     _cohort(monkeypatch, vcfg, effect=0.7)
-    rep = cpc_test.run(vcfg, _fast(RULES), ["loops", "longest_avg"], [])
-    a, b = rep["results"]["loops"], rep["results"]["longest_avg"]
+    rep = cpc_test.run(vcfg, _fast(RULES), ["signal_entropy", "longest_avg"], [])
+    a, b = rep["results"]["signal_entropy"], rep["results"]["longest_avg"]
     assert a["n"] == 148 and b["n"] == 149  # one suppressed, one without the signal measure
     assert a["trend"]["significant"] and a["trend"]["sd_per_group_step"] > 0.3 and a["added"]["significant"]
     assert a["added"]["ordinary_measures"] == 61 and b["added"]["ordinary_measures"] == 33
     assert a["added"]["auroc_gain"]["estimate"] > 0.05
     assert not b["trend"]["significant"] and not b["added"]["significant"]
     assert rep["n_tests"] == 4 and rep["losses"]["not suppressed (analysed)"]["1-2"] == "59"
+    assert [len(c["CPC 4-5"]["mean"]) for c in rep["betti1_curves"].values()] == [171, CURVE.size]
+    assert a["auroc_alone"]["ci"][0] > 0.6 and b["auroc_alone"]["ci"][0] < 0.5 < b["auroc_alone"]["ci"][1]
+    assert len(a["groups"]["CPC 3"]["q25_q50_q75"]) == 3 and rep["ordinary_measures_together"]["measures"] == 61
     assert "adds to ordinary measures" in "\n".join(cpc_test.table(rep))
 
 
 def test_every_measure_is_reported_but_only_passed_ones_are_tested(monkeypatch, vcfg):
     _cohort(monkeypatch, vcfg, effect=0.7)
-    rep = cpc_test.run(vcfg, _fast(RULES), ["longest_avg"], ["loops"])
+    rep = cpc_test.run(vcfg, _fast(RULES), ["longest_avg"], ["signal_entropy"])
     assert set(rep["results"]) == set(cpc_test.ALL) and rep["n_tests"] == 2
     for name, v in rep["results"].items():
         assert ("p" in v.get("trend", {})) == ("added" in v) == (name == "longest_avg")
-    assert rep["results"]["loops"]["trend"]["sd_per_group_step"] > 0.3
-    assert rep["results"]["total"]["not_tested"] == "the same value in every patient"
+    assert rep["results"]["signal_entropy"]["trend"]["sd_per_group_step"] > 0.3
+    assert rep["results"]["total_avg"]["not_tested"] == "the same value in every patient"
     none = cpc_test.run(vcfg, _fast(RULES), [], [])
     assert none["n_tests"] == 0 and "nothing was tested" in none["note"]
-    assert set(none["results"]) == set(cpc_test.ALL) and "added" not in none["results"]["loops"]
+    assert set(none["results"]) == set(cpc_test.ALL) and "added" not in none["results"]["signal_entropy"]
     lines = "\n".join(cpc_test.table(none))
     assert all(n in lines for n in cpc_test.ALL) and "p =" not in lines
 
@@ -187,3 +199,26 @@ def test_progress_line_and_terminal_width(monkeypatch):
         pass
     lines = out.getvalue().rstrip("\n").split("\r")[1:]
     assert lines and max(map(len, lines)) <= 69 and out.getvalue().isascii()
+
+
+def test_new_version_keeps_the_stages_moves_the_reports_and_stops_after_the_cpc_test(vcfg):
+    p = Paths.from_config(vcfg)
+    d = p.results / "study"
+    for f in (d / "code.json", d / "decision.json", d / "minutes.json", p.results / "milestone1" / "r.json",
+              p.results / "progress" / "stage3" / "a", p.results / "progress" / "stage4" / "a"):  # fmt: skip
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text('{"started_with": "old"}', encoding="utf-8")
+    assert study._new_version(p, "new")
+    code = study._read(d / "code.json")
+    assert code["started_with"] == "new"
+    assert code["earlier_versions"] == [{"code_and_settings": "old", "blind_part_had_finished": True}]
+    assert (d / "minutes.json").exists() and not (d / "decision.json").exists()
+    assert (p.results / "progress" / "stage3" / "a").exists() and not (p.results / "progress" / "stage4").exists()
+    assert (p.results / "earlier_version_1" / "milestone1" / "r.json").exists()
+    (d / "cpc_test.lock.json").write_text("{}", encoding="utf-8")
+    assert not study._new_version(p, "newer") and study._read(d / "code.json")["started_with"] == "new"
+
+
+def test_groups_smaller_than_the_limit_show_no_quartiles():
+    g = cpc_test._quartiles(np.arange(30.0), np.repeat([0, 1, 2], [20, 7, 3]), 20)
+    assert "q25_q50_q75" in g["CPC 1-2"] and g["CPC 3"] == {"n": 7} and g["CPC 4-5"] == {"n": 3}

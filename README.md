@@ -31,12 +31,15 @@ python -m eegtda.study --config configs/viking.yaml --cpc    # the CPC test, onc
   are only read, never changed.
 * **Which data were used** and why the rest was not: `results/export/study/data_use.txt`. Every file and
   every patient is in exactly one line.
-* No installation is needed. Required packages: numpy, scipy, pandas, pyarrow, PyYAML, joblib. If one is
+* No installation is needed. Required packages: numpy, scipy, pandas, pyarrow, PyYAML, joblib, ripser,
+  scikit-learn (`pip install ripser` brings the last two). If one is
   missing and there is no internet, fetch it outside for Python 3.9 and carry the folder in:
-  `pip download pandas pyarrow joblib "numpy==2.0.2" -d wheels --python-version 39 --only-binary=:all: --platform win_amd64`
-  (Linux: `--platform manylinux2014_x86_64`), then `pip install --no-index --find-links wheels pandas pyarrow joblib`.
+  `pip download pandas pyarrow joblib ripser "numpy==2.0.2" -d wheels --python-version 39 --only-binary=:all: --platform win_amd64`
+  (Linux: `--platform manylinux2014_x86_64`), then `pip install --no-index --find-links wheels pandas pyarrow joblib ripser`.
 * Interrupted? Give the same command again; finished patients are skipped. Each stage shows a progress
   bar with the time left; `--status` in a second window shows all stages.
+* New code after a run was started, before the CPC test: add `--new-version` once. Stages 0-3 and the
+  coupling loops are kept, the rest is redone, and the old reports are moved to `results/earlier_version_1/`.
 * The program picks the recording length, decides which measures go on, and refuses to run the CPC test
   twice or with changed code. Every rule is in `configs/m1_rules.yaml`.
 * Results to take out: `results/export/study/` only (counts of 1-4 masked, checked for IDs, file names,

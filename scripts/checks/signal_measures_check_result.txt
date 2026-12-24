@@ -1,0 +1,120 @@
+240 made-up patients, 46 ordinary measures
+design                                measure                      repeatable  unique  slow EEG  wave shape
+all 19, 4-13 Hz - surrogates          gap score (1st-2nd)/1st            0.48    0.97     +0.00       +0.02
+one electrode at a time - surrogates  landscape area                     0.45    0.65     -0.26       -0.20
+all 19 together, SD over segments     scale of the loops                 0.93    0.63     +0.64       +0.01
+all 19 together - surrogates          variation of lengths               0.54    0.58     +0.12       +0.02
+all 19, 4-13 Hz - surrogates          longest                            0.62    0.58     -0.04       -0.01
+all 19, 4-13 Hz - surrogates          scale of the loops                 0.93    0.52     +0.02       +0.05
+all 19, 4-13 Hz                       gap score (1st-2nd)/1st            0.69    0.50     -0.03       -0.03
+one electrode at a time - surrogates  mean length                        0.58    0.49     +0.21       -0.16
+one electrode at a time               mean length                        0.81    0.45     +0.60       -0.04
+all 19 together - surrogates          significant loops                  0.36    0.43     +0.04       -0.00
+one electrode at a time - surrogates  scale of the loops                 0.60    0.43     -0.19       -0.07
+valleys of the signal                 skewness of midpoints              0.52    0.42     +0.06       +0.04
+valleys of the signal - surrogates    skewness of midpoints              0.57    0.38     +0.18       -0.02
+all 19 together, SD over segments     entropy / log(number)              0.94    0.37     +0.76       -0.04
+all 19 together, SD over segments     number of loops                    0.77    0.36     -0.67       +0.03
+all 19 together - surrogates          scale of the loops                 0.91    0.35     +0.27       +0.04
+all 19, 4-13 Hz - surrogates          peak of Betti curve                0.78    0.33     -0.02       +0.07
+all 19 together - surrogates          mean length                        0.82    0.29     -0.13       +0.00
+all 19, 4-13 Hz - surrogates          longest ratio death/birth          0.77    0.28     -0.05       -0.06
+all 19 together, SD over segments     total                              0.88    0.28     -0.72       +0.02
+all 19 together, SD over segments     landscape area                     0.85    0.26     -0.63       +0.03
+all 19, 4-13 Hz - surrogates          spread of the scales               0.92    0.24     -0.01       +0.05
+all 19 together                       variation of lengths               0.87    0.24     +0.63       +0.01
+all 19, 4-13 Hz - surrogates          mean length                        0.86    0.22     -0.12       -0.01
+all 19, 4-13 Hz - surrogates          variation of lengths               0.96    0.22     +0.05       -0.13
+all 19 together, SD over segments     longest ratio death/birth          0.85    0.22     +0.45       -0.02
+all 19 together                       significant loops                  0.80    0.21     +0.47       +0.03
+all 19 together, SD over segments     entropy                            0.87    0.21     +0.72       +0.00
+one electrode at a time - surrogates  significant loops                  0.83    0.21     +0.61       -0.04
+all 19 together - surrogates          gap score (1st-2nd)/1st            0.59    0.20     +0.11       -0.07
+all 19, 4-13 Hz - surrogates          significant loops                  0.90    0.20     -0.02       -0.16
+all 19 together - surrogates          longest                            0.71    0.19     -0.14       -0.04
+all 19, 4-13 Hz - surrogates          entropy / log(number)              0.98    0.19     -0.00       +0.13
+all 19, 4-13 Hz                       longest                            0.94    0.19     -0.02       -0.05
+all 19 together - surrogates          spread of the scales               0.90    0.19     -0.11       -0.05
+all 19 together - surrogates          landscape area                     0.67    0.18     +0.08       +0.06
+all 19, 4-13 Hz                       mean length                        0.97    0.18     -0.10       +0.05
+all 19 together, SD over segments     spread of the scales               0.89    0.18     +0.64       -0.01
+one electrode at a time - surrogates  total                              0.69    0.18     -0.53       -0.10
+all 19 together - surrogates          entropy / log(number)              0.72    0.18     -0.31       +0.00
+all 19 together, SD over segments     longest                            0.83    0.17     +0.44       -0.01
+all 19, 4-13 Hz                       spread of the scales               0.95    0.17     -0.03       -0.06
+all 19 together, SD over segments     mean length                        0.81    0.17     +0.56       -0.01
+all 19, centred                       longest                            0.93    0.16     +0.17       +0.06
+all 19, centred                       significant loops                  0.84    0.16     +0.69       +0.08
+all 19 together                       entropy / log(number)              0.96    0.16     -0.80       +0.01
+all 19, 4-13 Hz                       longest ratio death/birth          0.95    0.15     -0.04       -0.05
+all 19 together                       spread of the scales               0.98    0.15     +0.50       -0.02
+one electrode at a time - surrogates  variation of lengths               0.85    0.15     +0.66       +0.00
+all 19 together                       longest ratio death/birth          0.96    0.15     -0.38       -0.04
+all 19, centred                       spread of the scales               0.97    0.14     +0.59       +0.04
+all 19, centred                       longest ratio death/birth          0.95    0.14     +0.11       +0.06
+all 19 together                       longest                            0.94    0.14     -0.51       -0.04
+all 19, 4-13 Hz                       variation of lengths               0.98    0.13     +0.12       -0.07
+all 19, centred                       mean length                        0.97    0.13     -0.41       +0.00
+all 19, 4-13 Hz                       landscape area                     0.98    0.12     -0.06       +0.07
+all 19 together - surrogates          entropy                            0.94    0.12     -0.38       +0.04
+all 19 together                       scale of the loops                 0.98    0.12     -0.03       +0.04
+all 19 together, SD over segments     variation of lengths               0.87    0.12     +0.73       -0.03
+all 19, 4-13 Hz - surrogates          number of loops                    0.97    0.12     +0.07       +0.14
+all 19 together                       mean length                        0.97    0.12     -0.59       -0.04
+all 19 together - surrogates          longest ratio death/birth          0.78    0.12     -0.14       -0.04
+all 19 together                       gap score (1st-2nd)/1st            0.88    0.12     +0.75       -0.05
+one electrode at a time - surrogates  entropy / log(number)              0.89    0.11     -0.67       -0.02
+all 19, 4-13 Hz                       entropy / log(number)              0.99    0.11     -0.12       +0.07
+one electrode at a time - surrogates  gap score (1st-2nd)/1st            0.51    0.11     +0.48       +0.03
+one electrode at a time - surrogates  longest                            0.70    0.11     +0.62       -0.08
+all 19, 4-13 Hz                       significant loops                  0.95    0.11     +0.12       -0.07
+all 19 together - surrogates          total                              0.91    0.11     +0.08       +0.07
+all 19 together - surrogates          number of loops                    0.94    0.11     +0.02       +0.05
+all 19, 4-13 Hz - surrogates          entropy                            0.99    0.11     +0.07       +0.17
+one electrode at a time - surrogates  peak of Betti curve                0.64    0.11     -0.46       -0.04
+one electrode at a time - surrogates  spread of the scales               0.76    0.10     +0.60       -0.02
+all 19, 4-13 Hz                       scale of the loops                 0.99    0.10     +0.12       +0.04
+all 19 together - surrogates          peak of Betti curve                0.85    0.09     +0.19       +0.09
+all 19, 4-13 Hz - surrogates          total                              0.96    0.09     -0.04       +0.10
+all 19, centred                       variation of lengths               0.94    0.09     +0.90       +0.06
+one electrode at a time - surrogates  longest ratio death/birth          0.78    0.09     +0.63       -0.05
+all 19, 4-13 Hz - surrogates          landscape area                     0.93    0.09     -0.08       +0.02
+all 19 together, SD over segments     gap score (1st-2nd)/1st            0.83    0.08     +0.72       -0.02
+one electrode at a time - surrogates  entropy                            0.89    0.07     -0.67       -0.04
+all 19, centred                       scale of the loops                 0.99    0.07     +0.02       -0.00
+valleys of the signal - surrogates    entropy / log(number)              0.99    0.07     +0.34       +0.13
+one electrode at a time               gap score (1st-2nd)/1st            0.93    0.07     +0.77       +0.03
+all 19, centred                       gap score (1st-2nd)/1st            0.93    0.07     +0.89       +0.03
+all 19, 4-13 Hz                       peak of Betti curve                0.97    0.07     -0.08       +0.05
+all 19 together, SD over segments     peak of Betti curve                0.86    0.06     -0.80       +0.01
+all 19 together                       landscape area                     0.99    0.06     -0.91       -0.02
+all 19, 4-13 Hz                       total                              0.99    0.06     -0.09       +0.05
+one electrode at a time - surrogates  number of loops                    0.80    0.06     -0.57       -0.04
+all 19, 4-13 Hz                       entropy                            1.00    0.06     +0.02       +0.06
+all 19, centred                       landscape area                     0.99    0.05     -0.91       -0.04
+all 19, centred                       entropy / log(number)              0.97    0.05     -0.94       -0.06
+all 19 together                       number of loops                    0.99    0.05     -0.86       +0.00
+all 19 together                       peak of Betti curve                0.99    0.05     -0.84       +0.01
+one electrode at a time               landscape area                     0.98    0.05     -0.75       -0.04
+all 19 together                       total                              0.99    0.04     -0.91       -0.01
+one electrode at a time               spread of the scales               0.98    0.04     +0.77       +0.01
+one electrode at a time               significant loops                  0.98    0.04     +0.84       +0.02
+all 19, 4-13 Hz                       number of loops                    0.99    0.04     +0.06       +0.05
+valleys of the signal - surrogates    variation of lengths               0.99    0.04     +0.18       -0.08
+all 19, centred                       peak of Betti curve                0.99    0.04     -0.94       -0.06
+all 19, centred                       total                              0.99    0.03     -0.97       -0.06
+all 19, centred                       number of loops                    0.99    0.03     -0.95       -0.07
+all 19 together                       entropy                            0.99    0.03     -0.86       +0.00
+valleys of the signal                 entropy / log(number)              1.00    0.03     -0.39       +0.05
+all 19, centred                       entropy                            0.99    0.03     -0.95       -0.07
+one electrode at a time               variation of lengths               0.98    0.03     +0.85       +0.03
+one electrode at a time               longest                            0.97    0.03     +0.86       +0.01
+one electrode at a time               entropy / log(number)              0.99    0.02     -0.86       -0.03
+valleys of the signal                 variation of lengths               1.00    0.02     +0.57       -0.04
+one electrode at a time               scale of the loops                 0.99    0.02     -0.81       -0.04
+all 19 together, SD over segments     significant loops                  0.78    0.02     +0.70       -0.03
+one electrode at a time               longest ratio death/birth          0.98    0.02     +0.87       +0.02
+one electrode at a time               peak of Betti curve                0.99    0.01     -0.83       -0.02
+one electrode at a time               total                              0.99    0.01     -0.83       -0.03
+one electrode at a time               entropy                            0.99    0.01     -0.86       -0.03
+one electrode at a time               number of loops                    0.99    0.01     -0.86       -0.02

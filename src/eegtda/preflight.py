@@ -42,6 +42,8 @@ def main(argv: list[str] | None = None, cfg: Config | None = None) -> int:
     try:
         import joblib  # noqa: F401
         import pyarrow  # noqa: F401
+        import ripser  # noqa: F401
+        import sklearn  # noqa: F401
     except ImportError as e:
         print(f"BLOCKING: package {e.name} is missing")
         return 1

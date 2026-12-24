@@ -382,9 +382,15 @@ def test_stage3_pooled_network_with_balanced_surrogates(cfg_pilot, tmp_path):
     c4 = dataclasses.replace(c, topology=dataclasses.replace(c.topology, legacy_candidates=False))
     r = topology_for_patient(c4, "P1", a)
     for band in ("ta", "theta", "alpha"):
-        for k in ("longest_avg", "count_avg", "total", "maxlog"):
+        for k in ("longest_avg", "total_avg", "entropy_avg", "landscape_avg", "count_avg", "maxlog"):
             assert np.isfinite(r[f"m1_{band}_{k}"]) and 0 < r[f"m1_{band}_{k}_p_upper"] <= 1
-    assert r["m1_ta_longest_avg_half"].shape == (2,)
+    assert r["m1_ta_longest_avg_half"].shape == (2,) and r["m1_ta_curve"].shape == (171,)
+    # a later version reuses what is there: marked values survive, a missing part is computed again
+    old = {k: np.full_like(np.asarray(v, float), 7) for k, v in r.items() if k.startswith(("m1_", "dl"))}
+    assert (topology_for_patient(c4, "P1", a, old)["m1_ta_total_avg"] == 7).all()
+    old.pop("m1_ta_landscape_avg")
+    again = topology_for_patient(c4, "P1", a, old)
+    assert again["m1_ta_total_avg"] == r["m1_ta_total_avg"] and (again["dl_entropy"] == 7).all()
     assert not any(k.startswith("cand_") for k in r)
     from eegtda.topology import stage as stage4
 

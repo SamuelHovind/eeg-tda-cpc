@@ -15,6 +15,7 @@ from eegtda.connectivity.pooled import (
     signed_coupling,
 )
 from eegtda.milestone1 import analyse, longest_minutes, reliability, spearman, uniqueness
+from eegtda.topology.delay import CURVE, SUMMARIES
 from eegtda.topology.m1 import (
     CANDIDATES,
     READOUTS,
@@ -57,8 +58,9 @@ def _patient(rng, i, lagged=0.0, n_surr=40, sources=None):
         "pn_n_recordings": np.array(1.0), "pn_span_min": np.array(8.0 + i % 3),
         "pn_recorded_min": np.array(20.0 + i % 5), "pn_usable_min": np.array(15.0 + i % 4),
     })  # fmt: skip
-    dl = {"dl_loops": np.array(5 + rng.normal()), "dl_loops_half": 5 + rng.normal(size=2),
-          "dl_surrogate": np.array(5 + rng.normal()), "dl_surrogate_half": 5 + rng.normal(size=2),
+    dl = {f"dl_{c}{s}": 5 + rng.normal(size=() if "half" not in s else 2)
+          for c in SUMMARIES for s in ("", "_half", "_surr", "_surr_half")}  # fmt: skip
+    dl = {**dl, "dl_curve": rng.normal(size=CURVE.size),
           "dl_delay_half": np.array([5.0, 6.0]), "dl_n_half": np.array([40, 44]),
           "dl_spatial": rng.normal(size=28), "dl_spatial_halves": rng.normal(size=(2, 28))}
     dl.update({k.replace("dl_", "dl3_"): v for k, v in dl.items() if "spatial" not in k})  # fmt: skip
@@ -105,7 +107,7 @@ def test_windows_are_the_closest_run_of_one_recording():
 
 def test_loop_summaries_and_modularity():
     ring = plant_ring(np.random.default_rng(0).normal(scale=0.01, size=171), [0, 6, 18, 11, 3], 1.0)
-    longest, count, total = summary(ring)
+    longest, total, entropy, count = summary(ring)[:4]
     noise = np.array([summary(np.random.default_rng(s).normal(size=171)) for s in range(60)])
     assert longest > thresholds(noise[:, 0])[0] and count > 0 and total > 0
     assert loop_nodes(ring) == 5
@@ -232,8 +234,8 @@ def test_report_command_end_to_end(cfg_pilot, tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(m, "load", lambda *a: ps)
     assert m.main(["--rules", "configs/m1_rules.yaml", "--out", str(tmp_path)]) == 0
     out = capsys.readouterr().out
-    assert "Fp1, C3, O1 only" in out and "signal loops" in out and "verdict per part" in out
-    assert "longest_avg" in out and "benchmark" in out and "8 min <5" in out
+    assert "entropy" in out and "signal (Rips" in out and "verdict per part" in out
+    assert "longest_avg" in out and "reported only" in out and "8 min <5" in out
     rep = json.loads((tmp_path / "m1_report_pilot.json").read_text())
     assert rep["minutes"]["8_min"]["n"] == "<5" and rep["rules_version"] == 3
 

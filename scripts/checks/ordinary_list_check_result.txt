@@ -1,0 +1,13 @@
+240 patients, one electrode at a time; share counted as unique
+                                 slow share        9 band shares           18 general               all 46   46 + 30 irrelevant  46 + 100 irrelevant
+raw total                              0.23                 0.15                 0.02                 0.01                 0.02                 0.03
+total - surrogates                     0.55                 0.45                 0.18                 0.18                 0.16                 0.19
+planted 40 % own                       0.56                 0.50                 0.42                 0.42                 0.40                 0.44
+planted 30 % own                       0.52                 0.44                 0.34                 0.35                 0.33                 0.37
+planted 0 % own                        0.24                 0.14                 0.01                 0.02                 0.03                 0.04
+
+500 made-up networks: unique without | with triangle and 4-clique counts on the list
+longest   0.75 | 0.72
+total     0.66 | 0.39
+entropy   0.71 | 0.44
+

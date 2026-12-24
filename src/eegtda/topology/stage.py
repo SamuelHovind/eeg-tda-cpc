@@ -131,15 +131,19 @@ def all_windows(avail: np.ndarray, fixed: np.ndarray, cap: int | None,
 
 
 def topology_for_patient(
-    cfg: Config, patient_id: str, conn: dict[str, np.ndarray]
+    cfg: Config, patient_id: str, conn: dict[str, np.ndarray], earlier: dict[str, np.ndarray] | None = None
 ) -> dict[str, np.ndarray] | dict:
     """Readouts for one patient from Stage 3 arrays; returns {'excluded': {...}} if too few windows."""
     s = settings(cfg)
-    m1 = patient_readouts(conn, make_rng(cfg.project.seed, "stage4", patient_id, "m1"))
+    # `earlier`: readouts of an earlier run on the same Stage 3 output; a part is kept if it already
+    # has this version's measures and computed again if not
+    keep = lambda key, *start: {k: v for k, v in (earlier or {}).items() if k.startswith(start)} if key in (earlier or {}) else {}  # noqa: E731, E501
+    m1 = keep("m1_ta_landscape_avg", "m1_") or patient_readouts(conn, make_rng(cfg.project.seed, "stage4", patient_id, "m1"))
     d = cfg.delay
-    m1.update(delay.patient_readouts(conn, make_rng(cfg.project.seed, "stage4", patient_id, "delay"),
+    m1.update(keep("dl_entropy", "dl_", "dl3_") or delay.patient_readouts(conn, make_rng(cfg.project.seed, "stage4", patient_id, "delay"),
                                      d.dim, d.n_points, d.quantile, d.n_surrogates, d.min_segments,
                                      d.comparison_channels))  # fmt: skip
+    m1.update(delay.betti0(conn, d.dim, d.n_points, d.min_segments))
     if not cfg.topology.legacy_candidates:
         if not m1:
             return {"excluded": {"pooled_network": 0, "required_windows": s["n_windows"]}}
@@ -215,8 +219,12 @@ def run(cfg: Config, patient_id: str | None = None) -> None:
             f"{patient_id}: Stage 3 output has no surrogates_{band} (made before 2026-11-27); "
             "rerun Stage 3"
         )
-    res = topology_for_patient(cfg, patient_id, conn)
     dst = paths.topology(patient_id)
+    old = None
+    if not cfg.topology.legacy_candidates and dst.exists() and dst.stat().st_mtime >= src.stat().st_mtime:
+        with np.load(dst) as npz:
+            old = {k: npz[k] for k in npz.files if k.startswith(("m1_", "dl_", "dl3_"))}
+    res = topology_for_patient(cfg, patient_id, conn, old)
     dst.parent.mkdir(parents=True, exist_ok=True)
     marker = dst.with_suffix(".excluded.json")
     if "excluded" in res:
