@@ -137,13 +137,15 @@ class TopologyCfg:
 class DelayCfg:
     """Delay-embedding loops, part 2 of Milestone 1 (topology/delay.py). Fixed before real data."""
 
-    # the judged readout uses all 19 electrodes; these three (Bhaduri 2026) only for comparison
-    comparison_channels: list[str] = field(default_factory=lambda: ["Fp1", "C3", "O1"])
     segment_s: float = 5.0
     dim: int = 7  # coordinates per electrode
-    n_points: int = 300  # points per cloud (farthest-point sampling)
-    quantile: float = 0.10  # scale: this quantile of the pairwise distances
-    n_surrogates: int = 2  # per segment, descriptive only
+    n_points: int = 300  # points per cloud of all 19 electrodes (reported only)
+    quantile: float = 0.10  # radius of the reported one-level count
+    n_surrogates: int = 0  # not used since 2026-12-24; kept so that older config files load
+    # judged: one electrode at a time, minus linear surrogates (topology/one_electrode.py)
+    one_electrode_points: int = 150
+    one_electrode_segments: int = 20  # per half, evenly spread
+    one_electrode_surrogates: int = 2  # per segment
     min_segments: int = 12  # clean segments needed in each half of the recording
 
 

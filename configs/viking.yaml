@@ -16,5 +16,3 @@ topology:
   legacy_candidates: false
 connectivity:
   n_surrogates: 0
-delay:
-  n_surrogates: 1            # descriptive only; the judged loop count does not use them

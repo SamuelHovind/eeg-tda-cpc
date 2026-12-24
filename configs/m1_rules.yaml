@@ -1,14 +1,15 @@
-# Milestone 1 gates (python -m eegtda.milestone1), version 3 (2026-12-22). Outcome-blind. Fixed on
-# principle before the real pilot; never tuned on the npz test data or on simulations. Gate
-# definitions: src/eegtda/milestone1.py. Candidates: src/eegtda/topology/m1.py (CANDIDATES), each
-# judged on its own. Version 3 adds part 2 of the study question, the loops of the signal over time
-# (src/eegtda/topology/delay.py): the same reliability and uniqueness limits, its own verdict, and
-# also measured against ordinary measures of how the 19 electrodes differ and relate. It uses all
-# 19 electrodes; the version with Fp1, C3 and O1 is descriptive. min_excess and max_lower_tail
-# concern the coupling network only. 2026-12-23: min_patients_unique, the recording length applied by
-# the program, and the CPC test, all before any real data.
-version: 3
-judged_coupling: [longest_avg, count_avg]   # every other measure is reported, never judged
+# Milestone 1 gates (python -m eegtda.milestone1), version 4 (2026-12-24). Outcome-blind; never tuned on
+# the npz test data. Gate definitions: src/eegtda/milestone1.py.
+#   coupling  loops of the network between electrodes (src/eegtda/topology/m1.py). min_excess and
+#             max_lower_tail concern this part only. `min_unique` is measured against ordinary EEG and
+#             network measures WITHOUT the numbers of triangles and 4-cliques, which are building blocks
+#             of the loops; uniqueness beyond those too is reported.
+#   signal    loops of the signal over time (src/eegtda/topology/one_electrode.py): one electrode at a
+#             time, minus matched linear surrogates, mean of the 19 electrodes. Also measured against
+#             ordinary measures of how the electrodes differ and relate.
+version: 4
+judged_coupling: [longest_avg, total_avg, entropy_avg]   # every other measure is reported, never judged
+judged_signal: [total, number, entropy]
 population_suppression_max: 0.5     # mean suppression of the pooled windows below this
 gates:
   min_excess: 0.10        # share flagged upper minus share flagged lower (edge level)

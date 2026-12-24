@@ -49,7 +49,7 @@ def suitability() -> list[str]:
     return problems
 
 
-REQUIRED = ("numpy", "scipy", "pandas", "pyarrow", "yaml", "joblib")  # the rest are only for plots or tests
+REQUIRED = ("numpy", "scipy", "pandas", "pyarrow", "yaml", "joblib", "ripser", "sklearn")  # the rest: plots, tests
 
 
 def missing() -> list[str]:

@@ -29,6 +29,7 @@ import argparse
 import dataclasses
 import hashlib
 import json
+import shutil
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -105,17 +106,19 @@ def lock_minutes(cfg: Config, rules: dict) -> int:
     return best
 
 
-def decide(pilot: dict, main: dict, main_name: str, judged: tuple[str, ...] = milestone1.CANDIDATES) -> dict[str, Any]:
+def decide(pilot: dict, main: dict, main_name: str, judged: tuple[str, ...] = milestone1.CANDIDATES,
+           judged_signal: tuple[str, ...] = milestone1.JUDGED) -> dict[str, Any]:  # fmt: skip
     """Which measures go on to the CPC test. Reads the two Milestone 1 reports only."""
     def one(rep: dict, name: str) -> dict:
-        if name == cpc_test.SIGNAL:
-            return rep.get("signal", {})
+        if name in cpc_test.SIGNAL:
+            return rep.get("signal", {}).get("measures", {}).get(name.replace("signal_", "", 1), {})
         return rep.get("readouts", {}).get(name, {})
 
     ok = lambda rep, k: bool(rep.get(k, {}).get("pass"))  # noqa: E731
     go, expl, why = [], [], {}
-    for name in (*milestone1.CANDIDATES, cpc_test.SIGNAL):
-        coupling = name != cpc_test.SIGNAL
+    signal = [f"signal_{c}" for c in judged_signal]
+    for name in (*milestone1.CANDIDATES, *signal):
+        coupling = name not in signal
         gm, gp = one(main, name).get("gates", {}), one(pilot, name).get("gates", {})
         reasons = []
         if coupling:
@@ -133,7 +136,13 @@ def decide(pilot: dict, main: dict, main_name: str, judged: tuple[str, ...] = mi
         elif not blocked:
             expl.append(name)
         why[name] = "goes on to the CPC test" if not reasons else "stops: " + "; ".join(reasons)
-    parts = {"coupling": any(n in go for n in milestone1.CANDIDATES), "signal": cpc_test.SIGNAL in go}
+        if not reasons and one(main, name).get("beyond_cliques") is False:
+            why[name] += (" (as structure of the network, not loops specifically: not shown to be unique once "
+                          "the numbers of triangles and 4-cliques are added)")
+        calm = one(main, name).get("reliability_little_suppression")
+        if not reasons and calm is not None and not calm >= 0.5:  # also when it could not be judged
+            why[name] += " (not shown to be repeatable in patients with little suppression: may only reflect bursts)"
+    parts = {"coupling": any(n in go for n in milestone1.CANDIDATES), "signal": any(n in go for n in signal)}
     return {"main_group": main_name, "measures": go, "exploratory": expl, "reasons": why,
             "gives_reliable_information_ordinary_measures_do_not": parts}  # fmt: skip
 
@@ -171,6 +180,7 @@ def export(cfg: Config) -> Path:
         check([text["data_use.txt"]], ids, "data use")
     text["summary.txt"] = "\n".join(lines) + "\n"
     fp = fingerprint(cfg)
+    fp["earlier_versions"] = _read(src / "study" / "code.json").get("earlier_versions", [])
     text["settings.json"] = json.dumps(fp, indent=1)
     # the settings and the flow table hold no free text; a short numeric ID would match a count or hash
     flow = src / "cohort_flow.csv"  # masked by Stage 0
@@ -186,17 +196,49 @@ def export(cfg: Config) -> Path:
     return out
 
 
-def blind_part(config: str, jobs: int) -> int:
+def _new_version(paths: Paths, fp: str) -> bool:
+    """Continue an output folder with changed code: keep Stages 0-3 and the coupling readouts of
+    Stage 4, redo the rest. Only before the CPC test. The old reports are moved, never deleted, and
+    the export says whether they existed, so the change stays visible."""
+    d = paths.results / "study"
+    if (d / "cpc_test.lock.json").exists():
+        print("STOP: the CPC test was started with the earlier version; the method can no longer be changed.")
+        return False
+    old = _read(d / "code.json")
+    k = 1
+    while (paths.results / f"earlier_version_{k}").exists():
+        k += 1
+    dst = paths.results / f"earlier_version_{k}"
+    dst.mkdir(parents=True)
+    finished = (d / "decision.json").exists()
+    for f in (paths.results / "milestone1", paths.results / "export" / "study", d / "decision.json", d / "data_use.json"):
+        if f.exists():
+            shutil.move(str(f), str(dst / f.name))
+    done = paths.results / "progress" / "stage4"
+    if done.exists():
+        shutil.move(str(done), str(dst / "stage4_done"))
+    _json(d / "code.json", {"started_with": fp, "earlier_versions": [*old.get("earlier_versions", []),
+          {"code_and_settings": old["started_with"], "blind_part_had_finished": finished}]})  # fmt: skip
+    print("continuing with the new version: Stages 0-3 are kept, Stage 4 and the checks are redone")
+    return True
+
+
+def blind_part(config: str, jobs: int, new_version: bool = False) -> int:
     cfg, rules = _load(config), _rules(config)
     paths = Paths.from_config(cfg)
     if preflight.main(cfg=cfg):
         return 1
     fp_file, fp = paths.results / "study" / "code.json", fingerprint(cfg)["code_and_settings"]
     if fp_file.exists() and _read(fp_file)["started_with"] != fp:
-        print("STOP: the code or settings changed since this output folder was started. Use an empty output "
-              "folder (paths in the config), or put the old version back.")  # fmt: skip
-        return 1
-    _json(fp_file, {"started_with": fp})
+        if not new_version:
+            print("STOP: the code or settings changed since this output folder was started. Use an empty output "
+                  "folder (paths in the config), put the old version back, or, if the change is intended, "
+                  "add --new-version.")  # fmt: skip
+            return 1
+        if not _new_version(paths, fp):
+            return 1
+    if not fp_file.exists():
+        _json(fp_file, {"started_with": fp})
     run_stage(0, cfg)
     print("\n".join(data_use.table(data_use.selection(cfg), "WHAT IS SELECTED")))
     for s in PER_PATIENT:
@@ -215,7 +257,7 @@ def blind_part(config: str, jobs: int) -> int:
     main_name = "replication" if enough else "all"
     _json(paths.results / "study" / "decision.json",
           decide(rep["pilot"], rep[main_name], "patients outside the pilot" if enough else "all patients",
-                 milestone1.judged_coupling(rules)))  # fmt: skip
+                 milestone1.judged_coupling(rules), milestone1.judged_signal(rules)))  # fmt: skip
     export(cfg)
     return 0
 
@@ -265,13 +307,15 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--jobs", type=int, default=1, help="patients at the same time (about 2 GB of memory each)")
     ap.add_argument("--cpc", action="store_true", help="the CPC test, after the outcome-blind part; runs once")
     ap.add_argument("--status", action="store_true")
+    ap.add_argument("--new-version", action="store_true",
+                    help="continue an output folder after an intended change of the code, before the CPC test")
     ap.add_argument("--export", action="store_true", help="only write results/export/study/ again")
     a = ap.parse_args(argv)
     try:
         if a.export:
             export(_load(a.config))
             return 0
-        return status(a.config) if a.status else cpc_part(a.config) if a.cpc else blind_part(a.config, a.jobs)
+        return status(a.config) if a.status else cpc_part(a.config) if a.cpc else blind_part(a.config, a.jobs, a.new_version)
     except ExportRefused as e:
         print(f"STOP: the export was refused ({e}). Nothing was written to the export folder.")
         return 1
