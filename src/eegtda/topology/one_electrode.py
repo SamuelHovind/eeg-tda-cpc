@@ -1,12 +1,11 @@
-"""Signal part of Milestone 1: loops of the signal over time, ONE ELECTRODE AT A TIME (2026-12-24).
+"""Signal part of Milestone 1: loops of the signal over time, ONE ELECTRODE AT A TIME.
 
 One dot is a moment of one electrode: its value now and at six later delays (7 numbers). Every
 electrode gets its own cloud, full Vietoris-Rips filtration and H1 bars (delay.py has the shared
 steps). The same is done for linear surrogates of the same stretch of signal, and each measure is
   data minus surrogates, averaged over the 19 electrodes and the segments.
 A surrogate keeps the electrode's values and spectrum, so what a linear signal with the same spectrum
-already gives is taken out. Two things are needed for that (found and fixed 2026-12-24, before any
-real run; scripts/checks/surrogate_check.py):
+already gives is taken out. Two things are needed for that:
   ends       a surrogate treats the stretch as if it repeated, so a jump between its end and its start
              would become fast activity that the data do not have. Up to 1 s is cut from the ends, for
              data and surrogate alike, so that value and slope join (end matching, Schreiber and
@@ -14,17 +13,13 @@ real run; scripts/checks/surrogate_check.py):
   alone      made from this electrode only; one phase shift shared by 19 electrodes spoils each spectrum
 A small remainder is left for very narrow rhythms.
 
-Judged (configs/m1_rules.yaml `judged_signal`): total (total persistence = area under the Betti-1
-curve), number (of loops), entropy (persistent entropy). Reported: longest, landscape, the three
-without subtraction (`_raw`), and all 19 electrodes in one cloud (`all19_`, the judged version until
-2026-12-24, topology/delay.py).
+Judged: total (total persistence = area under the Betti-1 curve) and entropy (persistent entropy).
+Reported: number (of loops; almost the same as entropy, r = 0.95), longest, landscape, three without
+subtraction (`_raw`), and all 19 electrodes in one cloud (`all19_`, topology/delay.py).
 
-Why (docs/literature, scripts/checks; before any result on real data was read): with delays, the
-published studies of several electrodes use one cloud per electrode; no precedent was found for 19
-electrodes times 7 delays. In simulations no raw measure is unique (they follow the share of slow
-activity). It was NOT shown to find more than the other designs. A difference from the surrogates
-means "not a stationary linear signal": bursts, discharges and artifacts count too. In made-up patients
-burst suppression was the main thing left (2.6-5.2 SD); Milestone 1 reports the measures without it.
+A difference from the surrogates means "not a steady linear signal": bursts, discharges and artifacts
+count too. In made-up patients burst suppression was most of what was left, so a finding is only read
+as more than bursts if the measure is repeatable in patients with little suppression (milestone1.py).
 
   segments   n_segments per half, evenly spread over the clean 5 s segments that Stage 3 stored
   scaling    per electrode over all segments of the half; delay per electrode and half
@@ -38,16 +33,13 @@ import numpy as np
 from eegtda.topology import delay
 from eegtda.topology.vectors import image, landscapes
 
-JUDGED = ("total", "number", "entropy")
-NAMES = (*JUDGED, "longest", "landscape")
+JUDGED = ("total", "entropy")
+NAMES = ("total", "number", "entropy", "longest", "landscape")
 ALL19 = tuple(f"all19_{c}" for c in delay.SUMMARIES)
-MEASURES = (*NAMES, *(f"{c}_raw" for c in JUDGED), *ALL19)  # everything Milestone 1 reports
+MEASURES = (*NAMES, *(f"{c}_raw" for c in NAMES[:3]), *ALL19)  # everything Milestone 1 reports
 GRID = np.linspace(0.02, 1.5, 40)  # radius / median distance
 BIRTH, LENGTH = np.linspace(0.1, 1.4, 12), np.linspace(0.05, 0.85, 9)
 N_VECTOR = GRID.size * 4 + BIRTH.size * LENGTH.size
-
-
-VERSION = 2  # of the calculation; stage 4 keeps an earlier result only with the same version and settings
 
 
 def end_match(x: np.ndarray, longest_cut: int) -> np.ndarray:

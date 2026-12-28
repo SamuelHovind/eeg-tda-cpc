@@ -11,7 +11,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from eegtda.cohort import metadata, reporting, split
+from eegtda.cohort import metadata, reporting
 from eegtda.cohort import stage as stage0
 from eegtda.config import Config
 from eegtda.paths import Paths
@@ -79,7 +79,13 @@ def test_mask_row_hides_small_cells_and_their_complement():
         "d": "*",
     }
     assert reporting.mask_row({"a": 12, "b": 3, "c": 2}) == {"a": "12", "b": "<5", "c": "<5"}
+    assert reporting.mask_row({"a": 12, "b": 1, "c": 1}) == {"a": "*", "b": "<5", "c": "<5"}  # 14 - 12 = 1 + 1
     assert reporting.mask_row({"a": 5, "b": 0}) == {"a": "5", "b": "0"}
+
+
+def test_small_differences_between_steps_are_hidden():
+    rows = [{"a": 40, "b": 30, "c": 25}, {"a": 38, "b": 30, "c": 15}]
+    assert reporting.mask_steps(rows) == [{"a": "*", "b": "30", "c": "*"}, {"a": "38", "b": "30", "c": "15"}]
 
 
 def _dataset(root: Path) -> Path:
@@ -117,13 +123,10 @@ def acfg(cfg: Config, tmp_path: Path) -> Config:
     return dataclasses.replace(
         cfg,
         dataset=dataclasses.replace(cfg.dataset, metadata_csv=str(csv)),
-        cohort=dataclasses.replace(
-            cfg.cohort, pilot=dataclasses.replace(cfg.cohort.pilot, n_patients=2)
-        ),
     )
 
 
-def test_stage0_end_to_end_eligibility_split_flow_and_stage1(acfg: Config, caplog):
+def test_stage0_end_to_end_eligibility_flow_and_stage1(acfg: Config, caplog):
     summary = metadata.build_patient_tables(acfg)
     assert (
         summary["n_duplicate_copies_dropped"] == 1
@@ -143,15 +146,7 @@ def test_stage0_end_to_end_eligibility_split_flow_and_stage1(acfg: Config, caplo
     assert not pat.loc["X", "eligible"] and not pat.loc["Y", "eligible"]
 
     stage0.run(acfg)
-    sp = pd.read_parquet(Paths.from_config(acfg).split_table).set_index("patient_id")["subset"]
-    assert (
-        sp[["X", "Y"]].eq("ineligible").all()
-        and sp.drop(["X", "Y"]).isin(["discovery", "confirmation"]).all()
-    )
-    assert split.load_patient_ids(acfg, "all") == ["E1", "E2", "E3", "E4", "E5", "E6"]
-    assert set(split.load_patient_ids(acfg, "pilot")) <= set(
-        split.load_patient_ids(acfg, "discovery")
-    )
+    assert metadata.eligible_ids(acfg) == ["E1", "E2", "E3", "E4", "E5", "E6"]
 
     counts = reporting.flow_counts(acfg).set_index(["unit", "step"])
     pat_rows = counts.loc["patients"]
@@ -180,13 +175,3 @@ def test_stage0_end_to_end_eligibility_split_flow_and_stage1(acfg: Config, caplo
     assert "outside_analysis_days" in caplog.text
 
 
-def test_split_made_before_the_day_rule_is_refused(acfg: Config):
-    stage0.run(acfg)
-    paths = Paths.from_config(acfg)
-    old = pd.read_parquet(paths.split_table)
-    old.loc[old["subset"] == "ineligible", "subset"] = (
-        "discovery"  # as a pre-rule split would have it
-    )
-    old.to_parquet(paths.split_table, index=False)
-    with pytest.raises(RuntimeError, match="Eligibility changed"):
-        stage0.run(acfg)

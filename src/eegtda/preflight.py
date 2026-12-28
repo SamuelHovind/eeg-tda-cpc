@@ -1,8 +1,8 @@
-"""Preflight check before the first real-data run (2026-12-21). Read-only; prints counts only.
+"""Preflight check before the first real-data run. Read-only; prints counts only.
 
   python -m eegtda.preflight --config CFG
 
-Checks: Python and package versions, that the settings are those of the study, free disk at the results folder, metadata.csv readable with
+Checks: Python and package versions, free disk, metadata.csv readable with
 the configured columns, how many listed EDF and JSON files exist, and from the JSON sidecars how
 many recordings have all 19 channels, their sampling rates and units. Exit code 1 if something
 blocks Stage 0.
@@ -33,8 +33,8 @@ def _mask(n: int) -> str:
 def main(argv: list[str] | None = None, cfg: Config | None = None) -> int:
     if cfg is None:
         ap = argparse.ArgumentParser(prog="python -m eegtda.preflight")
-        ap.add_argument("--config", default="configs/default.yaml")
-        cfg = Config.load(ap.parse_args(argv).config, allow_proposed=True)
+        ap.add_argument("--config", default="configs/viking.yaml")
+        cfg = Config.load(ap.parse_args(argv).config)
     ok = True
     import numpy
     import scipy
@@ -47,15 +47,12 @@ def main(argv: list[str] | None = None, cfg: Config | None = None) -> int:
     except ImportError as e:
         print(f"BLOCKING: package {e.name} is missing")
         return 1
-    if cfg.topology.legacy_candidates or cfg.connectivity.n_surrogates:
-        print("BLOCKING: use configs/viking.yaml (legacy_candidates must be false and n_surrogates 0)")
-        return 1
     print(f"python {platform.python_version()}, numpy {numpy.__version__}, scipy {scipy.__version__}")
     from eegtda.paths import Paths
 
-    res = Paths.from_config(cfg).results
-    res.mkdir(parents=True, exist_ok=True)
-    print(f"free disk at results: {shutil.disk_usage(res).free / 1e9:.1f} GB")
+    big = Paths.from_config(cfg).interim  # the cleaned signals take almost all the space
+    big.mkdir(parents=True, exist_ok=True)
+    print(f"free disk for the cleaned signals: {shutil.disk_usage(big).free / 1e9:.1f} GB")
     try:
         md = read_metadata(cfg)
     except Exception as e:  # noqa: BLE001
@@ -93,7 +90,7 @@ def main(argv: list[str] | None = None, cfg: Config | None = None) -> int:
             issues[f["layout_issue"]] += 1
     print(f"sidecars with all 19 EEG channels: {_mask(complete)}; unreadable: {_mask(bad)}")
     need_gb = need_h * 3600 * 19 * cfg.preprocessing.target_sfreq_hz * 4 / 1e9 + 10
-    free = shutil.disk_usage(res).free / 1e9
+    free = shutil.disk_usage(big).free / 1e9
     print(f"of these on day {min(cfg.cohort.analysis_days)}-{max(cfg.cohort.analysis_days)}: {_mask(chosen)}, "
           f"{need_h:.0f} hours; disk needed: about {need_gb:.0f} GB")  # fmt: skip
     if need_gb > free:

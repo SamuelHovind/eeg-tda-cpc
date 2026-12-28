@@ -1,4 +1,4 @@
-"""What data the study used, what it left out, and why (2026-12-23). Outcome-blind, counts only.
+"""What data the study used, what it left out, and why. Outcome-blind, counts only.
 
 Every file and every patient in metadata.csv ends in exactly one line, so the lines of a block add up
 to its total. Cells of 1-4 show "<5", and a second cell shows "*" when one hidden cell could be
@@ -14,10 +14,12 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from eegtda.cohort.metadata import index_recordings, load_patients
+from eegtda.cohort.metadata import eligible_ids, index_recordings, load_patients
 from eegtda.cohort.reporting import MIN_CELL, mask_row
 from eegtda.config import Config
 from eegtda.paths import Paths
+
+LOUD = 5  # an electrode this many times stronger than the median electrode is counted
 
 REASONS = {  # Stage 1 codes (preprocessing/harmonize.py) in plain words
     "unreadable_edf": "EDF could not be read",
@@ -87,15 +89,15 @@ def processing(cfg: Config, suppression_max: float) -> dict[str, Any]:
     """After Stage 4: what happened to the selected files, minutes and patients."""
     from eegtda.milestone1 import load
 
-    paths, band = Paths.from_config(cfg), str(cfg.decisions.get("band"))
-    need = int(cfg.decisions.get("analysis_minutes"))
+    paths = Paths.from_config(cfg)
+    need = int(cfg.analysis_minutes)
     rec = index_recordings(cfg)
-    rec = rec[rec["analysed"].astype(bool)]
-    ids = load_patients(cfg).query("eligible")["patient_id"].tolist()
+    ids = eligible_ids(cfg)
+    rec = rec[rec["analysed"].astype(bool) & rec["patient_id"].isin(ids)]
     done = {p["id"]: p for p in load(cfg, ids)}
     files, patients, why, minutes, cut = Counter(), Counter(), Counter(), Counter(), 0
     used_days: Counter = Counter()
-    several = no_signal = 0
+    several = no_signal = loud = 0
     for pid, grp in rec.groupby("patient_id"):
         state = {}
         for rid in grp["recording_id"].astype(str):
@@ -115,8 +117,7 @@ def processing(cfg: Config, suppression_max: float) -> dict[str, Any]:
         t = pd.DataFrame()
         if w.exists():
             t = pd.read_parquet(w)
-            t = t[t["scale"] == "primary"]
-            good = t[f"usable_{band}"].astype(bool)
+            good = t["usable"].astype(bool)
             n_usable = int(good.sum())
             minutes["checked"] += len(t)
             minutes["usable"] += n_usable
@@ -133,6 +134,7 @@ def processing(cfg: Config, suppression_max: float) -> dict[str, Any]:
                 used_days[" and ".join(f"day {int(d)}" for d in sorted(u["days_from_arrest"].unique()))] += 1
                 several += len(chosen) > 1
             patients[f"suppressed at least {suppression_max:.0%} of the time" if quiet else "ANALYSED"] += 1
+            loud += (not quiet) and float(p.get("pn_loudest", 0)) > LOUD
             no_signal += (not quiet) and not np.isfinite(float(p["e1_total"]))
         elif "ok" not in state.values():
             patients["no file could be cleaned"] += 1
@@ -145,7 +147,7 @@ def processing(cfg: Config, suppression_max: float) -> dict[str, Any]:
                   else "usable, but another file of the patient was enough" if p is not None
                   else "usable, but the patient has too few minutes in all"] += 1  # fmt: skip
     names = {"flatline": "flat signal", "extreme_amplitude": "very high amplitude", "high_frequency": "muscle",
-             "line_noise": "mains noise", "electrode_pop": "electrode pop", "ecg": "heartbeat"}  # fmt: skip
+             "line_noise": "mains noise"}  # fmt: skip
     m = {"checked": minutes["checked"], "usable": minutes["usable"], "used in the analysis": minutes["used"]}
     return {
         "minutes per patient": f"{need} min",
@@ -157,6 +159,7 @@ def processing(cfg: Config, suppression_max: float) -> dict[str, Any]:
         "analysed patients by day of the minutes used": _block(patients["ANALYSED"], dict(used_days)),
         "notes": {"analysed patients whose minutes come from several files": _n(several),
                   "analysed patients without the signal measure (too few clean 5 s pieces)": _n(no_signal),
+                  f"analysed patients with one electrode over {LOUD} times as strong as the typical one (loose contact?)": _n(loud),
                   "cleaned files that end before their header says (the rest is used)": _n(cut)},
     }  # fmt: skip
 

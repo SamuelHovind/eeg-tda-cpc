@@ -179,16 +179,24 @@ def test_flat_bins_use_raw_sample_values():
     assert flat_bins(np.full(300, 1.0), 1000).tolist() == [True]  # partial last bin
 
 
-def test_mains_ratio_series_sees_the_line():
-    from eegtda.preprocessing.harmonize import mains_ratio_series
+def test_mains_noise_is_measured_as_a_share_and_in_microvolts():
+    from eegtda.preprocessing.harmonize import mains_series
 
     t = np.arange(128 * 20) / 128
-    rng = np.random.default_rng(0)
-    clean = rng.normal(0, 10, t.size)
-    noisy = clean + 40 * np.sin(2 * np.pi * 50 * t)
-    r0, r1 = mains_ratio_series(clean, 128.0, [50.0, 60.0]), mains_ratio_series(noisy, 128.0, [50.0, 60.0])
-    assert r0.shape == (4,) and (r0 < 0.15).all() and (r1 > 0.6).all()
-    assert mains_ratio_series(clean[:100], 128.0, [50.0]).size == 0
+    quiet = np.random.default_rng(0).normal(size=t.size) * 2
+    share, uv = mains_series(quiet + 3 * np.sin(2 * np.pi * 50 * t), 128, [50.0])
+    assert share.shape == uv.shape == (4,) and (share > 0.3).all()
+    assert np.allclose(uv, 3 / np.sqrt(2), rtol=0.1)  # under mains_min_uv: left to the notch
+
+
+def test_a_lost_drive_is_an_error_and_not_a_bad_file(cfg: Config, tmp_path):
+    from eegtda.preprocessing.harmonize import HarmonizeError, harmonize_recording
+
+    with pytest.raises(OSError):
+        harmonize_recording(cfg, tmp_path / "gone.edf", tmp_path / "a.npy", tmp_path / "a.json")
+    (tmp_path / "bad.edf").write_bytes(b"0" * 500)
+    with pytest.raises(HarmonizeError):
+        harmonize_recording(cfg, tmp_path / "bad.edf", tmp_path / "a.npy", tmp_path / "a.json")
 
 
 def test_qc_and_time_of_day_are_written(cfg: Config, tmp_path):

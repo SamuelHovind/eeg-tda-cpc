@@ -1,4 +1,4 @@
-"""Weighted graph measures of one window's 19-electrode dwPLI^2 graph (Stage 6 comparators). Numpy only.
+"""Weighted graph measures of one window's 19-electrode dwPLI^2 graph .
 
 Conventions are the standard ones of the Brain Connectivity Toolbox (Rubinov & Sporns 2010), as
 used in post-arrest connectivity studies (Kustermann et al. 2020; Carrasco-Gomez et al. 2021):
@@ -9,31 +9,27 @@ used in post-arrest connectivity studies (Kustermann et al. 2020; Carrasco-Gomez
   window's largest weight,
       C_i = sum_{j,h} (w_ij w_ih w_jh)^(1/3) / (k_i (k_i - 1)),   k_i = number of edges of i,
   C_i = 0 if k_i < 2; the window value is the mean over nodes. Invariant to scaling all weights.
-* characteristic path length: shortest paths with edge length 1 / w_ij (strong coupling = short),
-  then the mean over all pairs with a finite path (BCT charpath, infinite distances excluded).
-  Length 1 - w was rejected: at realistic dwPLI^2 every shortest path is then the direct edge and
-  the path length equals 1 - mean(w) exactly (checked on synthetic matrices, r = -1.00).
 * global efficiency (Latora & Marchiori 2001, BCT efficiency_wei): mean over ordered pairs i != j
-  of 1 / shortest path length, with the same edge length 1 / w; a pair without a path adds 0. It is
-  the harmonic counterpart of the path length and stays finite when an electrode is isolated.
-  Weights are used as they are (already in [0, 1]), not normalized.
+  of 1 / shortest path length, with the same edge length 1 / w; a pair without a path adds 0.
 """
 
 from __future__ import annotations
 
 import numpy as np
 
-from eegtda.connectivity.vectorize import edges_to_matrix
+from eegtda.topology.graph_topology import EDGES, N_EDGES, N, edge_ranks
 
 
-def weights(z: np.ndarray, n_channels: int = 19) -> np.ndarray:
+def weights(z: np.ndarray, n_channels: int = N) -> np.ndarray:
     """(C, C) weight matrix from an edge vector: clipped to [0, 1], diagonal 0."""
     z = np.asarray(z, dtype=float)
     if not np.isfinite(z).all():
         raise ValueError(
             "edge vector must be finite (an unusable window cannot have graph measures)"
         )
-    return np.clip(edges_to_matrix(z, n_channels), 0.0, 1.0)
+    w = np.zeros((n_channels, n_channels))
+    w[np.triu_indices(n_channels, 1)] = np.clip(z, 0.0, 1.0)
+    return w + w.T
 
 
 def clustering_coefficient(w: np.ndarray) -> float:
@@ -65,28 +61,9 @@ def _off_diagonal(d: np.ndarray) -> np.ndarray:
     return d[~np.eye(d.shape[0], dtype=bool)]
 
 
-def characteristic_path_length(w: np.ndarray, d: np.ndarray | None = None) -> float:
-    """Mean finite shortest path length over ordered pairs i != j; NaN if no pair is connected."""
-    off = _off_diagonal(shortest_paths(w) if d is None else d)
-    finite = off[np.isfinite(off)]
-    return float(finite.mean()) if finite.size else float("nan")
-
-
-def log_path_length(w: np.ndarray, d: np.ndarray | None = None) -> float:
-    """Natural log of the characteristic path length; NaN if no pair is connected.
-
-    The log is what the comparators use. Path length scales as 1/c when every weight is multiplied
-    by c, so on the log scale the overall coupling level is an additive offset: the across-window
-    SD of the log (Stage 5) does not grow just because coupling is weak, and the right tail from
-    near-zero weights (1/w is large) is compressed.
-    """
-    pl = characteristic_path_length(w, d)
-    return float(np.log(pl)) if np.isfinite(pl) and pl > 0 else float("nan")
-
-
-def global_efficiency(w: np.ndarray, d: np.ndarray | None = None) -> float:
+def global_efficiency(w: np.ndarray) -> float:
     """Mean over ordered pairs i != j of 1 / shortest path length (0 where there is no path)."""
-    off = _off_diagonal(shortest_paths(w) if d is None else d)
+    off = _off_diagonal(shortest_paths(w))
     return float(np.mean(np.where(np.isfinite(off), 1.0 / off, 0.0)))
 
 
@@ -97,14 +74,10 @@ def fiedler_value(w: np.ndarray) -> float:
     return float(np.linalg.eigvalsh(np.eye(len(s)) - d[:, None] * w * d[None])[1])
 
 
-def weight_statistics(z: np.ndarray) -> list[float]:
-    """Weight CV and skewness, electrode-strength CV, skewness and minimum (relative to the mean),
-    share of edges at or below zero. z: edge vector (debiased, so it can be negative)."""
+def weight_spread(z: np.ndarray) -> list[float]:
+    """Coefficient of variation of the links and of the electrode strengths of an edge vector."""
     def cv(v): return float(v.std() / v.mean()) if v.mean() > 0 else 0.0  # noqa: E704
-    def skew(v): return float(((v - v.mean()) ** 3).mean() / v.std() ** 3) if v.std() > 0 else 0.0  # noqa: E704
-    c, s = np.clip(np.asarray(z, dtype=float), 0, None), weights(z).sum(axis=1)
-    low = float(s.min() / s.mean()) if s.mean() > 0 else 0.0
-    return [cv(c), skew(c), cv(s), skew(s), low, float(np.mean(np.asarray(z) <= 0))]
+    return [cv(np.clip(np.asarray(z, dtype=float), 0, None)), cv(weights(z).sum(axis=1))]
 
 
 def modularity(w: np.ndarray) -> float:
@@ -134,12 +107,38 @@ def modularity(w: np.ndarray) -> float:
     return best
 
 
-def window_graph_measures(z: np.ndarray, n_channels: int = 19) -> dict[str, float]:
-    w = weights(z, n_channels)
-    d = shortest_paths(w)
-    return {
-        "clustering": clustering_coefficient(w),
-        "path_length": characteristic_path_length(w, d),
-        "log_path_length": log_path_length(w, d),
-        "efficiency": global_efficiency(w, d),
-    }
+DENSITIES = np.linspace(0.05, 0.40, 8)
+
+
+def clique_features(ranked: np.ndarray) -> np.ndarray:
+    """Triangle and 4-clique counts at DENSITIES, and the Betti-0 area, of one ranked vector."""
+    order = np.argsort(edge_ranks(ranked))
+    tri, k4 = [], []
+    for d in DENSITIES:
+        e = order[: int(round(d * N_EDGES))]
+        a = np.zeros((N, N), dtype=bool)
+        a[EDGES[e, 0], EDGES[e, 1]] = True
+        a |= a.T
+        ai = a.astype(np.int64)
+        tri.append(np.trace(ai @ ai @ ai) / 6.0)
+        n4 = 0.0
+        for i, j in EDGES[e]:
+            c = np.flatnonzero(a[i] & a[j])
+            if c.size > 1:
+                n4 += a[np.ix_(c, c)].sum() / 2.0
+        k4.append(n4 / 6.0)
+    parent = list(range(N))  # Kruskal: Betti-0 area = sum of the spanning tree's filtration values
+
+    def find(x: int) -> int:
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    b0 = 0.0
+    for r, k in enumerate(order, start=1):
+        ri, rj = find(int(EDGES[k, 0])), find(int(EDGES[k, 1]))
+        if ri != rj:
+            parent[ri] = rj
+            b0 += r / N_EDGES
+    return np.array([*tri, *k4, b0])

@@ -12,14 +12,16 @@ data/raw/*
 data/interim/*
 data/processed/*
 results/*
+# folders of a test run (--limit)
+data/interim_test/
+data/processed_test/
+results_test/
+*.log
 !data/*/.gitkeep
 !results/.gitkeep
 
 # Local configs may contain dataset paths
 configs/local*.yaml
-
-# Keep the audit trail of locked decisions in git
-!configs/decisions.locked.yaml
 
 # Notebooks
 .ipynb_checkpoints/

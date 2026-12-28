@@ -1,6 +1,6 @@
 """Shared steps of the delay embedding, and the loops of all 19 electrodes in ONE cloud (`dl_`).
 
-The judged signal measures use one electrode at a time (one_electrode.py, since 2026-12-24). The
+The judged signal measures use one electrode at a time (one_electrode.py). The
 version here was judged before and is reported only (`all19_` in the reports): one dot is a moment of
 all 19 electrodes, their values now and at six later delays, 133 numbers.
 
@@ -11,12 +11,12 @@ distance. Mean over the 5 s segments of
   total      total persistence, the sum of the bars = the area under the Betti-1 curve
   entropy    persistent entropy of the bar lengths (Atienza et al. 2020)
   landscape  area of the persistence landscape = sum of (bar length)^2 / 4
-  level10    loops at ONE radius, the 10th percentile of the distances (the only readout until
-             2026-12-23; the level was arbitrary)
+  level10    loops at ONE radius, the 10th percentile of the distances (an arbitrary level; for
+             comparison only)
   betti0     mean length of the H0 bars: how far apart the points lie, not a loop measure
   curve      the Betti-1 curve (loops at each radius in CURVE)
 A steady rhythm gives one long bar, noise many short ones: MORE loops means LESS regular.
-Sensitivity to the settings (2026-12-24, simulated patients: all points or 150, 5 or 9 delays, longer or
+Sensitivity to the settings (simulated patients: all points or 150, 5 or 9 delays, longer or
 shorter delays, 10 s segments): total and entropy rank the patients almost the same way (0.90-1.00);
 `longest` does not (0.65 between 5 s and 10 s segments at the same point density).
 
@@ -38,7 +38,6 @@ import numpy as np
 SUMMARIES = ("longest", "total", "entropy", "landscape", "level10")
 CURVE = np.round(np.arange(0.10, 1.301, 0.05), 2)  # radius / median distance
 IAAFT_ITERATIONS = 15
-VERSION = 4  # of the calculation; stage 4 keeps an earlier result only with the same version and settings
 
 
 def clean_segments(x: np.ndarray, clean: np.ndarray, starts: np.ndarray, sub_len: int,

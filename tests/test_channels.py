@@ -48,3 +48,8 @@ def test_units():
     assert unit_scale_to_uv("mV") == 1000.0
     assert unit_scale_to_uv("V") == 1e6
     assert math.isnan(unit_scale_to_uv("furlongs"))
+
+
+def test_a_label_that_occurs_twice_is_refused():
+    with pytest.raises(ValueError):
+        map_channel_names(["Fp1", "Fp1", "Fp2"], {})

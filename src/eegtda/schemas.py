@@ -29,21 +29,11 @@ NEIGHBOURS_1020: dict[str, tuple[str, ...]] = {
 }  # fmt: skip
 N_EDGES: int = N_CHANNELS * (N_CHANNELS - 1) // 2  # 171
 
-BACKGROUND_CLASSES: tuple[str, ...] = (
-    "continuous",
-    "discontinuous",
-    "burst_suppression",
-    "suppressed",
-)
-
 ARTIFACT_FLAGS: tuple[str, ...] = (
     "flatline",
     "extreme_amplitude",
     "high_frequency",  # EMG
     "line_noise",
-    "electrode_pop",
-    "ecg",
-    "bad_channel",  # window is dropped, never interpolated (interpolation fakes connectivity)
 )
 
 CPC_CATEGORIES: tuple[int, ...] = (1, 2, 3, 4, 5)
@@ -56,21 +46,12 @@ PATIENT_COLUMNS: tuple[str, ...] = (
     "n_recordings",  # number of EDF files
     "n_analysed_recordings",  # recordings with `analysed` True (analysis days, 19 channels, not a copy)
     "analysed_h",  # EDF hours of those recordings
-    "eligible",  # at least one analysed recording; ineligible patients get subset "ineligible"
+    "eligible",  # at least one analysed recording
     "first_day_from_arrest",
     "last_day_from_arrest",
     "total_edf_h",
     "total_recording_h",
 )
-# Planned covariates that metadata.csv does NOT contain (add columns here if they exist elsewhere):
-OPTIONAL_PATIENT_COLUMNS: tuple[str, ...] = (
-    "site",
-    "age",
-    "shockable_rhythm",
-    "ttm",  # targeted temperature management
-    "sedation_timeline",
-)
-
 # --- Outcome-linked table (only readable outside outcome-blind stages) -------------------------
 OUTCOME_COLUMNS: tuple[str, ...] = (
     "patient_id",
@@ -106,71 +87,24 @@ RECORDING_COLUMNS: tuple[str, ...] = (
     "analysed",  # in_analysis_days and eeg_complete and not a duplicate: the only rows Stages 1-3 use
 )
 
-# --- Window table (one row per window; written by Stage 2, extended by Stage 3) ----------------
-WINDOW_COLUMNS: tuple[str, ...] = (  # pipeline v2; band-specific columns: window_columns()
+# --- Window table (one row per minute; Stage 2) --------------------------------------------------
+WINDOW_COLUMNS: tuple[str, ...] = (
     "patient_id",
-    "window_id",  # running number over the patient's windows in (scale, file_order, start_s) order
-    "recording_id",  # file boundaries stay visible: windows never span two files
+    "window_id",  # running number over the patient's windows in (file_order, start_s) order
+    "recording_id",  # windows never span two files
     "file_order",
-    "scale",  # "primary" (window_length_s) or "variability" (variability_window_s)
-    "window_idx",  # position inside the recording at this scale, 0-based
-    "start_sample",  # exact first sample at the harmonized rate (start_s * sfreq)
+    "window_idx",  # position inside the recording, 0-based
+    "start_sample",
     "n_samples",
     "start_s",  # seconds from the start of the recording
     "stop_s",
     "days_from_arrest",
-    "clock_hour",  # hour of day (0-24) from the EDF header start time; NaN if unavailable
-    "t_since_rosc_h",  # NaN: only the calendar day since arrest is known (docs/dataset.md)
-    "clock_bin",  # <NA> for the same reason
-    "artifact_flags",  # ";"-joined schemas.ARTIFACT_FLAGS raised by any sub-epoch, "" if none
-    "is_valid",  # usable in the primary band (decision `band`)
-    "background_class",  # one of BACKGROUND_CLASSES (absolute uV rules, whole window)
-    "suppression_fraction",  # share of the window in suppression (<threshold, >= min duration)
-    "n_bursts",
-    # the three columns above follow decision `background_channel_rule`; every rule is also kept so
-    # the pilot can choose without rerunning Stage 2 (windows/background.py CHANNEL_RULES)
-    "background_channel_rule",
-    "background_class_all",
-    "background_class_75pct",
-    "background_class_median",
-    "suppression_fraction_all",
-    "suppression_fraction_75pct",
-    "suppression_fraction_median",
+    "artifact_flags",  # ";"-joined ARTIFACT_FLAGS raised by any sub-epoch, "" if none
+    "n_subepochs",
+    "k",  # clean sub-epochs required, and used by Stage 3
+    "n_clean",
+    "clean_mask",  # "1"/"0" per sub-epoch in order
+    "usable",  # n_clean >= k
+    "suppression_fraction",  # share of the window in suppression
     "amplitude_rms_uv",  # median over channels of the window RMS (re-referenced, filtered)
-    "sedation_status",  # "unknown": not in metadata.csv
 )
-
-BAND_WINDOW_COLUMNS: tuple[str, ...] = (  # one set per band in connectivity.bands_hz
-    "n_subepochs_{band}",  # sub-epochs that fit in the window (n_max)
-    "k_{band}",  # clean sub-epochs required, and used by Stage 3
-    "n_clean_{band}",
-    "clean_mask_{band}",  # "1"/"0" per sub-epoch in order
-    "usable_{band}",  # n_clean >= k
-)
-
-
-def window_columns(bands: list[str] | tuple[str, ...]) -> tuple[str, ...]:
-    """WINDOW_COLUMNS followed by the band-specific columns, bands in the given order."""
-    return WINDOW_COLUMNS + tuple(c.format(band=b) for b in bands for c in BAND_WINDOW_COLUMNS)
-
-
-# Appended at Stage 3 (suppression_fraction is already a Stage 2 column); per band:
-WINDOW_BENCHMARK_COLUMNS: tuple[str, ...] = (
-    "amplitude_uv",  # median over channels of the SD over the used sub-epochs (primary band)
-    "frac_edges_above_null",  # share of edges above the pooled surrogate 95th percentile (primary band)
-    "null_gap_ok",  # every channel pair >= 2 sub-epochs apart in every surrogate
-    "spectral_entropy",  # normalized Shannon entropy of the 1-45 Hz spectrum (primary band sub-epochs)
-    "power_rel_beta",  # 13-30 Hz power relative to 1-45 Hz (primary band sub-epochs): sedation proxy
-)
-BAND_BENCHMARK_COLUMNS: tuple[str, ...] = (
-    "n_used_{band}",  # sub-epochs that entered the estimate (decision subepoch_count_rule)
-    "mean_dwpli_{band}",
-    "band_power_abs_{band}",  # uV^2, mean over channels
-    "band_power_rel_{band}",  # relative to 1-45 Hz
-)
-
-
-def window_benchmark_columns(bands: list[str] | tuple[str, ...]) -> tuple[str, ...]:
-    return WINDOW_BENCHMARK_COLUMNS + tuple(
-        c.format(band=b) for b in bands for c in BAND_BENCHMARK_COLUMNS
-    )

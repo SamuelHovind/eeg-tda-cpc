@@ -1,3 +1,0 @@
-# Audit trail of locked decisions. Written by `eegtda decisions lock`; commit this file.
-# Format:  <name>: {value: ..., locked_at: <ISO timestamp>, rationale: "..."}
-{}

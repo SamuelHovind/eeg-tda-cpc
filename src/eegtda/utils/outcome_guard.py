@@ -1,8 +1,8 @@
 """Structural outcome-blindness.
 
 Stages flagged `outcome_blind` run inside `with outcome_blind():`. Any attempt to read the
-outcome-linked table inside that context raises OutcomeAccessError. This makes the pilot
-(Stages 7-7, 8) and all feature extraction (Stages 1-6) incapable of peeking at CPC.
+outcome-linked table inside that context raises OutcomeAccessError. This makes everything
+before the CPC test incapable of reading CPC.
 """
 
 from __future__ import annotations

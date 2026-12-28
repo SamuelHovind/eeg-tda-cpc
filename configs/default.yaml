@@ -1,26 +1,16 @@
-# Default configuration.
-#
-# Everything that is a *pre-specified design decision fixed by the pilot* lives in
-# decisions.yaml (and is frozen in decisions.locked.yaml), NOT here.
-# Values below marked "proposed" are working defaults that were not fixed in the plan;
-# calibrate them outcome-blind in the pilot (Stages 7-7/8).
+# Every setting of the analysis. The reasons are in docs/. Fixed before CPC is used; do not tune.
 
-project:
-  name: eeg-tda-cpc
-  seed: 20261122
+project: {name: eeg-tda-cpc, seed: 20261122}
 
 paths:
-  raw_dir: data/raw
   interim_dir: data/interim
   processed_dir: data/processed
   results_dir: results
 
 dataset:
-  # Path to metadata.csv. Keep it OUTSIDE the repo (patient data never enters git).
-  # edf_file / json_file entries are resolved relative to its parent folder, with a recursive
-  # file-name search as fallback.
-  metadata_csv: null
-  columns:                   # canonical name -> column header in metadata.csv
+  metadata_csv: null         # set in viking.yaml
+  data_dir: null
+  columns:                   # name in the program -> column in metadata.csv
     edf_file: edf_file
     json_file: json_file
     recording_key: recording_key
@@ -29,157 +19,59 @@ dataset:
     sex: sex
     cpc: cpc_discharge
     days_from_arrest: days_from_arrest
-    edf_duration_s: adf_duration_seconds        # spelled "adf_" in the file; fix here if it is a typo
+    edf_duration_s: adf_duration_seconds        # not in the file; the JSON files give the duration
     recording_duration_s: recording_duration_seconds
-  channel_aliases: {T3: T7, T4: T8, T5: P7, T6: P8}   # old -> modern 10-20 names
+  channel_aliases: {T3: T7, T4: T8, T5: P7, T6: P8}   # old -> new electrode names
   non_eeg_labels: [ekg, emg1, emg2, emg3, a1, a2, mk]
 
 cohort:
-  analysis_days: [1, 2]      # days_from_arrest analysed (day 0 = arrest date; days 1-2 hold the
-                             # 24-48 h epoch; decided 2026-11-24, docs/dataset.md). Stage 0 marks
-                             # the rest, Stage 1 skips them, the flow table counts them by CPC.
-  split:
-    strategy: stratified_random   # by_site is NOT possible: metadata.csv has no site column
-    discovery_fraction: 0.5       # stratified by CPC
-  pilot:
-    n_patients: 150          # plan: ~100-200, outcome-blind, spanning sites/backgrounds
+  analysis_days: [1, 2]      # days after the arrest
+  max_problem_share: 0.05    # stop if more than this share of rows or files is unusable
 
 preprocessing:
-  target_sfreq_hz: 128       # proposed
+  target_sfreq_hz: 128
   bandpass_hz: [0.5, 45.0]
-  mains_hz: 50.0             # used by the Stage 2 mains-power artifact flag; no site column to set it per site
-  notch_hz: [50.0]           # Oslo mains (60 Hz dropped 2026-12-21: outside the band, near Nyquist)
-  # The reference scheme (average | laplacian) is a locked decision applied when windows are loaded
-  # (Stages 2-3), NOT in Stage 1: Stage 1 stores the recording-reference signal so the pilot can
-  # still choose the scheme without re-reading and re-resampling every EDF.
+  notch_hz: [50.0]
+  reference: average
 
 windows:
-  # window lengths (window_length_s, variability_window_s), sub-epoch design and the clean-sub-epoch
-  # fraction are locked decisions; the artifact rules below are applied to every sub-epoch
-  artifact:                  # all proposed; calibrate outcome-blind in the pilot
-    flatline_max_uv: 0.1       # std over a whole window below this = dead channel. NOT 1 uV: deeply
-                               # suppressed EEG has a std of about 0.5-3 uV and must stay valid
+  length_s: 60
+  sub_epoch_s: 2.0           # pieces for the coupling, Hann taper
+  overlap: 0.5
+  min_clean_fraction: 0.85   # a minute is usable with at least this share of clean pieces
+  artifact:                  # a piece that breaks one of these is left out
+    flatline_max_uv: 0.1         # SD below this = dead channel (suppressed EEG has about 0.5-3)
     extreme_amplitude_uv: 500.0
-    high_freq_power_ratio: 0.5
+    high_freq_power_ratio: 0.5   # power 30-45 Hz / 1-45 Hz (muscle)
     mains_power_ratio: 0.3
-  background:                # ACNS-style absolute uV rules (do NOT make patient-relative)
+    mains_min_uv: 5.0            # weaker mains noise is left to the filter
+  background:                # suppression, in microvolts between neighbouring electrodes (ACNS)
     suppression_threshold_uv: 10.0
     suppression_min_duration_s: 0.5
-    local_window_s: 0.25               # peak-to-peak amplitude is measured over this span
-    burst_min_duration_s: 0.1
-    discontinuous_fraction_min: 0.1    # share of the window in suppression: <0.1 continuous
-    burst_suppression_fraction_min: 0.5
-    burst_min_count: 2
-    suppressed_fraction_min: 0.9
+    local_window_s: 0.25
+    channel_percentile: 75
 
-connectivity:
-  estimator: dwpli           # debiased wPLI (squared estimate; can be slightly negative)
-  taper: hann                # hann | boxcar. Sub-epoch length/overlap: decision `sub_epoch_design`
-  bands_hz:
-    theta_alpha: [4.0, 13.0]
-    delta: [1.0, 4.0]
-  # which band is primary is a locked decision (plan default: theta_alpha)
-  n_surrogates: 40           # within-window surrogates (primary band, 60 s windows); 0 = off
-                             # (40: the shared-sign topology null needs more than the edge QC)
-  surrogate_block_s: 12.0    # sign-flip block length in s (12 sub-epochs at 2 s / 50 %);
-                             # rhythmic EEG needs more than the overlap span (2026-12-14 note)
-  surrogate_method: signflip # signflip: random sign of each pair's imaginary cross-spectrum per
-                             # sub-epoch (exact given the data's magnitudes). shift: the first
-                             # construction; a shared rhythm that keeps its phase (stable
-                             # oscillation, ECG, periodic discharges) leaks coupling into it.
-                             # Simulation and npz evidence: connectivity/surrogate_null.py
-  # Milestone 1 (2026-12-21): one pooled dwPLI^2 per patient over the analysis_minutes windows,
-  # with a balanced shared-sign block surrogate null (connectivity/pooled.py)
-  pooled: true
-  pooled_block: 8            # sub-epochs per sign-flip block (scripts/m1_calibration_sim.py)
-  pooled_n_surrogates: 100
-  pooled_subbands: {theta: [4.0, 8.0], alpha: [8.0, 13.0]}   # [lo, hi) Hz, descriptive check
+connectivity:                # debiased wPLI squared, pooled over the chosen minutes
+  band_hz: [4.0, 13.0]
+  delta_hz: [1.0, 3.75]      # reported loops; its mean coupling is an ordinary measure
+  delta_piece_s: 4.0
+  subbands_hz: {theta: [4.0, 8.0], alpha: [8.0, 13.0]}   # reported
+  block: 8                   # pieces per sign-flip block
+  n_surrogates: 100
 
-topology:
-  maxdim: 1
-  coeff: 2
-  normalize: median_pairwise_distance   # v1 clouds only
-  rank_null_orders: 2000                # v2: random edge orders for the rank-filtration null
-  perm_null_orders: 100                 # shuffles per edge vector, residual_perm null (per window)
-  static_surrogate_draws: 200           # patient-mean surrogates for the static surrogate null
-  max_windows: 60                       # window-mean readouts use all usable windows up to this many
-                                        # (seeded random subset beyond it; null = no cap); the
-                                        # patient-mean readouts keep the fixed analysis_minutes subset
-  surrogate_null_vectors: 400           # pooled surrogate vectors for the window-mean surrogate null
-
-delay:                       # Milestone 1 part 2: loops of the signal over time. Do not tune.
-  # Judged: one electrode at a time, minus linear surrogates (topology/one_electrode.py, 2026-12-24).
-  # Reported: all 19 electrodes in one cloud (topology/delay.py). Full Vietoris-Rips filtration.
+delay:                       # loops of the signal over time
   segment_s: 5.0
-  dim: 7                     # coordinates per electrode; delay = first zero of the autocorrelation
-  one_electrode_points: 150    # per cloud, farthest-point sampling
-  one_electrode_segments: 20   # per half of the recording, evenly spread over the clean segments
-  one_electrode_surrogates: 2  # linear surrogates per segment
-  n_points: 300              # per cloud of all 19 electrodes
-  quantile: 0.10             # radius of the reported one-level count (level10); no judged measure uses it
-  min_segments: 12           # clean 5 s segments needed in each half (48 possible)
-
-pilot_tests:                 # Stage 7, outcome-blind (docs/pipeline.md "Stage 7")
-  # null calibration: each surrogate in turn is treated as data (it has the recording's noise but
-  # no coupling), so the share of windows / patient means with a bar above the null is the false
-  # positive rate. Fixed-null rankings are cheap (every surrogate); residual_perm builds a shuffle
-  # null per vector, so it gets fewer draws.
-  calibration_draws_per_window: 10
-  calibration_perm_draws_per_window: 2
-  calibration_static_draws: 10
-  calibration_static_perm_draws: 5
-  # planted-loop sensitivity: a chordless 4-electrode ring is added to real pilot windows, its four
-  # edges raised by k x the window's estimation-noise SD (from the split halves). Detection = a bar
-  # above the own null; compared with the same windows unplanted.
-  planted_strengths_sd: [1.0, 2.0, 4.0, 6.0]
-  planted_windows_per_patient: 2
-
-validation:
-  n_surrogates_per_segment: 20      # proposed
-  gaussian_null_draws: 50           # sensitivity analysis only
-  simulation:
-    n_patients: 200                 # proposed
-    state_switching: true
+  dim: 7                     # delay = first zero of the autocorrelation
+  one_electrode_points: 150
+  one_electrode_segments: 20
+  one_electrode_surrogates: 2
+  n_points: 300              # all 19 electrodes in one cloud (reported)
+  quantile: 0.10
+  min_segments: 12
 
 stats:
-  n_permutations: 10000
-  n_bootstrap: 2000
-  n_bootstrap_models: 500           # each refit of the ordered-logit pair takes seconds at n~2000; parallelised
   alpha: 0.05
-  multiplicity: holm
-  strata: [sex, layout_id]          # permutations never cross these; layout_id is the hardware proxy (also used for leave-one-layout-out CV)
-  min_stratum_size: 10              # smaller strata are pooled
-  min_group_n_contrast: 30          # v2: a binary sensitivity contrast (1-2 vs 3, 1-2 vs 4-5) runs only
-                                    # if both groups have at least this many patients; else "not run"
-  suppression_max: 0.5              # v2 analysis_population non_suppressed: bm_suppression below this
-  lr_method: asymptotic             # v2 incremental LR: asymptotic | permutation (Stage 8 decides)
-  n_permutations_lr: 1000
-  alternative_runs: {}              # v2: {name: path to processed/topology of a separate Stages 1-4 run},
-                                    # e.g. {"Laplacian reference": ".../processed_laplacian/topology"}
-  snr_adjusters: [nu_edge_reliability, bm_amplitude]  # v2: restricted cubic splines in the
-                                    # incremental model's M0 (signal quality; 2026-12-14 critique note)
-  spline_knots: 4
-  matching_draws: 10                # reliability-capped sensitivity: noise draws per capped patient (0 = off)
-  matching_perm_orders: 20          # residual_perm shuffles per window inside the matching
-  matching_null_vectors: 40         # surrogate vectors per draw for the matched surrogate null
-  classification:                   # held-out benchmark, run in Stage 9 only (needs outcomes)
-    models: [logistic, rbf_svm]
-    n_splits: 5
-    n_repeats: 3
-    inner_splits: 3
-    n_pca_grid: [5, 10, 20]
-    n_null: 100
-    specificity: 0.95               # descriptive readout only; this is not a prognostic claim
-
-mapper:                             # exploratory, outcome-blind
-  lens: pca
-  lens_n_components: 2
-  cover_n_cubes: [10, 15, 20]       # small sensitivity grid
-  cover_overlap: [0.3, 0.4, 0.5]
-  clusterer: dbscan
-  windows_per_patient: 100          # equal patient contribution; proposed
-  variants: [raw, within_patient_centred]
-  compare_with: kmeans
-
-interpretation:                     # no human EEG review: drivers are described quantitatively
-  windows_per_group: 20             # proposed
+  n_bootstrap: 2000
+  min_stratum_size: 10
+  n_splits: 5
+  n_repeats: 3

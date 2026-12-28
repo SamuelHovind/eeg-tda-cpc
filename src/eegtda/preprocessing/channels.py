@@ -45,6 +45,8 @@ def map_channel_names(raw_names: Iterable[str], aliases: Mapping[str, str]) -> d
         k = _key(raw)
         target = alias.get(k) or canonical.get(k)
         if target is not None and target in CHANNELS_1020:
+            if raw in mapping:
+                raise ValueError(f"label {raw!r} occurs twice")
             mapping[raw] = target
     seen: dict[str, str] = {}
     for raw, target in mapping.items():

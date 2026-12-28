@@ -1,0 +1,85 @@
+# 1. Overview and how to run
+
+## The project
+A proof of concept: topological data analysis (TDA) of EEG recorded after cardiac arrest (VIKING data).
+
+**Question:** do topological measures of the EEG give reliable information that ordinary EEG measures do not?
+
+It is answered in two parts, each with its own verdict:
+
+| Part | One dot is | A loop is |
+|---|---|---|
+| **Coupling** | one of the 19 electrodes | a ring of coupled electrodes without shortcuts across it |
+| **Signal** | one moment of one electrode | a pattern the signal keeps returning to |
+
+Measures that are repeatable are then tested once: do they add to the ordinary measures in explaining the outcome (CPC at discharge: 1-2 / 3 / 4-5)?
+
+"Not shown" is also a valid answer. It does not prove that nothing is there, because the number of patients limits what can be found.
+
+## The other documents
+| Document | Answers |
+|---|---|
+| 2. What the program does | What happens from EEG file to report? What do the names in the report mean? |
+| 3. Why it is built this way | Why these choices, and what was rejected? |
+| 4. Data and limitations | What are the data, and what can they not tell us? |
+| 5. Mathematics | Exact definitions |
+| 6. Ordinary measures and sources | What is topology compared with, and why? |
+
+## How to run (secure side, Linux, Python 3.9 or newer)
+All commands are given in the program folder.
+
+**1. Prepare.** Needs numpy, scipy, pandas, pyarrow, joblib, PyYAML, ripser and scikit-learn. matplotlib is only for the head map.
+```bash
+source ~/tda-env/bin/activate
+export PYTHONPATH=src OMP_NUM_THREADS=1
+python scripts/env_check.py        # last line starts with "OK for the pipeline"
+```
+**2. Point to the data.** Set `metadata_csv` in `configs/viking.yaml` to the full path of `manifest.csv`. EDF and JSON files are found automatically in or below its folder.
+
+**3. Check the data.** Only reads, prints counts.
+```bash
+python -m eegtda.preflight --config configs/viking.yaml   # ends with "preflight OK"
+```
+Expected: 2799 files, 1258 patients, about 551 selected. Clearly other numbers mean a wrong path or column.
+
+**4. Small test.** 20 patients, in folders of its own (`..._test`). It cannot run the CPC test. Delete the test folders afterwards.
+```bash
+python -m eegtda.study --config configs/viking.yaml --jobs 2 --limit 20
+```
+**5. Run the main part.** It never uses CPC to judge a measure.
+```bash
+nohup python -m eegtda.study --config configs/viking.yaml --jobs 2 > study.log 2>&1 &
+```
+The command prints only a job number; the text goes to `study.log`. A second start in the same output folder is refused. Start with 2 jobs, because Stage 1 needs up to about 2.2 GB per job for 24-hour files. From Stage 3 it can be stopped (`kill` and the job number) and started again with 4 jobs.
+
+**6. Follow it.** Shows progress, never results.
+```bash
+python -m eegtda.study --config configs/viking.yaml --status
+```
+**7. Run the CPC test, once,** when status shows "part 1 finished: True" and `results/export/study/summary.txt` has been read.
+```bash
+python -m eegtda.study --config configs/viking.yaml --cpc
+```
+After this, neither part can be run again in the same output folder.
+
+**8. Extra tables, if wanted.** Description only, no p-values, and they change nothing in the study.
+```bash
+python scripts/head_map.py --config configs/viking.yaml --jobs 4      # signal part per electrode and region
+python scripts/topology_steps.py --config configs/viking.yaml         # ordinary measures, building blocks and loops, step by step
+```
+
+## Good to know
+| Situation | What to do |
+|---|---|
+| It stopped | Give the same command again. Finished patients are kept |
+| "NOT FINISHED: ... stopped by a program error" | Give the same command again; those patients are tried once more. If it stays, see `results/failures/`. `--cpc --accept-failed` leaves them out |
+| New terminal | Repeat the `source` and `export` lines first |
+| Changed code or settings | The program refuses to continue in the old output folder. Use new, empty output folders (`paths` in `configs/viking.yaml`) |
+| Which data were used, and why not the rest | `results/export/study/data_use.txt` |
+| Write the export folder again | `--export` |
+| Time | Roughly 4-8 hours for about 551 patients (estimate from test data) |
+
+**Until the main part has finished,** do not change code or settings. **After the CPC test,** the method can no longer be changed without having seen results.
+
+## What may leave the secure side
+Only `results/export/`. Counts of 1-4 are shown as "<5" ("*" hides a number from which such a count could be worked out), and the program checks the text for IDs, file names and dates. Read it before exporting. Everything else in `data/` and `results/` contains patient IDs and stays inside.

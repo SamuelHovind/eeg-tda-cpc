@@ -1,23 +1,17 @@
-"""Does topology as a whole help to classify outcome beyond ordinary measures? (2026-12-24)
+"""Does topology as a whole help to classify outcome beyond ordinary measures?
 
 Support vector machine with a radial kernel, CPC 3-5 against 1-2: ordinary measures alone, topology
 alone (Betti-1 curve, landscapes, persistence image and single numbers together), and both. One
 question per part instead of one per representation. Reported with an interval; never a way to
 pass Milestone 1.
 
-Each block (ordinary, topology) is standardised, reduced to the components holding 95 % of its
-variance and scaled to the same average distance, so a long block does not drown a short one. The
-weight of the topology block (0, 0.3 or 1), the kernel width and the cost are chosen by
-cross-validation INSIDE the training folds; weight 0 is the ordinary model, so uninformative
-topology can be left out. Scaling, components, settings and the classifier are fitted on training
-patients only (ranks and missing values of the ordinary measures are set on all patients, without
-outcomes). Scores are ranks within each test fold, averaged over the repeats.
+Each block (ordinary, topology) is standardised and scaled to the same average distance, so a long block
+does not drown a short one. The weight of the topology block (0, 0.3 or 1), the kernel
+width and the cost are chosen by cross-validation INSIDE the training folds; weight 0 is the ordinary
+model. Scores are ranks within each test fold, averaged over the repeats.
 
-Reading the gain (made-up data, 450 patients, 60 runs each, scripts/checks/svm_false_gain_result.txt):
-topology without any information never gave an interval above 0. Topology that measures the SAME thing
-as the ordinary measures, but more precisely, did in half of the runs. So a gain shows that topology
-helps to classify, not that it holds a new kind of information; that is what Milestone 1's `unique`
-is for.
+A gain shows that topology helps to classify, not that it holds a new kind of information: it can also
+come from measuring the same thing more precisely. Description only.
 """
 
 from __future__ import annotations
@@ -26,21 +20,17 @@ from typing import Any
 
 import numpy as np
 
-from eegtda.stats.incremental import auroc
+from eegtda.stats.incremental import auroc, interval, resample
 
 WEIGHTS, WIDTHS, COSTS = (0.0, 0.3, 1.0), (0.1, 0.3, 1.0), (0.1, 1.0, 10.0)
 
 
 def _distances(train: np.ndarray, test: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """Squared distances (train x train, test x train) between whitened components, 2 on average."""
+    """Squared distances (train x train, test x train) between standardised columns, 2 on average."""
     keep = train.std(axis=0) > 1e-9 * (np.abs(train).max() + 1e-300)
     mu, sd = train[:, keep].mean(axis=0), train[:, keep].std(axis=0)
-    a, b = (train[:, keep] - mu) / sd, (test[:, keep] - mu) / sd
-    _, s, vt = np.linalg.svd(a, full_matrices=False)
-    k = int(np.searchsorted(np.cumsum(s**2) / (s**2).sum(), 0.95)) + 1
-    w = vt[:k].T / s[:k] * np.sqrt(len(a))
-    a, b = a @ w, np.clip(b @ w, -5, 5)
-    sq = lambda p: np.maximum((p**2).sum(1)[:, None] + (a**2).sum(1) - 2 * p @ a.T, 0) / k  # noqa: E731
+    a, b = np.clip((train[:, keep] - mu) / sd, -5, 5), np.clip((test[:, keep] - mu) / sd, -5, 5)
+    sq = lambda p: np.maximum((p**2).sum(1)[:, None] + (a**2).sum(1) - 2 * p @ a.T, 0) / a.shape[1]  # noqa: E731
     return sq(a), sq(b)
 
 
@@ -94,19 +84,10 @@ def compare(ordinary: np.ndarray, topology: np.ndarray, y: np.ndarray, seed: int
             for m, (blocks, w) in models.items():
                 s[m][r, te] = _fold(blocks, w, y, tr, te, r)
     p = {m: v.mean(axis=0) for m, v in s.items()}
-    rng, pos, neg = np.random.default_rng(seed), np.flatnonzero(y == 1), np.flatnonzero(y == 0)
-    est = {m: auroc(y, v) for m, v in p.items()}
-    boot = {m: np.empty(n_boot) for m in p}
-    for b in range(n_boot):
-        i = np.concatenate([rng.choice(pos, pos.size), rng.choice(neg, neg.size)])
-        for m, v in p.items():
-            boot[m][b] = auroc(y[i], v[i])
-    ci = lambda v: [float(x) for x in np.quantile(v, [0.025, 0.975])]  # noqa: E731
-    out: dict[str, Any] = {"n": int(y.size), "n_cpc_3_5": int(pos.size), "ordinary_measures": int(ordinary.shape[1]),
-                           "topology_numbers": int(topology.shape[1])}  # fmt: skip
-    out.update({m: {"auroc": float(est[m]), "ci": ci(boot[m])} for m in p})
-    out["gain"] = {
-        "estimate": float(est["both"] - est["ordinary"]),
-        "ci": ci(boot["both"] - boot["ordinary"]),
-    }
+    est, rng = {m: auroc(y, v) for m, v in p.items()}, np.random.default_rng(seed)
+    draws = [resample(y == 1, rng) for _ in range(n_boot)]
+    boot = {m: np.array([auroc(y[i], v[i]) for i in draws]) for m, v in p.items()}
+    out: dict[str, Any] = {"n": int(y.size), "topology_numbers": int(topology.shape[1])}
+    out.update({m: {"auroc": est[m], "ci": interval(boot[m])} for m in p})
+    out["gain"] = {"estimate": est["both"] - est["ordinary"], "ci": interval(boot["both"] - boot["ordinary"])}
     return out
