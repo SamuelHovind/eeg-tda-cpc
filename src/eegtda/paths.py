@@ -23,7 +23,6 @@ def file_id(key: str) -> str:
 @dataclass(frozen=True)
 class Paths:
     root: Path
-    raw: Path
     interim: Path
     processed: Path
     results: Path
@@ -33,7 +32,6 @@ class Paths:
         r = cfg.root
         return cls(
             root=r,
-            raw=r / cfg.paths.raw_dir,
             interim=r / cfg.paths.interim_dir,
             processed=r / cfg.paths.processed_dir,
             results=r / cfg.paths.results_dir,
@@ -56,18 +54,6 @@ class Paths:
     def recordings_table(self) -> Path:  # one row per EDF; outcome-blind
         return self.cohort_dir / "recordings.parquet"
 
-    @property
-    def coverage_table(self) -> Path:
-        return self.cohort_dir / "coverage.parquet"
-
-    @property
-    def split_table(self) -> Path:  # patient_id, subset (discovery | confirmation | no_outcome)
-        return self.cohort_dir / "split.parquet"
-
-    @property
-    def pilot_table(self) -> Path:  # patient_id of the outcome-blind pilot sample
-        return self.cohort_dir / "pilot.parquet"
-
     # --- Per-patient artifacts --------------------------------------------------------------
     def harmonized(self, recording_id: str) -> Path:  # Stage 1: (19, T) float32 uV, memory-mappable
         return self.interim / "harmonized" / f"{file_id(recording_id)}.npy"
@@ -89,38 +75,3 @@ class Paths:
 
     def topology(self, pid: str) -> Path:  # Stage 4: landscapes + Betti curves (mean over subsamples)
         return self.processed / "topology" / f"{file_id(pid)}.npz"
-
-    def temporal(self, pid: str) -> Path:  # Stage 5: R_i(lag), summary scalar, comparators
-        return self.processed / "temporal" / f"{file_id(pid)}.parquet"
-
-    def patient_benchmarks(self, pid: str) -> Path:  # Stage 6
-        return self.processed / "benchmarks" / f"{file_id(pid)}.parquet"
-
-    # --- Aggregates and reports -------------------------------------------------------------
-    @property
-    def benchmarks_table(self) -> Path:
-        return self.processed / "benchmarks.parquet"
-
-    @property
-    def pilot_dir(self) -> Path:  # Stage 7
-        return self.results / "pilot"
-
-    @property
-    def validation_dir(self) -> Path:  # Stage 8
-        return self.results / "validation"
-
-    @property
-    def stats_dir(self) -> Path:  # Stage 9
-        return self.results / "stats"
-
-    @property
-    def confirmation_lock(self) -> Path:
-        return self.stats_dir / "confirmation.lock"
-
-    @property
-    def interpretation_dir(self) -> Path:  # Stage 10
-        return self.results / "interpretation"
-
-    def ensure(self, *paths: Path) -> None:
-        for p in paths:
-            (p if p.suffix == "" else p.parent).mkdir(parents=True, exist_ok=True)

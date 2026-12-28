@@ -22,52 +22,15 @@ CPCS: list[int | None] = [1] * 10 + [2] * 8 + [3] * 6 + [4] * 8 + [5] * 6 + [Non
 
 @pytest.fixture
 def tmp_configs(tmp_path: Path) -> Path:
-    """A private copy of configs/ so tests can lock decisions without touching the repo."""
+    """A private copy of configs/ so tests can change it."""
     dst = tmp_path / "configs"
     shutil.copytree(REPO / "configs", dst)
     return dst
 
 
 @pytest.fixture
-def fast_topology(monkeypatch):
-    """Small Stage 4/5 nulls (random orders, shuffles, static-surrogate draws) so tests stay fast.
-    Stage 5 reaches the null through stage4.decision_null, so patching Stage 4 covers both."""
-    import numpy as np
-
-    from eegtda.topology import candidates
-    from eegtda.topology import graph_topology as gt
-    from eegtda.topology import stage as stage4
-
-    def small_null(n, grid, n_levels, n_orders, seed, ranking="raw", distance=False):
-        return gt.rank_null(
-            n, np.array(grid), n_levels, n_orders=60, seed=1, ranking=ranking, distance=distance
-        )
-
-    def small_fixed(n, grid, n_levels, n_orders, seed):
-        return candidates.fixed_nulls(n, np.array(grid), n_levels, 60, 1)
-
-    real = stage4.patient_candidates
-
-    def small_candidates(*args, **kwargs):
-        args = list(args)
-        if len(args) > 5:
-            args[5] = min(int(args[5]), 15)  # n_perm
-        kwargs["n_static_draws"] = 20
-        return real(*args, **kwargs)
-
-    monkeypatch.setattr(stage4, "_null", small_null)
-    monkeypatch.setattr(stage4, "_fixed_nulls", small_fixed)
-    monkeypatch.setattr(stage4, "patient_candidates", small_candidates)
-
-
-@pytest.fixture
 def cfg(tmp_configs: Path) -> Config:
     return Config.load(tmp_configs / "default.yaml")
-
-
-@pytest.fixture
-def cfg_pilot(tmp_configs: Path) -> Config:
-    return Config.load(tmp_configs / "default.yaml", allow_proposed=True)
 
 
 def _channels(labels: list[str], fs: float, unit: str, seconds: float) -> list[dict]:
@@ -128,10 +91,9 @@ def make_dataset(root: Path) -> Path:
 
 @pytest.fixture
 def dcfg(cfg: Config, tmp_path: Path) -> Config:
-    """Config pointing at a synthetic dataset, with a small pilot."""
+    """Config pointing at a synthetic dataset."""
     csv = make_dataset(tmp_path / "dataset")
     return dataclasses.replace(
         cfg,
         dataset=dataclasses.replace(cfg.dataset, metadata_csv=str(csv)),
-        cohort=dataclasses.replace(cfg.cohort, pilot=dataclasses.replace(cfg.cohort.pilot, n_patients=10)),
     )

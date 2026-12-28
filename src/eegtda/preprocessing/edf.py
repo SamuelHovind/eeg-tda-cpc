@@ -155,7 +155,9 @@ class EdfFile:
         block = np.asarray(mm[r0:r1, sig.offset_in_record : sig.offset_in_record + n])
         del mm
         x = block.reshape(-1).astype(np.float64)[start - r0 * n : stop - r0 * n]
-        gain = (sig.pmax - sig.pmin) / (sig.dmax - sig.dmin) if sig.dmax != sig.dmin else 1.0
+        if sig.dmax == sig.dmin:
+            raise EdfError("the header gives no voltage scale")
+        gain = (sig.pmax - sig.pmin) / (sig.dmax - sig.dmin)
         return ((x - sig.dmin) * gain + sig.pmin).astype(np.float32)
 
     def read(self, label: str, start_s: float = 0.0, stop_s: float | None = None) -> np.ndarray:

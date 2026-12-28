@@ -6,7 +6,7 @@ Input (see docs/dataset.md):
   <json_file>   {"channels": [{label, physical_dimension, physical_min/max, digital_min/max,
                 sample_count, samples_per_data_record, sampling_rate_hz}, ...]}
 
-Analysis set (decided 2026-11-24): a recording is `analysed` if its days_from_arrest is in
+Analysis set: a recording is `analysed` if its days_from_arrest is in
 cohort.analysis_days (days 1-2), it has all 19 scalp channels, and it is not a copy of another file.
 A copy has the same patient, day, layout, length and EDF header start time as an earlier file
 (by file_order); only the header's time of day is read, never the date. Files that match on
@@ -18,7 +18,7 @@ Output (outcome-linked data is kept in its own table, readable only outside outc
   patients.parquet    one row per patient (schemas.PATIENT_COLUMNS)         outcome-blind
   outcomes.parquet    patient_id, cpc (CPC at discharge)                    outcome-linked
 
-Problems in single rows do not stop the run (2026-12-23): a recording with an empty key, a missing
+Problems in single rows do not stop the run: a recording with an empty key, a missing
 EDF/JSON file or an unreadable sidecar is left out; a row without a numeric edf_sequence is ordered
 last within its day; a patient whose rows disagree on CPC or sex gets that value set to missing.
 All are counted in the summary. If more than cohort.max_problem_share (5 %) of the rows (patients,
@@ -423,11 +423,20 @@ def build_patient_tables(cfg: Config) -> dict[str, int]:
                 **feats,
             }
         )
-    _tolerate(cfg, unresolved + bad_json, len(meta),
-              "recording(s) with a missing EDF/JSON file or an unreadable JSON sidecar; left out")  # fmt: skip
+    n_patients = pd.DataFrame(rows, columns=["edf_path", "patient_id"]).groupby("edf_path")["patient_id"].nunique()
+    shared = set(n_patients.index[n_patients > 1])  # one file, several patients: nobody can tell whose it is
+    n_shared = sum(r["edf_path"] in shared for r in rows)
+    rows = [r for r in rows if r["edf_path"] not in shared]
+    _tolerate(cfg, unresolved + bad_json + n_shared, len(meta),
+              "recording(s) with a missing EDF/JSON file, an unreadable JSON sidecar or an EDF listed for several patients; left out")  # fmt: skip
 
     recordings = pd.DataFrame(rows)
     recordings["edf_duration_s"] = recordings["edf_duration_s"].fillna(recordings["json_duration_s"])
+    # files of one day: by start time where the EDF header has it, else by the order in the metadata
+    start = recordings["header_start_s"].where(recordings["order_ambiguous"])
+    recordings = recordings.assign(_s=start).sort_values(["patient_id", "days_from_arrest", "edf_sequence", "_s", "file_order"], kind="stable")
+    recordings["file_order"] = recordings.groupby("patient_id").cumcount()
+    recordings = recordings.drop(columns="_s")
     recordings, set_counts = mark_analysis_set(recordings, cfg.cohort.analysis_days)
     recordings = recordings[list(RECORDING_COLUMNS)].sort_values(["patient_id", "file_order"]).reset_index(drop=True)
     g = recordings.groupby("patient_id")
@@ -464,7 +473,7 @@ def build_patient_tables(cfg: Config) -> dict[str, int]:
     summary = {
         "n_patients": len(patients),
         "n_recordings": len(recordings),
-        "n_recordings_left_out": unresolved + bad_json,
+        "n_recordings_left_out": unresolved + bad_json + n_shared,
         "n_cpc_missing": int(outcomes["cpc"].isna().sum()),
         "n_recordings_eeg_incomplete": int((~recordings["eeg_complete"]).sum()),
         "n_recordings_non_uv_or_unknown_unit": int((recordings["eeg_unit_scale_to_uv"] != 1.0).sum()),
@@ -476,7 +485,7 @@ def build_patient_tables(cfg: Config) -> dict[str, int]:
         "n_patients_eligible": int(patients["eligible"].sum()),
     }
     log.info("Stage 0 ingestion: %s", summary)
-    extra = {**facts, "n_files_not_found": unresolved, "n_json_unreadable": bad_json,
+    extra = {**facts, "n_files_not_found": unresolved, "n_json_unreadable": bad_json, "n_edf_of_several_patients": n_shared,
              "unused_channels": dict(sorted(unused.items(), key=lambda kv: -kv[1]))}  # fmt: skip
     (paths.cohort_dir / "summary.json").write_text(json.dumps({**summary, **extra}, indent=1), encoding="utf-8")
     return summary
@@ -484,13 +493,22 @@ def build_patient_tables(cfg: Config) -> dict[str, int]:
 
 def _read_table(path: Path) -> pd.DataFrame:
     if not path.exists():
-        raise FileNotFoundError(f"{path.name} not found; run Stage 0 (`eegtda run 0`) first.")
+        raise FileNotFoundError(f"{path.name} not found; run Stage 0 first.")
     return pd.read_parquet(path)
 
 
 def load_patients(cfg: Config) -> pd.DataFrame:
     """Covariate table (outcome-blind). Safe to call anywhere."""
     return _read_table(Paths.from_config(cfg).patients_table)
+
+
+def eligible_ids(cfg: Config) -> list[str]:
+    """Every patient with an analysed recording; in a test run (`limit`) some, spread over the list."""
+    p = load_patients(cfg)
+    ids = sorted(p.loc[p["eligible"].astype(bool), "patient_id"])
+    if cfg.limit and cfg.limit < len(ids):
+        ids = [ids[i * len(ids) // cfg.limit] for i in range(cfg.limit)]
+    return ids
 
 
 def load_outcomes(cfg: Config) -> pd.DataFrame:

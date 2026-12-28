@@ -12,8 +12,8 @@ import pytest
 
 from eegtda.cohort import data_use, metadata, reporting
 from eegtda.config import Config
+from eegtda.export import ExportRefused, check, identifiers
 from eegtda.paths import Paths, file_id
-from eegtda.pilot.export import ExportRefused, check, identifiers
 from eegtda.preprocessing.harmonize import harmonize_patient
 from tests.conftest import EEG_MODERN, _channels
 from tests.edf_writer import write_edf
@@ -93,7 +93,7 @@ def test_every_file_and_patient_is_accounted_for(study_files: Config):
     metadata.build_patient_tables(c)
     s = data_use.selection(c)
     assert s["files"]["total"] == "31" and s["files"]["SELECTED"] == "21"
-    assert s["files"]["day 1-2, but not all 19 electrodes"] == "6"
+    assert s["files"]["day 1-2, but not all 19 electrodes"] == "*"  # 31 - 21 - 6 would show that each "<5" is 1
     assert all(s["files"][k] == "<5" for k in ("recorded before day 1", "recorded after day 2", "row listed twice",
                                                "EDF or JSON file not found"))  # fmt: skip
     assert s["patients"]["SELECTED"] == "20" and s["patients"]["total"] == "29"

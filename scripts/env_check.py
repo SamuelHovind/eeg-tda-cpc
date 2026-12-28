@@ -4,7 +4,7 @@
 SINGLE FILE, standard library only. Reads no data and writes nothing: it only tries to import a
 list of packages and prints Python/OS/CPU information, then whether this Python can run the
 pipeline: Python >= 3.9 and a 64-bit build (a 32-bit Python is limited to about 2 GB of memory,
-too little for Stages 1-3). Exit code 1 if not. Runs on old Pythons too, so it can say so.
+too little here). Exit code 1 if not. Runs on old Pythons too, so it can say so.
 
 Usage:
     python env_check.py
@@ -25,12 +25,10 @@ PACKAGES = (
     "pandas",
     "pyarrow",
     "ripser",
-    "gudhi",
     "sklearn",
-    "statsmodels",
     "matplotlib",
     "yaml",
-    "mne",
+    "joblib",
 )
 
 

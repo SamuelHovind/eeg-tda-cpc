@@ -107,15 +107,6 @@ def _hessian(theta: np.ndarray, x: np.ndarray, y: np.ndarray, k: int) -> np.ndar
     return (h + h.T) / 2
 
 
-def predict_proba(fit: POFit, x: np.ndarray | None) -> np.ndarray:
-    """(n, K) category probabilities."""
-    n = 0 if x is None else np.asarray(x).shape[0]
-    eta = np.zeros(n) if x is None or fit.k == 0 else np.asarray(x, dtype=float) @ fit.coef
-    cum = expit(fit.thresholds[None, :] - eta[:, None])
-    cum = np.concatenate([np.zeros((cum.shape[0], 1)), cum, np.ones((cum.shape[0], 1))], axis=1)
-    return np.diff(cum, axis=1)
-
-
 def risk_at_least(fit: POFit, x: np.ndarray | None, category: int = 1) -> np.ndarray:
     """P(Y >= category): with groups CPC 1-2 / 3 / 4-5 and category 1, the risk of CPC 3-5."""
     eta = np.zeros(np.asarray(x).shape[0]) if fit.k == 0 else np.asarray(x, dtype=float) @ fit.coef

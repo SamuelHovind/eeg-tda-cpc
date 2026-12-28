@@ -1,30 +1,14 @@
-"""Milestone 1 patient network (2026-12-21): ONE debiased wPLI^2 from all used sub-epochs of a
-fixed set of 60 s windows, and a balanced shared-sign block surrogate null.
+"""One network per patient: debiased wPLI squared from ALL pieces of the chosen minutes together.
 
-Why. The per-window shared-sign surrogate (surrogate_null.py) flips one sign per 12-sub-epoch
-block, about 4-5 blocks per window. A stationary lagged coupling keeps the share
-f(s) = ((sum_k s_k)^2 - K) / (K (K - 1)) of its dwPLI^2 in a surrogate with signs s: on average
-0.21, f = 1 (the surrogate IS the data) in 6 % of draws, and the null's 95th percentile of f is 1.0
-(independent review 2026-12-18, checked by simulation). A real stable ring then hides in its own
-null. Balancing the signs (exactly half of the blocks flipped) gives f = -1 / (K - 1), about 0,
-in every draw. That only works when the estimate and the signs share the sum: here the numerator
-is (sum over ALL blocks of the patient's windows of s_b B_b)^2, so the windows are pooled into one
-estimate, not averaged after squaring.
+wPLI ignores coupling without a time lag, which is what volume conduction gives; debiasing removes the
+upward error of short data (Vinck et al. 2011). The value can be slightly negative.
 
-Pooling also changes the estimand: a lag must be consistent over the whole set of windows (8
-minutes), not only within one minute. Its null SD falls like 1 / K (K = 8 x 48 = 384 here) instead
-of like 1 / (50 sqrt(8)) for the mean of eight window estimates.
-
-Blocks: `block` consecutive USED sub-epochs (Stage 3 uses a sorted random choice of K clean ones,
-so a block can span a dropped sub-epoch); the first floor(K / block) x block of each window are
-used, so every block has the same size. Halves: the first and the second half of the windows in
-time, each balanced on its own (so the halves' surrogates are balanced too, and the whole is).
-A half with an odd number of blocks drops its last block from every estimate.
-
-Validity: with no lagged coupling the sign of each I_k is symmetric and, block by block, independent
-of the rest, so the data and any FIXED sign pattern have the same distribution; balanced patterns
-are a valid Monte Carlo null. Global sign does not matter (the numerator is a square), so the first
-block's sign is fixed at +1 and patterns are drawn without repeats where possible.
+Pooling the minutes into one estimate needs a lag that holds over all of them, and gives a clean null:
+surrogates flip the sign of whole blocks of `block` pieces, the same flips for every pair, with exactly
+half of the blocks flipped. A stable coupling then cancels in every surrogate, while power, noise and
+its spread between electrodes stay. (With random, unbalanced flips a stable ring hides in its own
+null.) Without lagged coupling the signs are symmetric block by block, so data and surrogates have the
+same distribution. Halves: the first and second half of the minutes, each balanced on its own.
 """
 
 from __future__ import annotations
@@ -32,6 +16,16 @@ from __future__ import annotations
 from math import comb
 
 import numpy as np
+
+
+def subepoch_spectra(window: np.ndarray, sfreq: float, band_hz: tuple[float, float], n_seg: int,
+                     starts: np.ndarray) -> tuple[np.ndarray, np.ndarray]:  # fmt: skip
+    """((K, C, F) Hann-tapered, mean-removed FFT of the pieces at `starts` within the band, its frequencies)."""
+    segs = np.stack([window[:, s : s + n_seg] for s in starts])
+    segs = (segs - segs.mean(axis=-1, keepdims=True)) * np.hanning(n_seg)
+    f = np.fft.rfftfreq(n_seg, 1.0 / sfreq)
+    use = (f >= band_hz[0]) & (f <= band_hz[1])
+    return np.fft.rfft(segs, axis=-1)[:, :, use], f[use]
 
 
 def im_cross(spec: np.ndarray) -> np.ndarray:
@@ -112,10 +106,10 @@ def patient_network(stats: list[dict[str, np.ndarray]], n_surrogates: int, rng: 
     return out
 
 
-def choose_windows(table, band: str, n: int) -> tuple[np.ndarray, dict[str, float]]:
+def choose_windows(table, n: int) -> tuple[np.ndarray, dict[str, float]]:
     """Positions (in `table`) of the n windows for the patient network, and facts about them.
 
-    The n consecutive usable primary-scale windows with the shortest time span inside ONE recording
+    The n consecutive usable windows with the shortest time span inside ONE recording
     (the earliest such run on ties), on the earliest day that has a recording with n of them. Close
     together because pooling assumes that the direction of the lag is stable, and because the span
     of randomly spread windows grows with recording length, which may depend on outcome. Fallbacks:
@@ -123,16 +117,15 @@ def choose_windows(table, band: str, n: int) -> tuple[np.ndarray, dict[str, floa
     first n over all days (mixed_days = 1). Fewer than n in all: an empty array.
     span_min is NaN when the windows come from several recordings (gaps between files unknown)."""
     t = table.reset_index(drop=True)
-    prim = (t["scale"] == "primary").to_numpy()
     start, stop = t["start_s"].to_numpy(dtype=float), t["stop_s"].to_numpy(dtype=float)
-    ok = prim & t[f"usable_{band}"].to_numpy(dtype=bool)
-    day = t["days_from_arrest"].to_numpy(dtype=float) if "days_from_arrest" in t else np.zeros(len(t))
+    ok = t["usable"].to_numpy(dtype=bool)
+    day = t["days_from_arrest"].to_numpy(dtype=float)
     rec = t["recording_id"].astype(str).to_numpy()
-    fo = t["file_order"].to_numpy(dtype=float) if "file_order" in t else np.zeros(len(t))
+    fo = t["file_order"].to_numpy(dtype=float)
     pos = np.flatnonzero(ok)
     pos = pos[np.lexsort((start[pos], fo[pos], day[pos]))]
     info = {"mixed_days": 0.0, "n_recordings": 0.0, "span_min": float("nan"),
-            "recorded_min": float((stop - start)[prim].sum() / 60.0),
+            "recorded_min": float((stop - start).sum() / 60.0),
             "usable_min": float((stop - start)[ok].sum() / 60.0)}  # fmt: skip
     if pos.size < n:
         return np.array([], dtype=int), info
