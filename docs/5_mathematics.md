@@ -45,7 +45,7 @@ So the number of loops at each rank is closely tied to the number of triangles. 
 **Betti-0** follows the minimum spanning tree: each of its 18 pairs joins two components.
 
 ## 3. Measures
-For bars [b_i, d_i) with lengths l_i = d_i - b_i:
+The longest loop is the main measure; the others are compared with it. For bars [b_i, d_i) with lengths l_i = d_i - b_i:
 
 | Measure | Definition |
 |---|---|
@@ -54,7 +54,7 @@ For bars [b_i, d_i) with lengths l_i = d_i - b_i:
 | Total persistence | Σ l_i, equal to the area under the Betti-1 curve |
 | Persistent entropy | -Σ p_i log p_i, with p_i = l_i / Σ l |
 | Number of loops, signal | number of bars |
-| Loop count, coupling | mean number of open loops at 5, 10, 15, 20, 25 % of the pairs |
+| Number of loops, coupling | mean number of open loops at 5, 10, 15, 20, 25 % of the pairs |
 | Landscape area | Σ l_i² / 4, equal to the area under all landscapes |
 
 Unit of b and d: share of the 171 pairs (coupling), or the cloud's median distance (signal). No loops gives 0.
@@ -91,14 +91,14 @@ Let A and B be a measure in the first and second half of the minutes, and r thei
 ## 6. CPC test
 Outcome G = 1, 2, 3 for CPC 1-2, 3, 4-5. S is the measure as normal scores of its ranks.
 
-- **Added value (the verdict):** proportional odds model logit P(G ≤ j) = θ_j - η. The model with sex, the ordinary measures (ranks; components holding 90 % of their variance) and their curved prediction of S is compared with the same model plus S. Likelihood ratio; p from 1000 permutations of the part of S that the model without S does not explain (Freedman-Lane), within groups of the same sex and electrode layout. If the model cannot be fitted, p = 1. AUROC for CPC 3-5 against 1-2 from 5-fold cross-validation, repeated 3 times.
-- **Holm correction** within each part.
-- **Noise taken out:** linear regression of G on the same variables without the curved prediction. The noise covariance of the ordinary components is estimated from the difference of the two halves, (first - second)/2, and subtracted from their covariance (errors in variables), at most 80 % per direction. Noise that both halves share is not seen.
-- **Trend** (interval only): S = α + βG + γ·sex + error, in SD per group step, 95 % patient bootstrap.
-- **Classification:** support vector machine with radial kernel, CPC 3-5 against 1-2. Topology enters as Betti-1 curve, landscapes, persistence image and single numbers, each minus surrogates. All settings are chosen inside the training patients. Reported: AUROC with minus without topology, with a bootstrap interval.
+- **Added value (the verdict, for the main measure):** proportional odds model logit P(G ≤ j) = θ_j - η. The model with sex, electrode layout, all ordinary measures (normal scores of their ranks) and their curved prediction of S is compared with the same model plus S. Likelihood ratio; p from 1000 permutations of the part of S that the model without S does not explain (Freedman-Lane), within groups of the same sex and layout. If the model cannot be fitted, p = 1. AUROC for CPC 3-5 against 1-2 from 5-fold cross-validation, repeated 3 times; its interval comes from drawing patients again with fixed predictions and is somewhat too narrow.
+- **The other four measures:** the same test, Holm correction among the four.
+- **Noise taken out** (information): linear regression of G on sex, layout, S and s. Here s = Σ w_k x_k is one number, the ridge prediction of S from the ordinary measures x. The noise variance of s is estimated from the two halves, (s₁ - s₂)/2, and subtracted (errors in variables), at most 80 %. Noise that both halves share is not seen.
+- **Trend** (interval only): S = α + βG + sex + layout + error, in SD per group step, 95 % patient bootstrap.
 
 ## References
 - Vinck et al. 2011, debiased wPLI
 - Perea and Harer 2015, 10.1007/s10208-014-9206-z, sliding windows and persistence
 - Atienza et al. 2020, 10.1016/j.patcog.2020.107509, persistent entropy
 - Schreiber and Schmitz 2000, surrogate time series
+- Bobrowski and Skraba 2023, 10.1038/s41598-023-37842-2, death divided by birth as the length of a loop

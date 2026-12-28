@@ -26,9 +26,9 @@ def test_head_map_finds_the_side_and_draws(tmp_path):
     rs = head_map.rows(x, names, THREE, y, np.zeros((110, 1)), 20, 100, 1)
     get = {(r["measure"], r["place"]): r for r in rs}
     assert get["total", "left"]["trend_low"] > 0.5 > abs(get["total", "right"]["trend_sd_per_step"])
-    assert get["total", "O1"]["CPC 3 n"] == 25 and get["total", "O1"]["reliability"] > 0.7
+    assert get["total", "O1"]["reliability"] > 0.7
     few = head_map.rows(x[:70], names, THREE, np.repeat([0.0, 1, 2], [40, 3, 27]), np.zeros((70, 1)), 20, 100, 1)
-    assert few[0]["CPC 1-2 n"] == "" and "trend_low" not in few[0]
+    assert "CPC 1-2 median" in few[0] and "CPC 3 median" not in few[0] and "trend_low" not in few[0]
     for i, r in enumerate((rs, few)):
         with open(tmp_path / f"{i}.csv", "w", newline="") as f:
             w = csv.DictWriter(f, list(r[0]))

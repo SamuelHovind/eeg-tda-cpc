@@ -1,7 +1,7 @@
-"""Stage 0 deliverables: flow diagram counts and CPC distribution tables.
+"""Flow table: patients and recordings per CPC group at each step.
 
-The flow table (results/cohort_flow.csv) is for export from the secure side: CPC grouped
-1-2 / 3 / 4-5 / missing, cells 1-4 masked. Rerun Stage 0 after Stage 4 to add the window-count step.
+The flow table is for export from the secure side: CPC grouped 1-2 / 3 / 4-5 / missing, cells 1-4 masked.
+It is made at the end of part 1 (study.py) and is the only place where losses per CPC group are shown.
 """
 
 from __future__ import annotations
@@ -46,37 +46,32 @@ def mask_steps(rows: list[dict[str, int]]) -> list[dict[str, str]]:
     return out[::-1]
 
 
-def flow_counts(cfg: Config) -> pd.DataFrame:
-    """Unmasked counts by CPC group at each inclusion step (patients and recordings).
+def hide_groups(n: dict[str, int], everyone: dict[str, int], unknown: int) -> dict[str, int | str]:
+    """Sizes of the CPC groups as they may be reported. everyone: the same groups for all analysed patients;
+    unknown: analysed patients without a CPC. Hidden as in the flow table, and also where the difference
+    to that table would be a small count."""
+    cells = mask_row({**{g: int(v) for g, v in everyone.items()}, "missing": int(unknown)})
+    out: dict[str, int | str] = {}
+    for g, v in n.items():
+        gone = int(everyone[g]) - int(v)
+        out[g] = cells[g] if cells[g] in ("<5", "*") else f"up to {everyone[g]}" if 0 < gone < MIN_CELL else int(v)
+    return out
 
-    Steps: everyone in metadata.csv -> a recording on the analysis days -> a 19-channel recording
-    there (= eligible) -> enough usable windows for Stage 4 (once Stage 4 has run). Recording rows show what the day, layout and duplicate rules removed.
-    Outcome-linked; counts only.
-    """
-    paths = Paths.from_config(cfg)
+
+def flow_counts(cfg: Config, later: dict[str, list[str]] | None = None) -> pd.DataFrame:
+    """Unmasked counts by CPC group at each inclusion step (patients and recordings). `later`: name and
+    patients of the steps after Stage 0. Outcome-linked; counts only."""
     outcomes = load_outcomes(cfg)
     group = outcomes.set_index("patient_id")["cpc"].map(cpc_group)
     patients = load_patients(cfg).set_index("patient_id")
     rec = index_recordings(cfg)
     rec = rec.assign(group=rec["patient_id"].map(group).fillna("missing"))
     days = "/".join(str(d) for d in cfg.cohort.analysis_days)
-
-    on_days = set(rec.loc[rec["in_analysis_days"], "patient_id"])
-    eligible = set(patients.index[patients["eligible"].astype(bool)])
-    steps: list[tuple[str, str, pd.Series]] = [
-        ("patients", "in metadata.csv", group),
-        ("patients", f"with a recording on day {days}", group[group.index.isin(list(on_days))]),
-        (
-            "patients",
-            f"with a 19-channel recording on day {days} (eligible)",
-            group[group.index.isin(list(eligible))],
-        ),
-    ]
-    topo = [pid for pid in eligible if paths.topology(pid).exists()]
-    if topo:
-        steps.append(
-            ("patients", "with enough usable windows (Stage 4)", group[group.index.isin(topo)])
-        )
+    on_days = rec.loc[rec["in_analysis_days"], "patient_id"].unique().tolist()
+    eligible = patients.index[patients["eligible"].astype(bool)].tolist()
+    who = {"in metadata.csv": list(group.index), f"with a recording on day {days}": on_days,
+           f"with a 19-channel recording on day {days} (eligible)": eligible, **(later or {})}  # fmt: skip
+    steps = [("patients", k, group[group.index.isin(v)]) for k, v in who.items()]
     r_on = rec[rec["in_analysis_days"]]
     r_full = r_on[r_on["eeg_complete"].astype(bool)]
     steps += [
@@ -84,25 +79,20 @@ def flow_counts(cfg: Config) -> pd.DataFrame:
         ("recordings", f"on day {days}", r_on["group"]),
         ("recordings", f"on day {days} with all 19 channels", r_full["group"]),
         ("recordings", "duplicate copies removed", rec.loc[rec["duplicate_of"] != "", "group"]),
-        (
-            "recordings",
-            "possible duplicates kept (no header start time)",
-            rec.loc[rec["possible_duplicate"], "group"],
-        ),
+        ("recordings", "possible duplicates kept (no header start time)", rec.loc[rec["possible_duplicate"], "group"]),
         ("recordings", "analysed", rec.loc[rec["analysed"], "group"]),
     ]
     rows = []
     for unit, step, s in steps:
         vc = s.value_counts()
-        row = {"unit": unit, "step": step, **{g: int(vc.get(g, 0)) for g in CPC_GROUPS}}
-        row["total"] = int(len(s))
-        rows.append(row)
+        rows.append({"unit": unit, "step": step, **{g: int(vc.get(g, 0)) for g in CPC_GROUPS}, "total": len(s)})
     return pd.DataFrame(rows, columns=["unit", "step", *CPC_GROUPS, "total"])
 
 
-def flow_table(cfg: Config) -> pd.DataFrame:
-    """Flow counts with small cells masked, written to results/cohort_flow.csv."""
-    counts = flow_counts(cfg)
+def flow_table(cfg: Config, later: dict[str, list[str]] | None = None) -> pd.DataFrame:
+    """Flow counts with small cells masked, written to results/study/cohort_flow.csv. Made once, after the
+    last step is known: two versions with different steps could be subtracted from each other."""
+    counts = flow_counts(cfg, later)
     masked = []
     nested = {"patients": counts["unit"] == "patients",  # each step is a part of the one before
               "recordings": (counts["unit"] == "recordings") & ~counts["step"].str.contains("duplicate")}  # fmt: skip
@@ -116,7 +106,7 @@ def flow_table(cfg: Config) -> pd.DataFrame:
         masked.append({"unit": counts.at[i, "unit"], "step": counts.at[i, "step"], **cells[i],
                        "total": str(counts.at[i, "total"]) if whole else "-"})  # fmt: skip
     table = pd.DataFrame(masked, columns=list(counts.columns))
-    paths = Paths.from_config(cfg)
-    paths.results.mkdir(parents=True, exist_ok=True)
-    table.to_csv(paths.results / "cohort_flow.csv", index=False)
+    f = Paths.from_config(cfg).results / "study" / "cohort_flow.csv"
+    f.parent.mkdir(parents=True, exist_ok=True)
+    table.to_csv(f, index=False)
     return table

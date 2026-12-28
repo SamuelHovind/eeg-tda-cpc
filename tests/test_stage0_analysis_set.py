@@ -165,7 +165,9 @@ def test_stage0_end_to_end_eligibility_flow_and_stage1(acfg: Config, caplog):
         0,
         6,
     ]  # all, on days, 19 ch, copies, possible copies, analysed
-    flow = pd.read_csv(Paths.from_config(acfg).results / "cohort_flow.csv", dtype=str)
+    reporting.flow_table(acfg, {"analysed": ["E1", "E2", "E3"]})
+    flow = pd.read_csv(Paths.from_config(acfg).results / "study" / "cohort_flow.csv", dtype=str)
+    assert flow["step"].tolist()[3] == "analysed"
     assert set(flow.columns) == {"unit", "step", "1-2", "3", "4-5", "missing", "total"}
     assert not flow[["1-2", "3", "4-5"]].isin(["1", "2", "3", "4"]).any().any()  # masked
 

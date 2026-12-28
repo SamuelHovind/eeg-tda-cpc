@@ -62,10 +62,13 @@ def main(argv: list[str] | None = None, cfg: Config | None = None) -> int:
     resolve = _PathResolver(data_root(cfg))
     edf = [resolve(v) for v in md["edf_file"]]
     js = [resolve(v) for v in md["json_file"]]
+    used = Counter(p for p, _ in {(p, k) for p, k in zip(edf, md["patient_key"]) if p is not None})
     n_edf, n_js = sum(p is not None for p in edf), sum(p is not None for p in js)
     print(f"EDF files found: {_mask(n_edf)} of {_mask(len(edf))}; JSON sidecars: {_mask(n_js)} of {_mask(len(js))}")
     if resolve.ambiguous:
         print(f"files counted as not found because several share the name: {_mask(resolve.ambiguous)}")
+    if max(used.values(), default=0) > 1:
+        print(f"EDF files listed for more than one patient (left out): {_mask(sum(v > 1 for v in used.values()))}")
     limit = float(cfg.cohort.max_problem_share)
     for n, total in ((n_edf, len(edf)), (n_js, len(js))):
         ok &= n >= (1 - limit) * total  # Stage 0 stops above this share
@@ -89,10 +92,11 @@ def main(argv: list[str] | None = None, cfg: Config | None = None) -> int:
         if f["layout_issue"]:
             issues[f["layout_issue"]] += 1
     print(f"sidecars with all 19 EEG channels: {_mask(complete)}; unreadable: {_mask(bad)}")
-    need_gb = need_h * 3600 * 19 * cfg.preprocessing.target_sfreq_hz * 4 / 1e9 + 10
+    there = sum(f.stat().st_size for f in big.rglob("*") if f.is_file()) / 1e9  # from an earlier start
+    need_gb = max(need_h * 3600 * 19 * cfg.preprocessing.target_sfreq_hz * 4 / 1e9 - there, 0) + 10
     free = shutil.disk_usage(big).free / 1e9
-    print(f"of these on day {min(cfg.cohort.analysis_days)}-{max(cfg.cohort.analysis_days)}: {_mask(chosen)}, "
-          f"{need_h:.0f} hours; disk needed: about {need_gb:.0f} GB")  # fmt: skip
+    print(f"of these files, on day {min(cfg.cohort.analysis_days)}-{max(cfg.cohort.analysis_days)}: {_mask(chosen)}, "
+          f"{need_h:.0f} hours; disk still needed: about {need_gb:.0f} GB")  # fmt: skip
     if need_gb > free:
         print("BLOCKING: not enough free disk; set other folders under `paths` in the config")
         ok = False

@@ -44,11 +44,11 @@ windows:
     extreme_amplitude_uv: 500.0
     high_freq_power_ratio: 0.5   # power 30-45 Hz / 1-45 Hz (muscle)
     mains_power_ratio: 0.3
-    mains_min_uv: 5.0            # weaker mains noise is left to the filter
-  background:                # suppression, in microvolts between neighbouring electrodes (ACNS)
+    mains_min_uv: 50.0           # weaker mains noise is left to the filter, which removes it
+  background:                # suppression, in microvolts between neighbouring electrodes
     suppression_threshold_uv: 10.0
     suppression_min_duration_s: 0.5
-    local_window_s: 0.25
+    local_window_s: 0.5          # peak to peak within this time; shorter windows call slow EEG suppressed
     channel_percentile: 75
 
 connectivity:                # debiased wPLI squared, pooled over the chosen minutes

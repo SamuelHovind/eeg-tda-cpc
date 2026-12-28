@@ -93,6 +93,21 @@ def count_done(cfg: Config, stage_id: int, failed: bool = False) -> int:
     return sum(1 for _ in d.iterdir()) if d.exists() else 0
 
 
+def failed_ids(cfg: Config) -> set[str]:
+    """Marks of the patients that a program error stopped in any stage."""
+    dirs = [_marker(cfg, s.id, "x", failed=True).parent for s in STAGES if s.per_patient]
+    return {f.name for d in dirs if d.exists() for f in d.iterdir()}
+
+
+def unfinished(cfg: Config) -> int:
+    """Patients who are neither through every stage nor stopped by a program error."""
+    from eegtda.cohort.metadata import eligible_ids
+
+    per = [s.id for s in STAGES if s.per_patient]
+    bad = failed_ids(cfg)
+    return sum(file_id(i) not in bad and not all(_marker(cfg, s, i).exists() for s in per) for i in eligible_ids(cfg))
+
+
 def _safe_one(stage: Stage, cfg: Config, patient_id: str, mark: bool = False) -> tuple[str, str, str] | None:
     """One patient; a failure is caught and returned (id, error type, message) so that one bad
     recording does not stop the run. With `mark` (study.py) the per-patient log lines,

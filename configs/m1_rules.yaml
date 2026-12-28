@@ -1,6 +1,6 @@
-# The rules of the study, fixed before any CPC result. Which measures are judged is set in the code:
-# src/eegtda/topology/m1.py and one_electrode.py (JUDGED).
-version: 5
+# The rules of the study, fixed before any CPC result. The five measures per part, and
+# which is the main one, are set in the code: src/eegtda/topology/m1.py and one_electrode.py (STANDARD).
+version: 6
 population_suppression_max: 0.5   # patients suppressed this share of the time or more are left out
 gates:
   min_reliability: 0.5            # repeatability of the two halves of the recording
@@ -11,6 +11,5 @@ minutes:                          # recording length per patient, chosen after S
   base: 8
   keep_share: 0.95                # the longest length that keeps this share of the patients with `base`
 cpc_test:
-  comparator_variance: 0.90       # ordinary measures enter as components holding this share of variance
   min_group: 20                   # smallest CPC group; with fewer CPC 3, they join CPC 4-5
   n_permutations: 1000

@@ -20,14 +20,6 @@ from eegtda.stats.association import design, permute_within
 from eegtda.stats.ordinal import fit_po, lr_test, risk_at_least
 
 
-def components(c: np.ndarray, share: float) -> np.ndarray:
-    """Principal components of the standardised columns that hold `share` of their variance."""
-    c = _standardise(c)[0]
-    u, s, _ = np.linalg.svd(c, full_matrices=False)
-    k = int(np.searchsorted(np.cumsum(s**2) / np.sum(s**2), share) + 1)
-    return u[:, :k] * s[:k]
-
-
 def _standardise(train: np.ndarray, *others: np.ndarray) -> list[np.ndarray]:
     mu, sd = train.mean(axis=0), train.std(axis=0)
     sd = np.where(sd > 1e-12, sd, 1.0)
@@ -105,32 +97,31 @@ def added_value(y: np.ndarray, base: np.ndarray, measure: np.ndarray, strata: np
     return out
 
 
-def noise_corrected(y: np.ndarray, z: np.ndarray, whole: np.ndarray, halves: np.ndarray, measure: np.ndarray,
-                    share: float) -> float:  # fmt: skip
+def noise_corrected(y: np.ndarray, z: np.ndarray, whole: np.ndarray, halves: np.ndarray, measure: np.ndarray) -> float:
     """p of the measure in a linear model of the outcome group in which the noise of the ordinary measures
-    is taken out: its covariance is estimated from the difference between the two halves of the recording
-    and subtracted (errors in variables, robust standard error). Noise that both halves share is not
-    seen. whole (n, F) and halves (2, n, F) on the same scale; z: covariates without noise."""
+    is taken out. They enter as ONE number, their best straight-line prediction of the measure: that is
+    all that can give it credit wrongly, and one number can be corrected with few patients. Its noise is
+    estimated from the difference between the two halves of the recording and subtracted (errors in
+    variables, robust standard error). Noise that both halves share is not seen.
+    whole (n, F) and halves (2, n, F) on the same scale; z: covariates without noise."""
+    from sklearn.linear_model import RidgeCV
+
     n = len(y)
-    m, sd = whole.mean(axis=0), np.where(whole.std(axis=0) > 1e-12, whole.std(axis=0), 1.0)
-    q = (whole - m) / sd
-    w, v = np.linalg.eigh(q.T @ q / n)
-    w, v = w[::-1], v[:, ::-1]
-    k = int(np.searchsorted(np.cumsum(w) / w.sum(), share) + 1)
-    load = v[:, :k] / np.sqrt(w[:k])
-    d = ((halves[0] - halves[1]) / sd) @ load / 2
-    d = d - d.mean(axis=0)
-    a = np.hstack([q @ load, _standardise(np.column_stack([measure, z]))[0]])
-    a = np.hstack([a[:, :k], a[:, k + 1 :], a[:, [k]]])  # components, covariates, measure
-    a = a[:, a.std(axis=0) > 1e-9]
+    w = RidgeCV(np.logspace(-2, 4, 13)).fit(whole, measure).coef_
+    s, d = whole @ w, (halves[0] - halves[1]) @ w / 2
+    if s.std() < 1e-9:  # the ordinary measures say nothing about this one
+        s, d = np.zeros(n), np.zeros(n)
+    else:
+        s, d = (s - s.mean()) / s.std(), (d - d.mean()) / s.std()
+        d *= np.sqrt(min(d.var(), 0.8) / max(d.var(), 1e-12))  # never more than 80 % noise
+    a = np.column_stack([s, _standardise(z)[0], _standardise(measure[:, None])[0]]) if z.shape[1] else np.column_stack(
+        [s, _standardise(measure[:, None])[0]])  # fmt: skip
     t = y - y.mean()
-    lam, u = np.linalg.eigh(d.T @ d / n)
-    d = (d @ u) * np.sqrt(np.minimum(lam, 0.8) / np.maximum(lam, 1e-9)) @ u.T  # never more than 80 % noise
-    s = a.T @ a / n
-    s[:k, :k] -= d.T @ d / n
-    inv = np.linalg.pinv(s)
+    c = a.T @ a / n
+    c[0, 0] -= d.var()
+    inv = np.linalg.pinv(c)
     beta = inv @ (a.T @ t / n)
     psi = a * (t - a @ beta)[:, None]
-    psi[:, :k] += d * (d @ beta[:k])[:, None]
+    psi[:, 0] += d**2 * beta[0]
     var = inv[-1] @ (psi.T @ psi / n) @ inv[-1] / max(n - a.shape[1] - 1, 1)
     return float(2 * norm.sf(abs(beta[-1]) / np.sqrt(var))) if var > 0 else float("nan")

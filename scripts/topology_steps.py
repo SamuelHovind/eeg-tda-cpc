@@ -6,15 +6,15 @@ Run it after the study and its CPC test. It reads what the study saved, calculat
 changes nothing in the study. Every group is tried alone and together with the classical measures:
 
   classical          the study's own lists: 32 for coupling, 52 for signal
+  simple             mean coupling (also at four distances), the signal measures and the facts about the
+                     recording; not clustering, modularity and the like (coupling only)
   building blocks    Betti-0, triangles, 4-cliques (coupling only): what the loops are made from (the
                      Euler identity ties the number of loops to them)
-  loops              the measures the study judges: coupling longest and total; signal total and
-                     entropy
+  loops              the main measure of the part: the longest loop
   all topology       building blocks + loops (coupling only)
 
 Model: the same kind as the study's "added value": proportional odds over the same CPC groups. Sex is in
-every model. All measures are replaced by normal scores of their ranks; the classical ones are then
-reduced to the components holding 90 % of their variance (both without outcomes). AUROC for CPC 3-5
+every model. All measures are replaced by normal scores of their ranks; and all of them enter. AUROC for CPC 3-5
 against 1-2 in patients not used to fit, the same splits for every model, 10 x 5 parts. The intervals
 are 95 % patient bootstraps.
 
@@ -32,11 +32,12 @@ import sys
 
 import numpy as np
 
-# name -> groups in the model; K classical, B building blocks, L loops
-MODELS = {"sex only": "", "classical": "K", "building blocks alone": "B", "loops alone": "L",
+# name -> groups in the model; S simple, K classical, B building blocks, L loops
+MODELS = {"sex only": "", "classical": "K", "simple": "S", "simple + loops": "SL", "building blocks alone": "B", "loops alone": "L",
           "all topology alone": "BL", "classical + building blocks": "KB", "classical + loops": "KL",
           "classical + all topology": "KBL"}  # fmt: skip
 GAINS = (  # (from, to, what a gain says)
+    ("S", "SL", "loops add to simple measures"),
     ("K", "KBL", "all topology adds to classical"),
     ("K", "KB", "building blocks add to classical"),
     ("K", "KL", "loops add to classical"),
@@ -75,6 +76,9 @@ def reading(gain: dict) -> str:
                 "4-cliques: say higher-order structure of the network, not loops specifically.")
     if up[("K", "KB")] or up[("K", "KBL")]:
         return "Higher-order structure of the network improves the prediction; for the loops themselves it is not shown."
+    if up.get(("S", "SL")):
+        return ("The loops improve on the simple measures, but not on clustering, modularity and the other network measures: "
+                "they follow CPC, and ordinary network measures already hold it.")
     return "No gain is shown from topology. That does not prove that there is none."
 
 
@@ -90,7 +94,9 @@ def main(argv: list[str] | None = None) -> int:
     from eegtda.export import check, identifiers
     from eegtda.milestone1 import (
         BLOCKS,
-        JUDGED,
+        MAIN,
+        ORDINARY,
+        SIMPLE,
         _fill,
         load,
         near,
@@ -100,7 +106,6 @@ def main(argv: list[str] | None = None) -> int:
         values,
     )
     from eegtda.paths import Paths
-    from eegtda.stats.incremental import components
     from eegtda.study import _load, _rules, fingerprint
 
     cfg, rules = _load(a.config), _rules(a.config)
@@ -115,18 +120,18 @@ def main(argv: list[str] | None = None) -> int:
 
     # the patients the study judged, as far as their CPC is known
     cpc = load_outcomes(cfg).set_index("patient_id")["cpc"]
-    ps = [p for p in population(load(cfg, eligible_ids(cfg)), rules) if np.isfinite(cpc.get(p["id"], np.nan))]
+    analysed = population(load(cfg, eligible_ids(cfg)), rules)
+    ps = [p for p in analysed if np.isfinite(cpc.get(p["id"], np.nan))]
     if not ps:
         print("STOP: no patients to analyse")
         return 1
-    share = float(rules["cpc_test"]["comparator_variance"])
 
     out = ["Classical measures and topology, group by group. Description only, no p-values.",
            "AUROC for CPC 3-5 against 1-2 in patients not used to fit (0.5 = chance), with 95 % interval.",
            "Sex is in every model."]  # fmt: skip
     table = [["part", "row", "name", "measures", "estimate", "low", "high"]]
-    for part in JUDGED:
-        who = [p for p, ok in zip(ps, np.isfinite([values(ps, n) for n in JUDGED[part]]).all(axis=0)) if ok]
+    for part, main in MAIN.items():
+        who = [p for p, ok in zip(ps, np.isfinite(values(ps, main))) if ok]
         ids = [p["id"] for p in who]
         y, _ = groups_of(cpc.reindex(ids).to_numpy(float), mg)
         out += ["", part.upper()]
@@ -134,13 +139,13 @@ def main(argv: list[str] | None = None) -> int:
             out.append(f"  not done: a CPC group has fewer than {mg} patients")
             continue
         g = {"K": rank_normal(ordinary(who, part == "signal")[0]),
-             "L": rank_normal(np.array([values(who, n) for n in JUDGED[part]]).T)}  # fmt: skip
+             "L": rank_normal(values(who, main)[:, None])}  # fmt: skip
         if part == "coupling":
+            g["S"] = g["K"][:, [ORDINARY.index(n) for n in SIMPLE]]
             g["B"] = rank_normal(_fill([[p[f"x_{b}"] for b in BLOCKS] for p in who]))
         size = {k: v.shape[1] for k, v in g.items()}
-        g["K"] = components(g["K"], share)
         auc, gain = ladder(y, covariates(cfg, ids)[0], g, cfg.project.seed, a.boot)
-        out += [f"  {near(len(y), len(ps))} patients; {size['K']} classical measures as {g['K'].shape[1]} components", "",
+        out += [f"  {near(len(y), len(analysed))} patients; {size['K']} classical measures", "",
                 f"  {'model':32s}{'measures':>9s}   AUROC"]  # fmt: skip
         for n, v in auc.items():
             m = sum(size[c] for c in MODELS[n])

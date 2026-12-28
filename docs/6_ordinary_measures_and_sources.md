@@ -13,7 +13,7 @@ The list answers "does topology add to what ordinary measures already show?". It
 |---|---|---|
 | Amplitude | A | Tjepkema-Cloostermans 2013; Hunfeld 2024 (children) |
 | Share of delta, theta, alpha, beta power (4) | A | Tjepkema-Cloostermans 2013; Kim 2022; Sitt 2014 |
-| Spectral slope | A | Alnes 2021 (coma); Maschke 2023 |
+| Spectral slope | A | Alnes 2021 (coma, during sounds; did not predict outcome there); Maschke 2023 |
 | Spectral entropy | A | Kim 2022; Sitt 2014 |
 | Permutation entropy | A | Sitt 2014; Engemann 2018; Yang 2026 |
 | Kurtosis, skewness (2) | A, weaker | Raveendran 2024; Inuso 2006 (kurtosis in coma EEG) |
@@ -22,10 +22,10 @@ The list answers "does topology add to what ordinary measures already show?". It
 | Autocorrelation of band power | B | No direct source found. Slow changes in the EEG can shape the loops |
 | Sharpness of the waves | A for sharp waves; the formula is our own | Ruijter 2015; Ghassemi 2019 |
 | Suppression | A | Noirhomme 2014; Amorim 2023; Ruijter 2018 |
-| Mean coupling 4-13 Hz | A | Kustermann 2020; Carrasco-Gomez 2021 |
+| Mean coupling 4-13 Hz | A | Carrasco-Gomez 2021 |
 | Mean delta coupling | A | Xhepa 2026; Carrasco-Gomez 2021; Tjepkema-Cloostermans 2013 (coherence) |
-| Clustering, modularity (2) | A | Kustermann 2020; Rubinov & Sporns 2010 |
-| Global efficiency | A | Rubinov & Sporns 2010; the related path length in Kustermann 2020 and Stefan 2018 |
+| Clustering, modularity (2) | A | Kustermann 2020; Carrasco-Gomez 2021 (clustering); Rubinov & Sporns 2010 |
+| Global efficiency (relative to the mean coupling) | A | Carrasco-Gomez 2021; Rubinov & Sporns 2010 |
 | Algebraic connectivity (Fiedler value) | A, weaker | Bomela 2020 (EEG, seizures) |
 | Spread of link strength and of electrode strength (2) | B | A few strong links or electrodes can change the order in which loops appear |
 | Number of lagged pairs, and dominance of one pair (2) | B | One lagged pair of sources can make a loop of 4 electrodes (own simulation) |
@@ -55,7 +55,10 @@ Total for the signal part: 32 + 20 = 52.
 | Skewness of link strength, share of links at or below zero | No source found, and they largely repeat the spread and the mean |
 | Skewness and minimum of electrode strength | No source found, and electrode strength is removed before the loops are calculated |
 | Second versions of the same signal measure | The same property measured twice |
-| Reactivity, identical bursts, periodic discharges marked by an expert | Not available in the data |
+| Reactivity, periodic discharges marked by an expert | Not available in the data |
+| Similarity of bursts | Most patients with bursts and long suppressions are not in the main analysis |
+| Variation of the network over time (Kustermann 2020) | One-minute networks are too noisy with 19 electrodes |
+| An automatic measure of repeating discharges | The one tried followed rhythms, not discharges |
 | Sample entropy | The two entropies cover irregularity |
 
 ## How many measures do other studies use?
@@ -68,13 +71,15 @@ Total for the signal part: 32 + 20 = 52.
 | Nagaraj 2018 | 551 | 44 | selection (LASSO), random forest |
 | Ghassemi 2019 | 438 | 52 | selection (elastic net), logistic regression |
 | Sitt 2014 (disorders of consciousness) | 181 recordings | 92 | one by one and combined |
+| Carrasco-Gomez 2021 | 594 | 816 coupling measures beside others | a prediction model |
 | Engemann 2018 (disorders of consciousness) | 327 recordings | 112 (28 x 4 summaries; fewer at rest) | decision trees |
-| **This study** | known after Stage 2 | **32 / 52** | principal components (90 %) |
+| **This study** | known after Stage 2 | **32 / 52** | all in one model |
 
 These studies use many measures to predict. This study uses them as a control, which is a different purpose.
 
 ## Why a long list
-- If an ordinary measure is missing or noisy, topology can look new when it is not. Westfall & Yarkoni 2016 show that such false claims of added value can be very common, most of all in large samples.
+- If an ordinary measure is missing, topology can look new when it is not.
+- If the ordinary measures are noisy, the same happens. Westfall & Yarkoni 2016 show that such false claims of added value can be very common, most of all in large samples. A longer list does not solve that; the report therefore shows how repeatable the ordinary measures are and a version with their noise taken out.
 - In made-up data, a short list of about 12 gave about twice as many false "added" findings as the full list (50 % against 26 %). The numbers depend on the made-up data and are not expected values for the study.
 - The price is somewhat lower power.
 

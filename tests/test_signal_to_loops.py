@@ -188,3 +188,11 @@ def test_ordinary_signal_measures_say_what_their_names_say():
     bursts = base * np.where((t % 2.5) < 0.6, 5, 0.3)
     assert f(bursts)["amplitude_cv"] > 2 * a["amplitude_cv"] and f(bursts)["log_kurtosis"] > a["log_kurtosis"] + 0.5
     assert np.isnan(signal_measures(base[:1], FS)[0]).all()
+
+
+def test_every_electrode_has_its_own_delay():
+    t, rng = np.arange(640) / FS, np.random.default_rng(0)
+    f = np.array([8.0, 3.0, 3.0])  # first zero of the autocorrelation: a quarter of the period
+    x = np.stack([np.sin(2 * np.pi * f[:, None] * t + rng.uniform(0, 6, (3, 1))) for _ in range(8)]) + 0.05 * rng.normal(size=(8, 3, 640))
+    r = one_electrode.patient_readouts({"dl_x": x, "dl_half": np.repeat([0, 1], 4)}, rng, 7, 40, 1, 1, 4)
+    assert np.allclose(r["e1_delay_half"], np.array([4, 10.7, 10.7]), atol=1.5)

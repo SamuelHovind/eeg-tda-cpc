@@ -33,7 +33,8 @@ Only counts and structure are given here. No patient data are in the project or 
 These are **recorded** minutes. Usable minutes, and so the number of patients analysed, are known only after Stage 2.
 
 ## How the program handles differences between files
-- Files of the same day are ordered by the start time in the EDF file.
+- Files are ordered by day, then by `edf_sequence`; the start time in the EDF file decides when that is equal.
+- A file listed for more than one patient is used for none of them.
 - Old electrode names (T3, T4, T5, T6) are translated to T7, T8, P7, P8; "-Ref" endings are removed.
 - ECG, EMG and ear electrodes are not used.
 - All sampling rates are converted to 128 Hz.
@@ -53,6 +54,8 @@ These are **recorded** minutes. Usable minutes, and so the number of patients an
 | **Hospital and recording reference** | Differences in equipment cannot be separated fully; electrode layout and sampling rate are a rough stand-in |
 | **Seizures and periodic discharges are not labelled** | A signal finding may come from them |
 | **CPC at discharge, not later** | Later recovery is not seen |
+| **Repeating discharges are not measured by any ordinary measure** | They form loops too, so a signal finding may come from them |
+| **Loose electrodes, electrode pops and heartbeat signals** | Below 500 microvolts they are kept, and the average reference spreads them. Patients with one very strong electrode are counted in `data_use.txt` |
 | **19 scalp electrodes** | The network describes scalp signals, not brain circuits |
 | **Mostly one short recording per patient** | Nothing can be said about change over hours or days |
 | **Who was recorded, and for how long** | Probably depends on the patient's condition. Losses are therefore shown per CPC group |

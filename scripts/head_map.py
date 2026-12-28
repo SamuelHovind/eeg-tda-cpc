@@ -40,7 +40,7 @@ REGIONS = {"front": ("Fp1", "Fp2", "F7", "F3", "Fz", "F4", "F8"), "centre": ("C3
            "sides": ("T7", "T8", "P7", "P8"), "back": ("P3", "Pz", "P4", "O1", "O2")}  # fmt: skip
 LEFT = ("Fp1", "F7", "F3", "T7", "C3", "P7", "P3", "O1")
 RIGHT = ("Fp2", "F8", "F4", "T8", "C4", "P8", "P4", "O2")
-JUDGED = {"total": "Total persistence", "entropy": "Persistent entropy"}  # shown; the CSV has all measures
+SHOWN = {"longest": "Longest loop", "total": "Total persistence"}  # shown; the CSV has all measures
 
 
 # ---- one patient ------------------------------------------------------------------------------------
@@ -134,17 +134,15 @@ def rows(excess: np.ndarray, names: tuple, groups: tuple, y: np.ndarray | None, 
         for kind, place, w in places():
             h = excess[..., j] @ w
             x = h.mean(axis=1)
-            r = {"measure": m, "kind": kind, "place": place, "n": len(x),
+            r = {"measure": m, "kind": kind, "place": place,
                  "reliability": reliability(h, 2)["reliability"] if len(x) >= 20 else float("nan")}
             r.update(q(x))
             if y is not None:
                 ok = np.isfinite(y)
                 rng = np.random.default_rng([seed, j])  # the same patients are drawn for every place
                 g = y[ok].astype(int)
-                d = describe(x[ok], g, sex[ok], groups, np.bincount(g, minlength=len(groups)), min_group, n_boot, rng)
-                small = any(isinstance(v["n"], str) or v["n"] < 5 for v in d["groups"].values())
-                for name, v in d["groups"].items():
-                    r[f"{name} n"] = "" if small else v["n"]  # one small group could be worked out from the others
+                d = describe(x[ok], g, sex[ok], groups, dict.fromkeys(groups), min_group, n_boot, rng)
+                for name, v in d["groups"].items():  # group sizes: only in the study's own summary
                     if "q25_q50_q75" in v:
                         r.update(zip((f"{name} q25", f"{name} median", f"{name} q75"), v["q25_q50_q75"]))
                 if "auroc_alone" in d:
@@ -161,7 +159,7 @@ def text(rs: list[dict], n: int | str, state: str, groups: tuple) -> list[str]:
     out = ["Signal part by place on the head: data minus linear surrogates, 0 = like a steady linear signal",
            "Description only. Many places are shown and no correction is made: an interval without 0 is not a test.",
            f"{n} patients. {state}"]  # fmt: skip
-    for m, label in JUDGED.items():
+    for m, label in SHOWN.items():
         out += ["", label, f"  {'place':18s}{'repeatable':>11s}{'all':>8s}" + ("".join(f"{g:>9s}" for g in groups)
                 + "   trend (SD per step)" if groups else "")]  # fmt: skip
         for r in rs:
@@ -184,19 +182,19 @@ def draw(src: Path, dst: Path) -> None:
 
     plt.rcParams.update({"font.size": 8, "axes.titlesize": 9, "font.family": "sans-serif"})
     with open(src, newline="", encoding="utf-8") as fh:
-        rs = [r for r in csv.DictReader(fh) if r["kind"] == "electrode" and r["measure"] in JUDGED]
+        rs = [r for r in csv.DictReader(fh) if r["kind"] == "electrode" and r["measure"] in SHOWN]
     num = lambda s: float(s) if s not in ("", "<5") else np.nan  # noqa: E731
     get = lambda m, col: np.array([num(next(r.get(col, "") for r in rs if r["measure"] == m and r["place"] == e))  # noqa: E731
                                    for e in ELECTRODES])  # fmt: skip
     groups = [c[: -len(" median")] for c in rs[0] if c.startswith("CPC") and c.endswith(" median")]
-    cols = [(g, f"{g} median") for g in groups if np.isfinite(get("total", f"{g} median")).any()]
-    trend = np.isfinite(get("total", "trend_sd_per_step")).any()
+    cols = [(g, f"{g} median") for g in groups if np.isfinite(get("longest", f"{g} median")).any()]
+    trend = np.isfinite(get("longest", "trend_sd_per_step")).any()
     cols = cols or [("All patients", "median")]
     nc = len(cols) + trend
     # one scale for both trends: with its own scale, chance in one measure would look like an effect
-    step = max(0.2, *(np.nanmax(np.abs(get(m, "trend_sd_per_step"))) for m in JUDGED)) if trend else None
-    fig, axs = plt.subplots(len(JUDGED), nc, figsize=(max(3.6, 1.75 * nc + 0.5), 3.8), squeeze=False, layout="constrained")
-    for i, (m, label) in enumerate(JUDGED.items()):
+    step = max(0.2, *(np.nanmax(np.abs(get(m, "trend_sd_per_step"))) for m in SHOWN)) if trend else None
+    fig, axs = plt.subplots(len(SHOWN), nc, figsize=(max(3.6, 1.75 * nc + 0.5), 3.8), squeeze=False, layout="constrained")
+    for i, (m, label) in enumerate(SHOWN.items()):
         rel = get(m, "reliability")
         blocks = [(cols, "Median, data\nminus surrogates", 0)]
         if trend:
@@ -320,18 +318,18 @@ def main(argv: list[str] | None = None) -> int:
         y, ok = np.full(len(keep), np.nan), np.isfinite(cpc)
         y[ok], groups = groups_of(cpc[ok], mg)
         sex = covariates(cfg, keep)[0]
-        state = f"CPC groups under {mg} patients are not shown; the trend (adjusted for sex) needs all of them."
+        state = f"CPC groups under {mg} patients are not shown; the trend (adjusted for sex and electrode layout) needs all of them."
     rs = rows(np.array(excess), NAMES, groups, y, sex, mg, a.boot, cfg.project.seed)
 
     # 3. write
-    out = paths.results / "export" / ("head_map_test" if a.limit else "head_map")
+    out = paths.results / ("head_map_test" if a.limit else "export/head_map")
     out.mkdir(parents=True, exist_ok=True)
     cell = lambda k, v: "" if v is None or (isinstance(v, float) and not np.isfinite(v)) else (  # noqa: E731
         f"{v:.4f}" if isinstance(v, float) else show(v) if isinstance(v, int) else str(v))  # fmt: skip
-    columns = list(dict.fromkeys(("measure", "kind", "place", "n", "reliability", "median", "q25", "q75",
+    columns = list(dict.fromkeys(("measure", "kind", "place", "reliability", "median", "q25", "q75",
                                   *(k for r in rs for k in r))))  # fmt: skip
     table = [columns] + [[cell(k, r.get(k)) for k in columns] for r in rs]
-    lines = text(rs, len(keep), state, groups)
+    lines = text(rs, near(len(keep), json.loads((study / "milestone1.json").read_text(encoding="utf-8"))["n"]), state, groups)
     check([*lines, *(",".join(r) for r in table)], identifiers(cfg), "head map")
     with open(out / "head_map.csv", "w", newline="", encoding="utf-8") as fh:
         csv.writer(fh).writerows(table)
@@ -341,7 +339,7 @@ def main(argv: list[str] | None = None) -> int:
         draw(out / "head_map.csv", out / "head_map.png")
     except ImportError:
         print("\nNo figure: matplotlib is missing. Install it, or draw it outside with --draw head_map.csv")
-    print(f"\nfor export (read it first): {out}")
+    print(f"\nfor export (read it first): {out}" if not a.limit else "\nTEST: do not take these files out")
     return 0
 
 

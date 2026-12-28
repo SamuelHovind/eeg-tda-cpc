@@ -1,6 +1,7 @@
 """Milestone 1: which loop measures are good enough to be tested against CPC? Reads no CPC.
 
-A measure goes on when it is
+The same five standard measures are judged in both parts. The first, the longest loop, is the MAIN
+measure: it alone gives the verdict of its part. The other four are compared with it. Each goes on when it is
   reliable     repeatability of the two halves of the recording >= min_reliability
 and, for the coupling part, when the networks themselves hold coupling:
   measurable   more patients have links above their surrogates than below (min_excess)
@@ -43,24 +44,26 @@ from eegtda.connectivity.pooled import choose_windows, pair_dominance
 from eegtda.paths import Paths
 from eegtda.stats.prediction import cv_r2
 from eegtda.topology.graph_topology import DISTANCE_QUARTILE, residual
-from eegtda.topology.m1 import JUDGED as COUPLING_JUDGED
+from eegtda.topology.m1 import STANDARD as COUPLING_STANDARD
 from eegtda.topology.m1 import thresholds
-from eegtda.topology.one_electrode import JUDGED as SIGNAL_JUDGED
 from eegtda.topology.one_electrode import MEASURES as SIGNAL_ALL
+from eegtda.topology.one_electrode import STANDARD as SIGNAL_STANDARD
 from eegtda.topology.one_electrode import key
+from eegtda.utils.files import whole
 
 NETWORK = ("mean_coupling", "clustering", "modularity", "efficiency", "fiedler", "link_spread", "strength_spread",
            "pair_count", "pair_dominance", "coupling_nearest", "coupling_near", "coupling_far", "coupling_farthest",
            "mean_delta_coupling")  # fmt: skip
 FACTS = ("suppression", "log_recorded_min", "span_min", "day")
 ORDINARY = (*NETWORK, *SIGNAL_MEASURES, *FACTS)
+SIMPLE = ("mean_coupling", "coupling_nearest", "coupling_near", "coupling_far", "coupling_farthest", *SIGNAL_MEASURES, *FACTS)
 BLOCKS = ("betti0", "triangles", "four_cliques")
 MINUTES = (6, 8, 10, 12, 14, 16, 20)
 LITTLE_SUPPRESSION = 0.05  # share of the time
 
 # name in the reports -> key in the patient's data; `<key>_half` holds the two halves
 COUPLING = {
-    **{f"coupling_{c.removesuffix('_avg')}": f"m1_ta_{c}" for c in (*COUPLING_JUDGED, "entropy_avg", "landscape_avg", "count_avg")},
+    **{f"coupling_{c.removesuffix('_avg')}": f"m1_ta_{c}" for c in COUPLING_STANDARD},
     **{f"coupling_{c}_{b}": f"m1_{k}_{c}_avg" for b, k in (("distance_corrected", "dist"), ("theta", "theta"),
                                                           ("alpha", "alpha"), ("delta", "delta")) for c in ("longest", "total")},
     "coupling_longest_single": "m1_ta_maxlog", "coupling_loop_electrodes": "m1_ta_loop_nodes",
@@ -68,8 +71,9 @@ COUPLING = {
 SIGNAL = {**{f"signal_{c}": key(c) for c in SIGNAL_ALL}, "signal_all19_betti0": "dl_betti0"}
 OTHER = {**{b: f"x_{b}" for b in BLOCKS}, **{f"mean_coupling_{b}": f"x_mean_{b}" for b in ("theta", "alpha", "delta")}}
 MEASURES = {**COUPLING, **SIGNAL, **OTHER}
-JUDGED = {"coupling": tuple(f"coupling_{c.removesuffix('_avg')}" for c in COUPLING_JUDGED),
-          "signal": tuple(f"signal_{c}" for c in SIGNAL_JUDGED)}  # fmt: skip
+COMPARED = {"coupling": tuple(f"coupling_{c.removesuffix('_avg')}" for c in COUPLING_STANDARD),
+            "signal": tuple(f"signal_{c}" for c in SIGNAL_STANDARD)}  # fmt: skip
+MAIN = {part: names[0] for part, names in COMPARED.items()}  # the verdict of each part rests on this one
 
 
 def part_of(name: str) -> str:
@@ -196,6 +200,14 @@ def ordinary_names(signal: bool) -> tuple[str, ...]:
     return (*ORDINARY, *SPATIAL_MEASURES) if signal else ORDINARY
 
 
+def ordinary_repeatability(halves: np.ndarray, signal: bool) -> dict[str, float]:
+    """How repeatable the ordinary measures are (median and lowest quarter; the FACTS left out). When they
+    are noisy, a loop measure of the same thing can seem to add to them."""
+    r = [reliability(halves[:, :, i].T, 2)["reliability"] for i, n in enumerate(ordinary_names(signal)) if n not in FACTS]
+    r = [0.0 if x != x else x for x in r]  # no agreement at all
+    return {"median": float(np.median(r)), "lowest_quarter": float(np.quantile(r, 0.25))}
+
+
 def rank_normal(x: np.ndarray) -> np.ndarray:
     """Columns replaced by normal scores of their ranks: no outliers, any monotone relation linear."""
     return ndtri((np.apply_along_axis(rankdata, 0, np.asarray(x, float)) - 0.5) / len(x))
@@ -301,15 +313,15 @@ def analyse(ps: list[dict], rules: dict) -> dict[str, Any]:
                              "sd": float(y[ok].std()) if ok.any() else None, "reliability": rel["reliability"],
                              "reliability_ci": rel["reliability_ci"]}  # fmt: skip
         rep["measures"][name] = v
-        if name not in JUDGED.get(part, ()):
+        if name not in COMPARED.get(part, ()):
             continue
         whole, halves = lists[part]
-        v["role"] = "judged"
+        v["role"] = "main" if name == MAIN[part] else "compared"
         v["unique"] = uniqueness(y[ok], h[ok], whole[ok], halves[:, ok], rel)
-        if part == "coupling":
+        if name == MAIN["coupling"]:
             v["unique_beyond_building_blocks"] = uniqueness(y[ok], h[ok], np.hstack([whole, blocks])[ok],
                                                             np.concatenate([halves, blocks_h], axis=2)[:, ok], rel)  # fmt: skip
-        else:
+        if part == "signal":
             c = calm & ok
             v["reliability_little_suppression"] = reliability(h[c])["reliability"] if c.sum() >= 50 else None
         rho = {m: spearman(y, whole[:, i]) for i, m in enumerate(ordinary_names(part == "signal"))}
@@ -320,6 +332,7 @@ def analyse(ps: list[dict], rules: dict) -> dict[str, Any]:
         rep["goes_on"] += [] if why else [name]
     rep["enough_patients_for_unique"] = len(pop) >= int(g["min_patients_unique"])
     rep["ordinary_measures"] = {part: x[0].shape[1] for part, x in lists.items()}
+    rep["ordinary_repeatability"] = {part: ordinary_repeatability(x[1], part == "signal") for part, x in lists.items()}
     return rep
 
 
@@ -333,8 +346,8 @@ def table(rep: dict[str, Any]) -> list[str]:
     out += [f"  coupling 4-13 Hz: measurable {'yes' if m['measurable'] else 'NO'} (excess {m['excess']:+.2f}), "
             f"calibrated {'yes' if m['calibrated'] else 'NO'} (links below surrogates {m['links_below_surrogates']:.3f})",
             "  excess in other bands: " + ", ".join(f"{b} {rep[f'coupling_{b}']['excess']:+.2f}" for b in ("theta", "alpha", "delta")),
-            "", f"  {'judged':20s}{'repeatable (95 % interval)':>30s}{'unique':>8s}   decision"]  # fmt: skip
-    shown = {n: v for n, v in rep["measures"].items() if v.get("role") == "judged"}
+            "", f"  {'measure':20s}{'repeatable (95 % interval)':>30s}{'unique':>8s}   decision"]  # fmt: skip
+    shown = {n: v for n, v in rep["measures"].items() if "role" in v}
     for n, v in shown.items():
         ci = v["reliability_ci"]
         out.append(f"  {n:20s}{f(v['reliability']):>12s} ({f(ci[0]).strip()} to {f(ci[1]).strip()}){'':4s}{f(v['unique']):>8s}   {v['decision']}")
@@ -342,6 +355,11 @@ def table(rep: dict[str, Any]) -> list[str]:
             out.append(f"  {'':20s}unique beyond triangles, 4-cliques and Betti-0 too: {f(v['unique_beyond_building_blocks']).strip()}")
         if "reliability_little_suppression" in v:
             out.append(f"  {'':20s}repeatable in patients suppressed under {LITTLE_SUPPRESSION:.0%} of the time: {f(v['reliability_little_suppression']).strip()}")
+    q = rep["ordinary_repeatability"]
+    out += ["  the first of each part is the main measure; the others are compared with it",
+            "  repeatability of the ordinary measures, median (lowest quarter): "
+            + ", ".join(f"{p} {f(v['median']).strip()} ({f(v['lowest_quarter']).strip()})" for p, v in q.items()),
+            "    about 0.9: noise explains few false `adds`; about 0.7: many (docs, 3)"]  # fmt: skip
     if not rep["enough_patients_for_unique"]:
         out.append("  too few patients for `unique`: it is too high here")
     rest = [f"{n} {f(v['reliability']).strip()}" for n, v in rep["measures"].items() if n not in shown]
@@ -353,6 +371,6 @@ def run(cfg: Config, rules: dict) -> dict[str, Any]:
     ids = eligible_ids(cfg)
     rep = {"minutes": minutes_table(cfg, ids), **analyse(load(cfg, ids), rules)}
     f = Path(Paths.from_config(cfg).results) / "study" / "milestone1.json"
-    f.parent.mkdir(parents=True, exist_ok=True)
-    f.write_text(json.dumps(rep, indent=1, default=float), encoding="utf-8")
+    with whole(f) as out:
+        out.write(json.dumps(rep, indent=1, default=float).encode())
     return rep

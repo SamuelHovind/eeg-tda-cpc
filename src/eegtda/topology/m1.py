@@ -6,10 +6,12 @@ chosen. Every measure is the value of the network minus the median of the patien
 which go through identical steps. A single chance link can close a 4-electrode loop, so each value is
 the mean over AVG_DRAWS copies of the network with its own noise level added.
 
-  longest_avg    log(death / birth) of the longest loop       judged
-  total_avg      sum of all bar lengths (Betti-1 curve area)  judged
-  entropy_avg, landscape_avg, count_avg, maxlog               reported
-  curve, vec     Betti-1 at every rank; landscapes and persistence image (for classify.py)
+  longest_avg    log(death / birth) of the longest loop: the MAIN measure of the part
+  total_avg      sum of all bar lengths (area under the Betti-1 curve)
+  entropy_avg    persistent entropy of the bar lengths
+  number_avg     mean number of open loops at COUNT_DENSITIES
+  landscape_avg  area under all persistence landscapes
+  maxlog         the longest loop without the noisy copies; curve: Betti-1 at every rank
   loop_nodes     electrodes in the shortest cycle through the link that opens the longest loop; 4 is
                  also what ONE lagged source pair gives through volume conduction
 
@@ -26,15 +28,11 @@ from typing import Any
 import numpy as np
 
 from eegtda.topology.graph_topology import EDGES, N_EDGES, edge_ranks, loop_bars, residual
-from eegtda.topology.vectors import image, landscapes
 
-JUDGED = ("longest_avg", "total_avg")
-READOUTS = (*JUDGED, "entropy_avg", "count_avg", "landscape_avg", "maxlog")  # in the order of `summary`
+STANDARD = ("longest_avg", "total_avg", "entropy_avg", "number_avg", "landscape_avg")  # the main measure first
+READOUTS = (*STANDARD, "maxlog")  # in the order of `summary`
 AVG_DRAWS = 20
 COUNT_DENSITIES = (0.05, 0.10, 0.15, 0.20, 0.25)
-GRID = np.linspace(0.02, 0.8, 40)  # share of edges included
-BIRTH, LENGTH = np.linspace(0.02, 0.68, 12), np.linspace(0.02, 0.42, 9)
-N_VECTOR = GRID.size * 3 + BIRTH.size * LENGTH.size
 
 
 def thresholds(vals: np.ndarray, alpha: float = 0.05, axis: int = 0) -> tuple[np.ndarray, np.ndarray]:
@@ -53,18 +51,17 @@ def bar_ranks(z: np.ndarray, distance: bool = False) -> np.ndarray:
 
 
 def summary(z: np.ndarray, distance: bool = False) -> np.ndarray:
-    """[longest log ratio, total persistence, entropy, mean loop count at COUNT_DENSITIES, landscape
-    area, then Betti-1 at every rank, three landscapes and the persistence image] of one network."""
+    """STANDARD, then Betti-1 at every rank, of one network."""
     d, e = bar_ranks(z, distance), N_EDGES
     if not d.size:
-        return np.zeros(5 + e + N_VECTOR)
+        return np.zeros(len(STANDARD) + e)
     ranks = np.arange(1, e + 1)
     curve = ((d[:, :1] <= ranks) & (d[:, 1:] > ranks)).sum(axis=0)
     cuts = np.rint(np.array(COUNT_DENSITIES) * e).astype(int)
     x = (d[:, 1] - d[:, 0]) / e
     p = x / x.sum()
     return np.array([np.log(d[:, 1] / d[:, 0]).max(), x.sum(), -(p * np.log(p)).sum(), curve[cuts - 1].mean(),
-                     (x**2).sum() / 4, *curve, *landscapes(d / e, GRID), *image(d / e, BIRTH, LENGTH)])  # fmt: skip
+                     (x**2).sum() / 4, *curve])  # fmt: skip
 
 
 def loop_nodes(z: np.ndarray) -> float:
@@ -94,13 +91,13 @@ def score(z: np.ndarray, surrogates: np.ndarray, rng: np.random.Generator, dista
     nets = np.vstack([np.asarray(z, dtype=float)[None], s])
     sd = s.std(axis=0)
     raw = np.array([summary(v, distance)[0] for v in nets])
-    avg = np.zeros((len(nets), 5 + nets.shape[1] + N_VECTOR))
+    avg = np.zeros((len(nets), len(STANDARD) + nets.shape[1]))
     for _ in range(AVG_DRAWS):
         avg += [summary(v, distance) for v in nets + sd * rng.normal(size=nets.shape)]
     avg /= AVG_DRAWS
-    cols = dict(zip(READOUTS, (*avg[:, :5].T, raw)))
+    cols = dict(zip(READOUTS, (*avg[:, : len(STANDARD)].T, raw)))
     out: dict[str, Any] = {}
-    out["curve"], out["vec"] = np.split(avg[0, 5:] - avg[1:, 5:].mean(axis=0), [nets.shape[1]])
+    out["curve"] = avg[0, len(STANDARD) :] - avg[1:, len(STANDARD) :].mean(axis=0)
     for k, v in cols.items():
         out[k] = float(v[0] - np.median(v[1:]))
         out[f"{k}_p_upper"] = float((1 + np.sum(v[1:] >= v[0])) / len(v))
@@ -117,8 +114,8 @@ def patient_readouts(conn: dict[str, np.ndarray], rng: np.random.Generator) -> d
             continue
         sc = score(conn[f"pn_{src}_z"], conn[f"pn_{src}_surrogates"], rng, distance)
         halves = [score(conn[f"pn_{src}_halves"][i], conn[f"pn_{src}_half_surrogates"][i], rng, distance) for i in range(2)]
-        if name != "ta":  # the long vectors are used for the main band only
-            sc.pop("curve"), sc.pop("vec")
+        if name != "ta":  # used for the main band only
+            sc.pop("curve")
         out.update({f"m1_{name}_{k}": np.asarray(v) for k, v in sc.items()})
         out.update({f"m1_{name}_{k}_half": np.array([h[k] for h in halves], dtype=float) for k in READOUTS})
     if out:

@@ -16,7 +16,7 @@ def cohort(n=260, seed=0, own=0.0, by_severity=0.0, noise=0.4):
     load = {k: rng.normal(size=(4, d)) for k, d in (("sig", 14), ("sp", 20), ("net", 1))}
     severity = f @ [0.8, 0.5, 0, 0] + by_severity * mine + rng.logistic(size=n)
     cpc = np.array([1, 2, 3, 4, 5])[np.digitize(severity, np.quantile(severity, [0.2, 0.4, 0.52, 0.7]))]
-    judged = [m.MEASURES[k] for v in m.JUDGED.values() for k in v]
+    judged = [m.MEASURES[k] for v in m.COMPARED.values() for k in v]
     ps = []
     for i in range(n):
         p = {"id": f"patient-{i:03d}", "pn_recorded_min": 20.0, "pn_n_recordings": 1.0, "pn_usable_min": 15.0}
@@ -37,21 +37,30 @@ def cohort(n=260, seed=0, own=0.0, by_severity=0.0, noise=0.4):
             base = f[i] @ [0.5, 0.5, 0.5, 0.5]
             h = two(np.sqrt(1 - own) * base + np.sqrt(own) * mine[i] if k in judged else base, 0.5)
             p[k], p[f"{k}_half"] = h.mean(), h
-        p["m1_ta_curve"], p["m1_ta_vec"] = rng.normal(size=N_EDGES), rng.normal(size=5)
-        p["e1_vec"], p["e1_vec_surr"] = rng.normal(size=60), rng.normal(size=60)
+        p["m1_ta_curve"] = rng.normal(size=N_EDGES)
+        p["e1_curve"], p["e1_curve_surr"] = rng.normal(size=40), rng.normal(size=40)
         ps.append(p)
     return ps, pd.Series(cpc.astype(float), index=[p["id"] for p in ps])
 
 
-def use(monkeypatch, ps, cpc):
-    """Let the CPC test read these patients instead of files."""
-    from eegtda import cpc_test
-    from eegtda.cohort import metadata
+def use(cfg, ps, cpc, sex=None):
+    """Write these patients as Stages 0, 3 and 4 leave them, each table in another order."""
+    from eegtda.paths import Paths
+    from eegtda.pipeline import _mark
+    from eegtda.utils.files import save_npz
 
-    ids = [p["id"] for p in ps]
-    sex = {k: i % 2 for i, k in enumerate(ids)}
-    monkeypatch.setattr(metadata, "eligible_ids", lambda cfg: ids)
-    monkeypatch.setattr(metadata, "load_outcomes", lambda cfg: pd.DataFrame({"patient_id": ids, "cpc": cpc.to_numpy()}))
-    monkeypatch.setattr(cpc_test, "load", lambda cfg, ids: ps)
-    monkeypatch.setattr(cpc_test, "covariates", lambda cfg, who: (
-        np.array([[sex[k]] for k in who], float), np.array([sex[k] for k in who])))
+    paths, ids, rng = Paths.from_config(cfg), [p["id"] for p in ps], np.random.default_rng(0)
+    sex = sex or {k: "male" if i % 2 else "female" for i, k in enumerate(ids)}
+    mix = lambda: [ids[i] for i in rng.permutation(len(ids))]  # noqa: E731
+    paths.cohort_dir.mkdir(parents=True, exist_ok=True)
+    a, b, c = mix(), mix(), mix()
+    pd.DataFrame({"patient_id": a, "sex": [sex[k] for k in a], "eligible": True}).to_parquet(paths.patients_table)
+    pd.DataFrame({"patient_id": b, "cpc": [float(cpc[k]) for k in b]}).to_parquet(paths.outcomes_table)
+    pd.DataFrame({"patient_id": c, "recording_id": [f"rec-{k}" for k in c], "file_order": 0, "analysed": True, "layout_id": "L",
+                  "in_analysis_days": True, "eeg_complete": True, "duplicate_of": "", "possible_duplicate": False}
+                 ).to_parquet(paths.recordings_table)  # fmt: skip
+    for p in ps:
+        save_npz(paths.connectivity(p["id"]), {k: np.asarray(v) for k, v in p.items() if k.startswith(("pn_", "dl_spatial"))})
+        save_npz(paths.topology(p["id"]), {k: np.asarray(v) for k, v in p.items() if k.startswith(("m1_", "e1_", "dl_")) and "spatial" not in k})
+        for s in (1, 2, 3, 4):
+            _mark(cfg, s, p["id"])

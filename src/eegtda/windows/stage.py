@@ -53,8 +53,13 @@ def run(cfg: Config, patient_id: str | None = None) -> None:
     paths = Paths.from_config(cfg)
     rec = index_recordings(cfg)
     rec = rec[(rec["patient_id"] == patient_id) & rec["analysed"]].sort_values("file_order")
-    tables = [windows_for_recording(cfg, patient_id, row) for row in rec.itertuples(index=False)
-              if paths.harmonized_meta(str(row.recording_id)).exists()]  # else Stage 1 could not clean it  # fmt: skip
+    tables = []
+    for row in rec.itertuples(index=False):
+        rid = str(row.recording_id)
+        if paths.harmonized_meta(rid).exists():
+            tables.append(windows_for_recording(cfg, patient_id, row))
+        elif not paths.harmonized_skip(rid).exists():  # Stage 1 neither cleaned it nor said why not
+            raise RuntimeError("Stage 1 has not finished this patient")
     out = pd.concat(tables, ignore_index=True) if tables else pd.DataFrame({c: [] for c in WINDOW_COLUMNS})
     out["window_id"] = np.arange(len(out), dtype=np.int64)
     with whole(paths.windows(patient_id)) as f:

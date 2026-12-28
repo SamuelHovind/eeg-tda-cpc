@@ -423,8 +423,12 @@ def build_patient_tables(cfg: Config) -> dict[str, int]:
                 **feats,
             }
         )
-    _tolerate(cfg, unresolved + bad_json, len(meta),
-              "recording(s) with a missing EDF/JSON file or an unreadable JSON sidecar; left out")  # fmt: skip
+    n_patients = pd.DataFrame(rows, columns=["edf_path", "patient_id"]).groupby("edf_path")["patient_id"].nunique()
+    shared = set(n_patients.index[n_patients > 1])  # one file, several patients: nobody can tell whose it is
+    n_shared = sum(r["edf_path"] in shared for r in rows)
+    rows = [r for r in rows if r["edf_path"] not in shared]
+    _tolerate(cfg, unresolved + bad_json + n_shared, len(meta),
+              "recording(s) with a missing EDF/JSON file, an unreadable JSON sidecar or an EDF listed for several patients; left out")  # fmt: skip
 
     recordings = pd.DataFrame(rows)
     recordings["edf_duration_s"] = recordings["edf_duration_s"].fillna(recordings["json_duration_s"])
@@ -469,7 +473,7 @@ def build_patient_tables(cfg: Config) -> dict[str, int]:
     summary = {
         "n_patients": len(patients),
         "n_recordings": len(recordings),
-        "n_recordings_left_out": unresolved + bad_json,
+        "n_recordings_left_out": unresolved + bad_json + n_shared,
         "n_cpc_missing": int(outcomes["cpc"].isna().sum()),
         "n_recordings_eeg_incomplete": int((~recordings["eeg_complete"]).sum()),
         "n_recordings_non_uv_or_unknown_unit": int((recordings["eeg_unit_scale_to_uv"] != 1.0).sum()),
@@ -481,7 +485,7 @@ def build_patient_tables(cfg: Config) -> dict[str, int]:
         "n_patients_eligible": int(patients["eligible"].sum()),
     }
     log.info("Stage 0 ingestion: %s", summary)
-    extra = {**facts, "n_files_not_found": unresolved, "n_json_unreadable": bad_json,
+    extra = {**facts, "n_files_not_found": unresolved, "n_json_unreadable": bad_json, "n_edf_of_several_patients": n_shared,
              "unused_channels": dict(sorted(unused.items(), key=lambda kv: -kv[1]))}  # fmt: skip
     (paths.cohort_dir / "summary.json").write_text(json.dumps({**summary, **extra}, indent=1), encoding="utf-8")
     return summary

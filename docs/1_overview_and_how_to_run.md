@@ -12,7 +12,11 @@ It is answered in two parts, each with its own verdict:
 | **Coupling** | one of the 19 electrodes | a ring of coupled electrodes without shortcuts across it |
 | **Signal** | one moment of one electrode | a pattern the signal keeps returning to |
 
-Measures that are repeatable are then tested once: do they add to the ordinary measures in explaining the outcome (CPC at discharge: 1-2 / 3 / 4-5)?
+Two things are answered per part:
+- **The verdict:** does the main measure, the longest loop, add to the ordinary measures in explaining the outcome (CPC at discharge: 1-2 / 3 / 4-5)?
+- **Feasibility:** how do five standard topological measures perform (repeatable, own information, relation to CPC, added value)?
+
+The CPC test is run once, and only for measures that are repeatable.
 
 "Not shown" is also a valid answer. It does not prove that nothing is there, because the number of patients limits what can be found.
 
@@ -40,17 +44,18 @@ python scripts/env_check.py        # last line starts with "OK for the pipeline"
 ```bash
 python -m eegtda.preflight --config configs/viking.yaml   # ends with "preflight OK"
 ```
-Expected: 2799 files, 1258 patients, about 551 selected. Clearly other numbers mean a wrong path or column.
+Expected: 2799 files, 1258 patients, 2612 files with all 19 electrodes. Clearly other numbers mean a wrong path or column. (After Stage 0, about 551 patients are selected.)
 
-**4. Small test.** 20 patients, in folders of its own (`..._test`). It cannot run the CPC test. Delete the test folders afterwards.
+**4. Small test.** 20 patients, in folders of its own (`..._test`). It cannot run the CPC test. Its files must not be taken out; delete the test folders afterwards.
 ```bash
 python -m eegtda.study --config configs/viking.yaml --jobs 2 --limit 20
+rm -r data/interim_test data/processed_test results_test
 ```
 **5. Run the main part.** It never uses CPC to judge a measure.
 ```bash
 nohup python -m eegtda.study --config configs/viking.yaml --jobs 2 > study.log 2>&1 &
 ```
-The command prints only a job number; the text goes to `study.log`. A second start in the same output folder is refused. Start with 2 jobs, because Stage 1 needs up to about 2.2 GB per job for 24-hour files. From Stage 3 it can be stopped (`kill` and the job number) and started again with 4 jobs.
+The command prints only a job number; the text goes to `study.log`. A second start in the same output folder is refused. Start with 2 jobs, because Stage 1 needs up to about 2.2 GB per job for 24-hour files. From Stage 3 it can be stopped with `kill %1` (same terminal) or `pkill -f eegtda.study`; wait two minutes, then start it again with 4 jobs.
 
 **6. Follow it.** Shows progress, never results.
 ```bash
@@ -72,7 +77,8 @@ python scripts/topology_steps.py --config configs/viking.yaml         # ordinary
 | Situation | What to do |
 |---|---|
 | It stopped | Give the same command again. Finished patients are kept |
-| "NOT FINISHED: ... stopped by a program error" | Give the same command again; those patients are tried once more. If it stays, see `results/failures/`. `--cpc --accept-failed` leaves them out |
+| "... stopped by a program error" | Give the same command again; those patients are tried once more. The run stops before the recording length is chosen if more than 1 % of the patients failed. If it stays, see `results/failures/`; `--accept-failed` goes on without them |
+| "another set of patients" | Some files could not be reached, or the metadata changed. Check the drive and give the command again |
 | New terminal | Repeat the `source` and `export` lines first |
 | Changed code or settings | The program refuses to continue in the old output folder. Use new, empty output folders (`paths` in `configs/viking.yaml`) |
 | Which data were used, and why not the rest | `results/export/study/data_use.txt` |
