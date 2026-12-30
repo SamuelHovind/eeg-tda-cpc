@@ -103,7 +103,8 @@ def network_arrays(cfg: Config, patient_id: str, rows: pd.DataFrame, info: dict[
     bins.update({k: (freqs >= float(lo)) & (freqs < float(hi)) for k, (lo, hi) in cfg.connectivity.subbands_hz.items()})
     rng = make_rng(cfg.project.seed, "stage3", patient_id, "pooled_surrogates")
     pn = patient_network(stats, cfg.connectivity.n_surrogates, rng, bins)
-    if len(delta) >= 2:
+    d2 = (len(delta) + 1) // 2  # both halves need 4 blocks for surrogates that differ
+    if min((sum(len(s["b1"]) for s in p) for p in (delta[:d2], delta[d2:])), default=0) >= 4:
         dn = patient_network(delta, cfg.connectivity.n_surrogates, rng, {"delta": None})
         pn.update({k: v for k, v in dn.items() if k != "n_blocks"})
     out = {f"pn_{k}": np.asarray(v, dtype=np.float32 if "surrogates" in k else float) for k, v in pn.items()}

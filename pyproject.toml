@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "eegtda"
-version = "1.1.0"
+version = "1.1.4"
 description = "Do topological measures of EEG after cardiac arrest give reliable information that ordinary measures do not?"
 readme = "README.md"
 requires-python = ">=3.9"  # the secure environment has Python 3.9

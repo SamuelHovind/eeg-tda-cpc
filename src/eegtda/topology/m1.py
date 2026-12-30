@@ -14,6 +14,10 @@ the mean over AVG_DRAWS copies of the network with its own noise level added.
   maxlog         the longest loop without the noisy copies; curve: Betti-1 at every rank
   loop_nodes     electrodes in the shortest cycle through the link that opens the longest loop; 4 is
                  also what ONE lagged source pair gives through volume conduction
+  longest5_avg   as longest_avg, but only loops of at least LONG_LOOP electrodes count (0 if there are
+                 none), so that the 4-electrode loop of one source pair does not; it cannot see a real
+                 ring of 4. Main band only, reported only
+  loop4_surr     share of the patient's surrogates whose longest loop has 4 electrodes
 
 Bands (patient_readouts): 4-13 Hz (`ta`, the main one), theta, alpha, delta, and `dist`: 4-13 Hz with the
 mean of each quartile of electrode distance removed as well. That
@@ -27,12 +31,13 @@ from typing import Any
 
 import numpy as np
 
-from eegtda.topology.graph_topology import EDGES, N_EDGES, edge_ranks, loop_bars, residual
+from eegtda.topology.graph_topology import EDGES, N_EDGES, N, edge_ranks, loop_bars, residual
 
 STANDARD = ("longest_avg", "total_avg", "entropy_avg", "number_avg", "landscape_avg")  # the main measure first
 READOUTS = (*STANDARD, "maxlog")  # in the order of `summary`
 AVG_DRAWS = 20
 COUNT_DENSITIES = (0.05, 0.10, 0.15, 0.20, 0.25)
+LONG_LOOP = 5  # electrodes
 
 
 def thresholds(vals: np.ndarray, alpha: float = 0.05, axis: int = 0) -> tuple[np.ndarray, np.ndarray]:
@@ -64,40 +69,55 @@ def summary(z: np.ndarray, distance: bool = False) -> np.ndarray:
                      (x**2).sum() / 4, *curve])  # fmt: skip
 
 
-def loop_nodes(z: np.ndarray) -> float:
-    """Length of the shortest cycle through the edge that opens the longest loop (NaN: no loop)."""
-    d = bar_ranks(z)
-    if not d.size:
-        return float("nan")
-    birth = int(d[np.argmax(d[:, 1] / d[:, 0]), 0])
-    rank = edge_ranks(residual(z))
-    a, b = EDGES[np.flatnonzero(rank == birth)[0]]
-    nb: dict[int, list[int]] = {}
-    for i, j in EDGES[rank < birth]:
-        nb.setdefault(int(i), []).append(int(j))
-        nb.setdefault(int(j), []).append(int(i))
-    dist, queue = {int(a): 1}, [int(a)]
-    for x in queue:  # breadth first; the list grows while it is read
-        for y in nb.get(x, []):
-            if y not in dist:
-                dist[y] = dist[x] + 1
-                queue.append(y)
-    return float(dist.get(int(b), np.nan))
+def cycle_lengths(ranks: np.ndarray) -> np.ndarray:
+    """(M, 171) ranks of M networks -> (M, 171): electrodes in the shortest cycle that the link of rank
+    1, 2, ... closes among the stronger links (infinite: it joins two separate pieces)."""
+    ranks = np.atleast_2d(ranks)
+    row = np.arange(len(ranks))
+    d = np.where(np.eye(N, dtype=bool), 0.0, np.inf)[None].repeat(len(ranks), axis=0)  # links on the shortest path
+    out = np.empty(ranks.shape)
+    for r, link in enumerate(np.argsort(ranks, axis=1).T):
+        a, b = EDGES[link].T
+        out[:, r] = d[row, a, b] + 1
+        da, db = d[row, a], d[row, b]
+        through = np.minimum(da[:, :, None] + db[:, None, :], db[:, :, None] + da[:, None, :]) + 1
+        np.minimum(d, through, out=d)
+    return out
 
 
-def score(z: np.ndarray, surrogates: np.ndarray, rng: np.random.Generator, distance: bool = False) -> dict[str, Any]:
+def longest_loops(nets: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """For each network (M, 171): log(death / birth) of the longest loop of at least LONG_LOOP electrodes
+    (0: none), and the number of electrodes in the longest loop of any size (NaN: no loop)."""
+    ranks = np.array([edge_ranks(residual(z)) for z in nets])
+    long, size = np.zeros(len(nets)), np.full(len(nets), np.nan)
+    for i, (r, length) in enumerate(zip(ranks, cycle_lengths(ranks))):
+        d = loop_bars(r)
+        if d.size:
+            x, n = np.log(d[:, 1] / d[:, 0]), length[d[:, 0] - 1]
+            long[i], size[i] = np.max(x * (n >= LONG_LOOP)), n[x.argmax()]
+    return long, size
+
+
+def score(z: np.ndarray, surrogates: np.ndarray, rng: np.random.Generator, distance: bool = False,
+          long_loops: bool = False) -> dict[str, Any]:  # fmt: skip
     """Excess of each readout over the surrogate median, with rank p-values in both tails."""
     s = np.asarray(surrogates, dtype=float)
     nets = np.vstack([np.asarray(z, dtype=float)[None], s])
     sd = s.std(axis=0)
     raw = np.array([summary(v, distance)[0] for v in nets])
     avg = np.zeros((len(nets), len(STANDARD) + nets.shape[1]))
+    long = np.zeros(len(nets))
     for _ in range(AVG_DRAWS):
-        avg += [summary(v, distance) for v in nets + sd * rng.normal(size=nets.shape)]
+        copies = nets + sd * rng.normal(size=nets.shape)
+        avg += [summary(v, distance) for v in copies]
+        if long_loops:
+            long += longest_loops(copies)[0] / AVG_DRAWS
     avg /= AVG_DRAWS
     cols = dict(zip(READOUTS, (*avg[:, : len(STANDARD)].T, raw)))
     out: dict[str, Any] = {}
     out["curve"] = avg[0, len(STANDARD) :] - avg[1:, len(STANDARD) :].mean(axis=0)
+    if long_loops:
+        cols["longest5_avg"] = long
     for k, v in cols.items():
         out[k] = float(v[0] - np.median(v[1:]))
         out[f"{k}_p_upper"] = float((1 + np.sum(v[1:] >= v[0])) / len(v))
@@ -112,12 +132,15 @@ def patient_readouts(conn: dict[str, np.ndarray], rng: np.random.Generator) -> d
         src, distance = ("ta", True) if name == "dist" else (name, False)
         if f"pn_{src}_z" not in conn:
             continue
-        sc = score(conn[f"pn_{src}_z"], conn[f"pn_{src}_surrogates"], rng, distance)
-        halves = [score(conn[f"pn_{src}_halves"][i], conn[f"pn_{src}_half_surrogates"][i], rng, distance) for i in range(2)]
+        sc = score(conn[f"pn_{src}_z"], conn[f"pn_{src}_surrogates"], rng, distance, name == "ta")
+        halves = [score(conn[f"pn_{src}_halves"][i], conn[f"pn_{src}_half_surrogates"][i], rng, distance, name == "ta") for i in range(2)]
         if name != "ta":  # used for the main band only
             sc.pop("curve")
         out.update({f"m1_{name}_{k}": np.asarray(v) for k, v in sc.items()})
         out.update({f"m1_{name}_{k}_half": np.array([h[k] for h in halves], dtype=float) for k in READOUTS})
+        if name == "ta":
+            out["m1_ta_longest5_avg_half"] = np.array([h["longest5_avg"] for h in halves], dtype=float)
     if out:
-        out["m1_ta_loop_nodes"] = np.asarray(loop_nodes(conn["pn_ta_z"]))
+        size = longest_loops(np.vstack([conn["pn_ta_z"][None], conn["pn_ta_surrogates"]]))[1]
+        out["m1_ta_loop_nodes"], out["m1_ta_loop4_surr"] = np.asarray(size[0]), np.asarray(np.mean(size[1:] == 4))
     return out

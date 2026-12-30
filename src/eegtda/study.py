@@ -60,7 +60,7 @@ def _load(config: str | Path, limit: int | None = None) -> Config:
     with `limit` patients has output folders of its own (`..._test`)."""
     cfg = Config.load(config)
     if limit:
-        own = {k: f"{v}_test" for k, v in dataclasses.asdict(cfg.paths).items()}
+        own = {k: f"{str(v).rstrip(chr(47))}_test" for k, v in dataclasses.asdict(cfg.paths).items()}
         cfg = dataclasses.replace(cfg, paths=dataclasses.replace(cfg.paths, **own), limit=limit)
     f = Paths.from_config(cfg).results / "study" / "minutes.json"
     return dataclasses.replace(cfg, analysis_minutes=_read(f)["minutes"]) if f.exists() else cfg
@@ -169,6 +169,7 @@ def blind_part(config: str, jobs: int, limit: int | None = None, accept_failed: 
                 print(f"STOP: {'<5' if n < 5 else n} patient(s) were stopped by a program error (results/failures/), too many to "
                       "choose the recording length. Give the same command again; if it stays, add --accept-failed.")  # fmt: skip
                 return 1
+            print(data_use.flat_warning(cfg), flush=True)
             choose_minutes(cfg, rules)
             cfg = _load(config, limit)
         run_stage(s, cfg, n_jobs=jobs, resume=True)
@@ -226,6 +227,8 @@ def status(config: str, limit: int | None = None) -> int:
     for s in PER_PATIENT:
         print(f"Stage {s}: {count_done(cfg, s)} of {n} patients")
     d = paths.results / "study"
+    if n and count_done(cfg, 1):
+        print(data_use.flat_warning(cfg) or "electrodes without signal from start to end: none so far")
     print(f"recording length chosen: {cfg.analysis_minutes is not None}")
     print(f"part 1 finished: {(d / 'milestone1.json').exists()}; stopped by a program error: {len(failed_ids(cfg))}")
     print(f"CPC test done: {(d / 'cpc_test.json').exists()}")

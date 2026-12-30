@@ -19,6 +19,7 @@ from eegtda.cohort.reporting import MIN_CELL, mask_row
 from eegtda.config import Config
 from eegtda.paths import Paths
 
+OVERLAP_S = 1.0  # file starts are known to the second
 LOUD = 5  # an electrode this many times stronger than the median electrode is counted
 
 REASONS = {  # Stage 1 codes (preprocessing/harmonize.py) in plain words
@@ -41,6 +42,30 @@ def _block(total: int, parts: dict[str, int]) -> dict[str, Any]:
     if sum(parts.values()) != total:
         raise AssertionError(f"data use: parts add to {sum(parts.values())}, not {total}")
     return {"total": _n(total), **mask_row({k: v for k, v in parts.items() if v})}
+
+
+def _overlapping(rec: pd.DataFrame) -> pd.Series:
+    """Files that start before the file before them (same patient and day) has ended: perhaps a shortened copy."""
+    return rec["gap_from_previous_s"].astype(float) < -OVERLAP_S
+
+
+def flat_all_the_time(cfg: Config) -> tuple[int, int]:
+    """(cleaned files with an electrode that has no signal from start to end, all cleaned files), after
+    Stage 1. No minute of such a file is usable. A dead electrode does this, and so does a recording
+    reference on the scalp that is stored as zeros; the file does not tell which."""
+    from eegtda.preprocessing.harmonize import load_qc
+
+    paths, rec = Paths.from_config(cfg), index_recordings(cfg)
+    rec = rec[rec["analysed"].astype(bool) & rec["patient_id"].isin(eligible_ids(cfg))]
+    ids = [r for r in rec["recording_id"].astype(str) if paths.harmonized_meta(r).exists()]
+    flat = [load_qc(cfg, r)["flat_fraction"] for r in ids]
+    return sum(bool(len(f)) and bool((f[: max(len(f) - 1, 1)] > 0).all()) for f in flat), len(ids)  # the last bin can be cut short
+
+
+def flat_warning(cfg: Config) -> str:
+    """One line for the log and --status; empty if there is no such file."""
+    n, total = flat_all_the_time(cfg)
+    return f"LOOK: {_n(n)} of {_n(total)} cleaned files have an electrode without signal from start to end and cannot be used (docs, 4)." if n else ""
 
 
 def _days(cfg: Config) -> str:
@@ -82,6 +107,7 @@ def selection(cfg: Config) -> dict[str, Any]:
         "hours": {"in all files": round(float(rec["json_duration_s"].sum()) / 3600),
                   "in the selected files": round(float(a["json_duration_s"].sum()) / 3600)},
         "channels not used (number of files)": {k: _n(v) for k, v in s["unused_channels"].items()},
+        "selected files that overlap the file before (perhaps a shortened copy)": _n(int(_overlapping(a).sum())),
         "metadata columns": {"used": ", ".join(s["columns_used"]), "not used": _n(s["n_columns_unused"])},
     }  # fmt: skip
 
@@ -98,7 +124,7 @@ def processing(cfg: Config, suppression_max: float) -> dict[str, Any]:
     done = {p["id"]: p for p in load(cfg, ids)}
     files, patients, why, minutes, cut = Counter(), Counter(), Counter(), Counter(), 0
     used_days: Counter = Counter()
-    several = no_signal = loud = 0
+    several = no_signal = loud = twice = 0
     for pid, grp in rec.groupby("patient_id"):
         state = {}
         for rid in grp["recording_id"].astype(str):
@@ -134,6 +160,9 @@ def processing(cfg: Config, suppression_max: float) -> dict[str, Any]:
                 minutes["used"] += len(u)
                 used_days[" and ".join(f"day {int(d)}" for d in sorted(u["days_from_arrest"].unique()))] += 1
                 several += len(chosen) > 1
+                order = grp.sort_values("file_order")
+                rids = order["recording_id"].astype(str).tolist()
+                twice += any(o and {a, b} <= chosen for a, b, o in zip(rids, rids[1:], _overlapping(order)[1:]))
             patients[f"suppressed at least {suppression_max:.0%} of the time" if quiet else "ANALYSED"] += 1
             loud += (not quiet) and float(p.get("pn_loudest", 0)) > LOUD
             no_signal += (not quiet) and not np.isfinite(float(p["e1_total"]))
@@ -161,8 +190,10 @@ def processing(cfg: Config, suppression_max: float) -> dict[str, Any]:
                                                               for k, v in why.most_common()},
         "analysed patients by day of the minutes used": days_shown,  # its total would give a hidden number away
         "notes": {"analysed patients whose minutes come from several files": _n(several),
+                  "analysed patients whose minutes come from two overlapping files (the halves may share signal)": _n(twice),
                   "analysed patients without the signal measure (too few clean 5 s pieces)": _n(no_signal),
                   f"analysed patients with one electrode over {LOUD} times as strong as the typical one (loose contact?)": _n(loud),
+                  "cleaned files with an electrode without signal from start to end (no minute usable)": _n(flat_all_the_time(cfg)[0]),
                   "cleaned files that end before their header says (the rest is used)": _n(cut)},
     }  # fmt: skip
 

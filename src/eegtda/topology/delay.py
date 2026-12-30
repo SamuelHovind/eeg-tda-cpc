@@ -68,12 +68,16 @@ def embedding_delay(seg: np.ndarray, shortest: int = 3, longest: int = 31) -> in
     return int(np.clip(below[0] if below.size else longest, shortest, longest))
 
 
-def distances(seg: np.ndarray, delay: int, dim: int, n_points: int) -> np.ndarray:
-    """Distance matrix of the delay cloud of one standardised (C, T) segment."""
+def distances(seg: np.ndarray, delay: int, dim: int, n_points: int, centred: bool = False) -> np.ndarray:
+    """Distance matrix of the delay cloud of one standardised (C, T) segment. centred: every dot minus its
+    own mean and scaled to length 1 (Perea and Harer 2015), so that only the shape of the window counts."""
     m = seg.shape[1] - (dim - 1) * delay
     if m < 4:
         raise ValueError(f"segment of {seg.shape[1]} samples is too short for delay {delay}")
     x = np.concatenate([seg[:, i * delay : i * delay + m] for i in range(dim)]).T
+    if centred:
+        x = x - x.mean(axis=1, keepdims=True)
+        x = x / (np.linalg.norm(x, axis=1, keepdims=True) + 1e-9)
     s = (x**2).sum(axis=1)
     d2 = np.maximum(s[:, None] + s - 2 * x @ x.T, 0)
     if m > n_points:  # farthest-point sampling: spread the points over the cloud

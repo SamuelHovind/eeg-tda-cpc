@@ -5,7 +5,7 @@
 Run it after the study and its CPC test. It reads what the study saved, calculates no loops again and
 changes nothing in the study. Every group is tried alone and together with the classical measures:
 
-  classical          the study's own lists: 32 for coupling, 52 for signal
+  classical          the study's own lists: 31 for coupling, 51 for signal
   simple             mean coupling (also at four distances), the signal measures and the facts about the
                      recording; not clustering, modularity and the like (coupling only)
   building blocks    Betti-0, triangles, 4-cliques (coupling only): what the loops are made from (the

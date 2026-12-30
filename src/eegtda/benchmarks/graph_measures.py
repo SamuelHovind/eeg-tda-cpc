@@ -71,7 +71,7 @@ def fiedler_value(w: np.ndarray) -> float:
     """Second-smallest eigenvalue of the normalised Laplacian: how well connected the graph is."""
     s = np.asarray(w, dtype=float).sum(axis=1)
     d = np.where(s > 0, 1.0 / np.sqrt(np.maximum(s, 1e-300)), 0.0)
-    return float(np.linalg.eigvalsh(np.eye(len(s)) - d[:, None] * w * d[None])[1])
+    return float(np.linalg.eigvalsh(np.diag((s > 0).astype(float)) - d[:, None] * w * d[None])[1])  # 0 for an electrode without links
 
 
 def weight_spread(z: np.ndarray) -> list[float]:

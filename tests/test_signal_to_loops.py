@@ -70,6 +70,19 @@ def test_coupling_is_found_and_every_minute_gives_the_same_amount(patient):
     assert stage3.connectivity_for_patient(dataclasses.replace(cfg, analysis_minutes=14), "p", table) == {}
 
 
+@pytest.mark.parametrize(("flat_s", "burst_s"), [(0.55, 0.45), (0.6, 0.9), (1.0, 0.5), (2.0, 1.0), (5.0, 2.0)])
+def test_the_whole_flat_stretch_counts_as_suppressed(cfg, flat_s, burst_s):
+    """Stretches of known length, also shorter than two local windows; under half a second they do not count."""
+    def share(flat_s):
+        burst = (np.arange(int(60 * FS)) / FS) % (flat_s + burst_s) >= flat_s
+        x = np.where(burst, 100 * np.resize([1.0, -1.0], burst.size), 0.0)
+        return suppression_fraction(np.tile(x, (18, 1)), FS, cfg.windows.background), 1 - burst.mean()
+
+    found, true = share(flat_s)
+    assert found == pytest.approx(true, abs=0.03)
+    assert share(0.4)[0] == 0
+
+
 def test_only_pieces_without_a_dirty_neighbour_are_used():
     clean, starts = np.ones(59, bool), np.arange(59) * 128
     clean[10] = False
@@ -123,7 +136,6 @@ def ring(nodes, strength=1.0):
 def test_loops_of_a_network():
     bars = loop_bars(edge_ranks(ring([0, 4, 9, 14, 17, 7])))
     assert bars[bars[:, 0] == 6].size  # the ring closes with its sixth link
-    assert m1.loop_nodes(ring([0, 4, 9, 14])) == 4
     z = np.random.default_rng(1).normal(size=N_EDGES)
     level = np.random.default_rng(2).normal(size=19)
     assert np.allclose(residual(z), residual(z + level[EDGES[:, 0]] + level[EDGES[:, 1]]))
@@ -131,6 +143,41 @@ def test_loops_of_a_network():
     assert (b[:, 1] > b[:, 0]).all() and b.min() >= 1 and b.max() <= N_EDGES
     full = clique_features(np.arange(N_EDGES, dtype=float))
     assert full.size == 17 and modularity(weights(np.full(N_EDGES, 0.5))) < 0.01
+
+
+def test_loops_of_five_or_more_electrodes():
+    long, size = m1.longest_loops(np.array([ring([0, 4, 9, 14], 5), ring([0, 4, 9, 14, 17], 5), ring([0, 4, 9, 14, 17, 7], 5)]))
+    assert size.tolist() == [4, 5, 6]
+    all_loops = [m1.summary(ring(n, 5))[0] for n in ([0, 4, 9, 14], [0, 4, 9, 14, 17], [0, 4, 9, 14, 17, 7])]
+    assert long[0] < 0.5 * all_loops[0] and np.allclose(long[1:], all_loops[1:])  # one source pair gives a loop of 4
+    from scipy.sparse.csgraph import shortest_path
+
+    z = np.random.default_rng(1).normal(size=(3, N_EDGES))
+    ranks = np.array([edge_ranks(residual(v)) for v in z])
+    got = m1.cycle_lengths(ranks)
+    for r, g in zip(ranks, got):  # against an independent shortest-path routine
+        for k in (5, 20, 40, 90, 171):
+            a, b = EDGES[r == k][0]
+            net = np.zeros((19, 19))
+            net[tuple(EDGES[r < k].T)] = 1
+            assert g[k - 1] == shortest_path(net, directed=False, unweighted=True)[a, b] + 1
+
+
+def test_the_new_readout_leaves_the_others_as_they_were():
+    s = np.random.default_rng(0).normal(size=(30, N_EDGES)) * 0.01
+    a, b = (m1.score(ring([0, 4, 9, 14, 17, 7], 0.1), s, np.random.default_rng(1), long_loops=on) for on in (False, True))
+    assert all(np.array_equal(a[k], b[k]) for k in a) and {k for k in b if k not in a} == {f"longest5_avg{t}" for t in ("", "_p_upper", "_p_lower")}
+    assert b["longest5_avg"] > 0.5 and b["longest5_avg_p_upper"] < 0.05
+    four = m1.score(ring([0, 4, 9, 14], 0.1), s, np.random.default_rng(1), long_loops=True)
+    assert four["longest_avg_p_upper"] < 0.05 < four["longest5_avg_p_upper"]
+
+
+def test_a_centred_dot_knows_only_the_shape():
+    rng, t = np.random.default_rng(0), np.arange(640) / FS
+    x = np.sin(2 * np.pi * 2 * t) + 0.05 * rng.normal(size=640)
+    d = lambda v, c: delay.distances(v[None], 8, 7, 100, centred=c)  # noqa: E731
+    assert np.allclose(d(x, True), d(3 * x + 50, True), atol=1e-4) and not np.allclose(d(x, False), d(3 * x, False))
+    assert d(x, True).max() <= 2 + 1e-9
 
 
 def test_a_ring_of_neighbours_is_seen_without_the_distance_correction():
@@ -162,6 +209,7 @@ def test_signal_loops_know_a_rhythm_from_noise_and_need_enough_pieces():
     conn = {"dl_x": x, "dl_half": np.repeat([0, 1], 15)}
     r = one_electrode.patient_readouts(conn, rng, n_points=60, n_segments=6)
     assert abs(r["e1_total"]) < 0.25 * r["e1_total_raw"]  # a linear signal equals its surrogates
+    assert np.isfinite(r["e1_longest_centred"]) and r["e1_total_centred_half"].shape == (2,)
     assert np.isnan(one_electrode.patient_readouts({"dl_x": x[:20], "dl_half": np.repeat([0, 1], 10)}, rng)["e1_total"])
 
 

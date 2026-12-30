@@ -14,7 +14,7 @@ from eegtda.benchmarks.graph_measures import DENSITIES, clique_features
 from eegtda.cohort import metadata, reporting
 from eegtda.export import mask
 from eegtda.paths import Paths
-from eegtda.stats.association import holm, trend
+from eegtda.stats.association import max_lr, permute_within, trend
 from eegtda.stats.incremental import added_value, noise_corrected
 from eegtda.stats.prediction import cv_r2
 from eegtda.topology.graph_topology import N_EDGES, residual
@@ -41,13 +41,14 @@ def quick(cfg, tmp_path):
 
 
 def test_the_lists_are_the_ones_in_the_documents():
-    assert len(m.ORDINARY) == 32 and len(m.ordinary_names(True)) == 52
+    assert len(m.ORDINARY) == 31 and len(m.ordinary_names(True)) == 51
     five = ("longest", "total", "entropy", "number", "landscape")
     assert m.COMPARED == {p: tuple(f"{p}_{k}" for k in five) for p in ("coupling", "signal")}
-    assert m.MAIN == {"coupling": "coupling_longest", "signal": "signal_longest"} and set(m.SIMPLE) < set(m.ORDINARY)
-    assert not set(m.BLOCKS) & set(m.ordinary_names(True)) and len(set(m.ordinary_names(True))) == 52
+    assert m.MAIN == {"coupling": "coupling_longest", "signal": "signal_longest"} and set(m.SIMPLE) | set(m.SPECTRUM) < set(m.ORDINARY)
+    assert len(m.SIMPLE) == 23 and len(m.SPECTRUM) == 10
+    assert not set(m.BLOCKS) & set(m.ordinary_names(True)) and len(set(m.ordinary_names(True))) == 51
     text = (REPO / "docs" / "6_ordinary_measures_and_sources.md").read_text(encoding="utf-8")
-    assert "(32)" in text and "(20)" in text
+    assert "(31)" in text and "(20)" in text
 
 
 def test_milestone1_lets_repeatable_measures_go_on_and_never_reads_cpc(cfg):
@@ -58,7 +59,7 @@ def test_milestone1_lets_repeatable_measures_go_on_and_never_reads_cpc(cfg):
         rep = m.analyse(ps, RULES)
     assert rep["n"] == 138 and set(rep["goes_on"]) == {n for v in m.COMPARED.values() for n in v}
     a = rep["measures"]["signal_longest"]
-    assert 0.6 < a["reliability"] < 0.95 and a["unique"] > 0.25 and rep["ordinary_measures"] == {"coupling": 32, "signal": 52}
+    assert 0.6 < a["reliability"] < 0.95 and a["unique"] > 0.25 and rep["ordinary_measures"] == {"coupling": 31, "signal": 51}
     assert 0.8 < rep["ordinary_repeatability"]["signal"]["median"] <= 1
     keep = lambda: [dict(p) for p in ps]  # noqa: E731
     few = {k: v for k, v in RULES.items()}
@@ -74,6 +75,38 @@ def test_milestone1_lets_repeatable_measures_go_on_and_never_reads_cpc(cfg):
     assert set(rep["goes_on"]) == set(m.COMPARED["signal"][1:]) and "not measurable" in rep["measures"]["coupling_total"]["decision"]
     assert "not repeatable enough" in rep["measures"]["signal_longest"]["decision"]
     assert any("NO" in line for line in m.table(rep))
+
+
+def test_a_measure_is_stopped_only_when_it_is_clearly_not_repeatable(cfg):
+    ps, cpc = cohort(150, own=0.5)
+    use(cfg, ps, cpc)
+    ps = m.load(cfg, [p["id"] for p in ps])
+    rng = np.random.default_rng(0)
+    for spread, stops in ((1.5, False), (4.0, True)):  # near the limit, and far below it
+        for p in ps:
+            t = p["e1_total"] if "t" not in p else p["t"]
+            p["t"], p["e1_entropy_half"] = t, t + spread * 1.4 * rng.normal(size=2)
+        v = m.analyse(ps, RULES)["measures"]["signal_entropy"]
+        assert v["reliability"] < 0.5 and v["low_repeatability"] and v["decision"].startswith("stops") is stops
+
+
+def test_what_is_left_after_the_ordinary_measures():
+    rng = np.random.default_rng(0)
+    o, own, noise = rng.normal(size=(2000, 6)), rng.normal(size=2000), rng.normal(size=(2000, 2))
+    h = (2 * o[:, 0] + own)[:, None] + noise  # half of the rest in one half is noise
+    v = m.left_over(h.mean(1), h, o)
+    assert v["share"] == pytest.approx(1.5 / 5.5, abs=0.03) and v["repeatability"] == pytest.approx(2 / 3, abs=0.05)
+    assert v["repeatability_before"] == pytest.approx(10 / 11, abs=0.02)
+    few, many = (m.left_over(h[:n].mean(1), h[:n], o[:n])["odds_ratio"] for n in (100, 400))
+    assert few > many > v["odds_ratio"] > 1
+    assert np.isnan(m.left_over(h[:20].mean(1), h[:20], o[:20])["share"])
+
+
+def test_too_few_patients_to_say_what_is_left(cfg):
+    ps, cpc = cohort(40, own=0.5)
+    use(cfg, ps, cpc)
+    rep = m.analyse(m.load(cfg, [p["id"] for p in ps]), RULES)
+    assert np.isnan(rep["measures"]["signal_longest"]["left"]["share"]) and "are left; repeat" not in "\n".join(m.table(rep))
 
 
 def test_unique_is_judged_from_the_other_half():
@@ -122,9 +155,12 @@ def test_only_information_that_ordinary_measures_lack_is_shown(quick, own, stren
         a = {n: rep["results"][n]["added"] for n in names}
         main = a.pop(m.MAIN[part])
         assert main["shown"] is expected and main["p_final"] == main["p"] and "p_noise_corrected" in main
-        assert main["ordinary_measures"] == (32 if part == "coupling" else 52) and main["auroc_ordinary"] > 0.55
+        assert main["ordinary_measures"] == (31 if part == "coupling" else 51) and main["auroc_ordinary"] > 0.55
         assert "with_suppressed_patients" in main and ("beyond_building_blocks" in main) == (part == "coupling")
-        assert {n: v["p_final"] for n, v in a.items()} == holm({n: v["p"] for n, v in a.items()})
+        assert main["with_fewer_measures"]["ordinary_measures"] == (23 if part == "coupling" else 10)
+        assert ("with_little_suppression" in main) == (part == "signal") and 0 < m1["measures"][m.MAIN[part]]["left"]["share"] < 1
+        assert all(1 >= v["p_final"] >= v["p"] > 0 and "lr_permuted" not in v and "lr" not in v for v in a.values())
+        assert max(v["p_final"] for v in a.values()) >= max(v["p"] for v in a.values())
         assert rep["results"][m.MAIN[part]]["auroc_alone"] > 0.5
     assert set(rep["results"]) == set(m.MEASURES)  # everything is reported, ten are tested
     assert sum("added" in v for v in rep["results"].values()) == 10
@@ -191,12 +227,36 @@ def test_group_sizes_never_give_a_small_count_away():
     assert reporting.hide_groups({**n, "CPC 3": 27}, n, 0) == {"CPC 1-2": 97, "CPC 3": "up to 29", "CPC 4-5": 111}
 
 
+def test_shares_of_patients_give_no_small_count_away():
+    assert reporting.shares({"4": 200, "5": 100, "6 or more": 50}, 1) == {"4": "57 %", "5": "29 %", "6 or more": "14 %"}
+    assert reporting.shares({"4": 60, "5": 30, "6 or more": 3}, 5) == {"4": "65 %", "5": "*", "6 or more": "<5"}
+    assert reporting.shares({"above": 300, "below": 5, "neither": 0}, 5) == {"above": "100 %", "below": "under 5 %", "neither": "0 %"}
+
+
+def test_the_longest_loop_is_described_without_a_test(quick):
+    ps, cpc = cohort(260, own=0.5)
+    use(quick, ps, cpc)
+    ps = m.load(quick, metadata.eligible_ids(quick))
+    m1 = m.analyse(ps, RULES)
+    g = m1["loops_of_the_network"]
+    n = m.loop_groups(m.population(ps, RULES))
+    assert sum(n["electrodes"].values()) == sum(n["coupling_longest"].values()) == m1["n"]
+    assert g["electrodes"]["4"] == "33 %" and g["coupling_longest_5plus"]["above"] == "50 %"
+    assert "THE LONGEST COUPLING LOOP" in "\n".join(m.table(m1))
+    rep = cpc_test.run(quick, QUICK, [])
+    for k in ("coupling_longest_5plus", "signal_longest_centred", "signal_total_centred"):
+        assert rep["results"][k]["role"] == "reported" and "added" not in rep["results"][k] and k in m1["measures"]
+    assert set(rep["loops_of_the_network"]) == {"CPC 1-2", "CPC 3", "CPC 4-5"}
+    assert "LOOP PER CPC GROUP" in "\n".join(cpc_test.table(rep, m1))
+
+
 def test_what_may_be_said():
     good = {"shown": True, "fit_ok": True, "p_noise_corrected": 0.01, "beyond_building_blocks": {"odds_ratio_ci": [1.1, 2.0]}}
-    say = lambda part, a, calm=0.7: cpc_test.verdict({"part": part, "added": {**good, **a}}, {"reliability_little_suppression": calm})  # noqa: E731
+    say = lambda part, a, **ms: cpc_test.verdict({"part": part, "added": {**good, **a}}, ms)  # noqa: E731
     assert say("coupling", {})[0] == "ADDS to ordinary measures" == say("signal", {})[0]
-    assert say("signal", {})[1].startswith("Also shown") and "might explain" in say("signal", {"p_noise_corrected": 0.2})[1]
-    assert "BURSTS" in say("signal", {}, None)[0]
+    assert say("signal", {})[1].startswith("Also shown") and "misses many" in say("signal", {"p_noise_corrected": 0.2})[1]
+    low = say("signal", {}, low_repeatability=True)
+    assert low[0] == "ADDS to ordinary measures" and "low repeatability" in low[1]
     assert "not shown for loops" in say("coupling", {"beyond_building_blocks": {"odds_ratio_ci": [0.9, 2.0]}})[0]
     assert say("coupling", {"shown": False})[0].startswith("NOT SHOWN")
 
@@ -219,17 +279,57 @@ def test_noise_correction_removes_what_noisy_ordinary_measures_leave_behind():
         y = np.digitize(t[:, 0] + rng.logistic(size=n), [0, 1]).astype(float)
         y2 = np.digitize(t[:, 0] + own + rng.logistic(size=n), [0, 1]).astype(float)
         z = rng.normal(size=(n, 1))
-        plain.append(noise_corrected(y, z, whole, np.stack([whole, whole]), x) < 0.05)
-        corrected.append(noise_corrected(y, z, whole, halves, x) < 0.05)
-        real.append(noise_corrected(y2, z, whole, halves, x + own) < 0.05)
+        plain.append(noise_corrected(y, z, whole, np.stack([whole, whole]), x, np.stack([x, x])) < 0.05)
+        corrected.append(noise_corrected(y, z, whole, halves, x, np.stack([x, x])) < 0.05)
+        real.append(noise_corrected(y2, z, whole, halves, x + own, np.stack([x + own] * 2)) < 0.05)
     assert np.mean(plain) > 0.6 and np.mean(corrected) < 0.25 and np.mean(real) > 0.8
 
 
-def test_trend_holm_and_prediction():
+def test_noise_that_the_loops_share_with_the_ordinary_measures_gives_no_credit():
+    """As in the CPC test: rank-normal wholes and halves, each with a spread of 1."""
+    false, real = [], []
+    for s in range(40):
+        rng = np.random.default_rng(s)
+        n, t, own, bump = 400, rng.normal(size=(400, 2)), rng.normal(size=400), rng.normal(size=(2, 400))
+        halves = np.stack([np.repeat(t, 3, axis=1) + 0.4 * rng.normal(size=(n, 6)) + 0.4 * b[:, None] for b in bump])
+        y = np.digitize(1.2 * t[:, 0] + rng.logistic(size=n), [0, 1]).astype(float)
+        y2 = np.digitize(1.2 * t[:, 0] + own + rng.logistic(size=n), [0, 1]).astype(float)
+        r = m.rank_normal
+        for out, yy, extra in ((false, y, 0), (real, y2, own)):
+            x = np.stack([t[:, 0] + extra + 0.8 * b + 0.3 * rng.normal(size=n) for b in bump])
+            out.append(noise_corrected(yy, rng.normal(size=(n, 1)), r(halves.mean(0)), np.stack([r(h) for h in halves]),
+                                       r(x.mean(0)[:, None])[:, 0], r(x.T).T) < 0.05)  # fmt: skip
+    assert np.mean(false) < 0.2 and np.mean(real) > 0.8
+
+
+def test_an_electrode_without_links_is_not_connected():
+    from eegtda.benchmarks.graph_measures import fiedler_value
+
+    w = np.ones((19, 19)) - np.eye(19)
+    assert fiedler_value(w) > 1
+    w[0] = w[:, 0] = 0
+    assert abs(fiedler_value(w)) < 1e-12 and abs(fiedler_value(0 * w)) < 1e-12
+
+
+def test_correction_for_several_measures():
+    rng = np.random.default_rng(0)
+    null = rng.chisquare(1, 1999)
+    p = lambda x, c: (1 + np.sum(c >= x)) / 2000  # noqa: E731
+    same = max_lr({"a": (5.0, null), "b": (4.0, null), "c": (1.0, null)})  # three names for one measure: no price
+    assert same == pytest.approx({"a": p(5, null), "b": p(4, null), "c": p(1, null)})
+    other = rng.chisquare(1, 1999)
+    two = max_lr({"b": (1.0, other), "a": (5.0, null), "x": (0.0, None)})
+    assert two["a"] == pytest.approx(p(5, np.maximum(null, other))) and two["a"] == pytest.approx(2 * p(5, null), rel=0.3)
+    assert two["b"] == pytest.approx(p(1, other)) and two["x"] == 1.0  # step-down; a failed fit shows nothing
+    strata, keys = np.repeat(["m", "f"], 20), rng.random(40)
+    i = permute_within(strata, rng, keys)
+    assert sorted(i) == list(range(40)) and (strata[i] == strata).all() and (i == permute_within(strata, rng, keys)).all()
+
+
+def test_trend_and_prediction():
     rng = np.random.default_rng(0)
     g = np.repeat([0, 1, 2], 60)
     est, ci = trend(0.5 * g + rng.normal(size=180), g, np.zeros((180, 0)), 200, rng)
     assert ci[0] < est < ci[1] and 0.3 < est < 0.6
-    assert holm({"a": 0.01, "b": 0.04, "c": 0.03}) == pytest.approx({"a": 0.03, "c": 0.06, "b": 0.06})
     x = rng.normal(size=(100, 90))
     assert cv_r2(x[:, 0] + 0.1 * rng.normal(size=100), x) > 0.3 > 0.1 > cv_r2(rng.normal(size=100), x)

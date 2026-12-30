@@ -1,4 +1,4 @@
-"""Trend over the ordered CPC groups, permutation within strata, and the Holm correction."""
+"""Trend over the ordered CPC groups, permutation within strata, and the correction for several measures."""
 
 from __future__ import annotations
 
@@ -15,13 +15,14 @@ def design(group: np.ndarray, z: np.ndarray | None) -> tuple[np.ndarray, np.ndar
     return np.hstack([one, group.reshape(-1, 1).astype(float), z]), np.hstack([one, z])
 
 
-def permute_within(strata: np.ndarray, rng: np.random.Generator) -> np.ndarray:
-    """An index permutation that only moves patients within their stratum."""
+def permute_within(strata: np.ndarray, rng: np.random.Generator, keys: np.ndarray | None = None) -> np.ndarray:
+    """An index permutation that only moves patients within their stratum. keys: one random number per
+    patient that fixes the order; the same keys give the same permutation for another measure."""
     idx = np.arange(strata.size)
     out = idx.copy()
     for s in np.unique(strata):
         m = idx[strata == s]
-        out[m] = rng.permutation(m)
+        out[m] = rng.permutation(m) if keys is None else m[np.argsort(keys[m])]
     return out
 
 
@@ -49,10 +50,16 @@ def make_strata(columns: pd.DataFrame, min_size: int) -> np.ndarray:
     return np.array(["pooled" if lab in small else lab for lab in labels], dtype=object)
 
 
-def holm(pvalues: dict[str, float]) -> dict[str, float]:
-    items = sorted(pvalues.items(), key=lambda kv: kv[1])
-    m, out, running = len(items), {}, 0.0
-    for i, (k, p) in enumerate(items):
-        running = max(running, min(1.0, (m - i) * p))
+def max_lr(tests: dict[str, tuple[float, np.ndarray | None]]) -> dict[str, float]:
+    """Westfall-Young step-down p-values. tests: name -> (likelihood ratio, the ratios of the permutations,
+    None if the model could not be fitted). Permutation b must be the same for all. The largest ratio is
+    compared with the largest of all measures in each permutation, the next with the largest of the rest,
+    and so on; a p-value is never below the one before it. Measures that say almost the same are hardly
+    corrected, where Holm would count each as a new test."""
+    order = sorted((k for k, (_, null) in tests.items() if null is not None), key=lambda k: -tests[k][0])
+    out, running = {k: 1.0 for k in tests}, 0.0
+    for i, k in enumerate(order):
+        top = np.max([tests[j][1] for j in order[i:]], axis=0)
+        running = max(running, float((1 + np.sum(top >= tests[k][0] - 1e-9)) / (1 + top.size)))
         out[k] = running
     return out

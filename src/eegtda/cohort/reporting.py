@@ -34,6 +34,16 @@ def mask_row(counts: dict[str, int], hide: frozenset[str] = frozenset()) -> dict
     return out
 
 
+def shares(counts: dict[str, int], step: int) -> dict[str, str]:
+    """The parts of one whole in per cent, rounded to `step`. Hidden as in mask_row; the rounding keeps the
+    counts of all patients minus those of the CPC groups from giving a hidden one away."""
+    total, out = sum(counts.values()), {}
+    for k, v in mask_row(counts).items():
+        x = step * round(100 * counts[k] / total / step) if total else 0
+        out[k] = v if v in ("<5", "*") else f"under {step} %" if v != "0" and x < step else f"{x} %"
+    return out
+
+
 def mask_steps(rows: list[dict[str, int]]) -> list[dict[str, str]]:
     """Rows of a flow, each a part of the one before. A cell that differs by 1-4 from the next cell shown
     is hidden, because the difference would be a small count; the last row is kept."""

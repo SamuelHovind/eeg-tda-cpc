@@ -140,6 +140,49 @@ def test_a_file_listed_for_two_patients_is_used_for_none(small, data, tmp_path, 
     assert "more than one patient" in capsys.readouterr().out
 
 
+def test_an_electrode_flat_from_start_to_end_is_reported(small, data, tmp_path):
+    x = recordings()["a"]
+    x[NAMES.index("Cz")] = 0  # as when Cz was the reference
+    write_edf(tmp_path / "ref.edf", [(NAMES[c], float(FS), x[c]) for c in range(19)], dim="uV")
+    t = pd.read_csv(data / "metadata.csv").iloc[:2].copy()
+    t.loc[t.index[0], ["edf_file", "json_file"]] = ["ref.edf", "a.json"]
+    for k in ("a.json", *t.iloc[1][["edf_file", "json_file"]]):
+        (tmp_path / k).symlink_to(data / k)
+    t.to_csv(tmp_path / "metadata.csv", index=False)
+    c = dataclasses.replace(small, dataset=dataclasses.replace(small.dataset, metadata_csv=str(tmp_path / "metadata.csv")))
+    for s in (0, 1, 2):
+        pipeline.run_stage(s, c, resume=s > 0)
+    assert data_use.flat_all_the_time(c) == (1, 2) and "LOOK: <5" in data_use.flat_warning(c)
+    assert not pd.read_parquet(Paths.from_config(c).windows("a"))["usable"].any()
+
+
+def test_delta_is_left_out_when_a_half_has_too_few_pieces(cfg):
+    from eegtda.connectivity import stage
+
+    rng = np.random.default_rng(0)
+    block = lambda n, f: {k: abs(rng.normal(size=(n, N_EDGES, f))) + (k == "ba") for k in ("b1", "b2", "ba")}  # noqa: E731
+    f = np.arange(4, 13.1, 0.5)
+    rows = pd.DataFrame({"window_id": range(8), "days_from_arrest": 1.0, "amplitude_rms_uv": 9.0, "suppression_fraction": 0.0,
+                         "start_s": np.arange(8) * 60.0, "stop_s": np.arange(1, 9) * 60.0})  # fmt: skip
+    for blocks, there in (([1, 1], False), ([3, 1], False), ([2] * 8, True)):
+        out = stage.network_arrays(cfg, "p", rows, {"n_recordings": 1.0}, [block(6, f.size) for _ in range(8)],
+                                   [np.ones((19, f.size))] * 8, f, [block(n, 5) for n in blocks])  # fmt: skip
+        assert ("pn_delta_z" in out) is there and "pn_ta_z" in out
+
+
+def test_overlapping_files_are_counted(small, data, tmp_path):
+    t = pd.read_csv(data / "metadata.csv")
+    t = t[t["patient_key"].isin(["a", "a_mV"])].assign(patient_key="one", edf_sequence=[1, 2])  # both start at the same time
+    t.to_csv(tmp_path / "metadata.csv", index=False)
+    for k in (*t["edf_file"], *t["json_file"]):
+        (tmp_path / k).symlink_to(data / k)
+    c = dataclasses.replace(small, dataset=dataclasses.replace(small.dataset, metadata_csv=str(tmp_path / "metadata.csv")))
+    pipeline.run_stage(0, c)
+    rec = metadata.index_recordings(c).sort_values("file_order")
+    print(rec[["analysed", "gap_from_previous_s"]])
+    assert data_use._overlapping(rec).tolist() == [False, True]
+
+
 def test_a_restart_needs_no_new_disk_space(small, monkeypatch, capsys):
     import shutil
 

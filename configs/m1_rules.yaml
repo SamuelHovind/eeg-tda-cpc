@@ -3,7 +3,7 @@
 version: 6
 population_suppression_max: 0.5   # patients suppressed this share of the time or more are left out
 gates:
-  min_reliability: 0.5            # repeatability of the two halves of the recording
+  min_reliability: 0.5            # repeatability of the two halves; stops only if its whole interval is lower
   min_excess: 0.10                # coupling: patients with links above their surrogates minus below
   max_lower_tail: 0.075           # coupling: links below the surrogates' 5th percentile
   min_patients_unique: 200        # below this `unique` is too high to be read; it decides nothing

@@ -37,6 +37,9 @@ def cohort(n=260, seed=0, own=0.0, by_severity=0.0, noise=0.4):
             base = f[i] @ [0.5, 0.5, 0.5, 0.5]
             h = two(np.sqrt(1 - own) * base + np.sqrt(own) * mine[i] if k in judged else base, 0.5)
             p[k], p[f"{k}_half"] = h.mean(), h
+        p["m1_ta_loop_nodes"], p["m1_ta_loop4_surr"] = float(4 + i % 3), 0.5
+        for k in ("m1_ta_longest_avg", "m1_ta_longest5_avg"):
+            p[f"{k}_p_upper"], p[f"{k}_p_lower"] = (0.01, 1.0) if i % 2 else (0.5, 0.5)
         p["m1_ta_curve"] = rng.normal(size=N_EDGES)
         p["e1_curve"], p["e1_curve_surr"] = rng.normal(size=40), rng.normal(size=40)
         ps.append(p)
@@ -57,7 +60,7 @@ def use(cfg, ps, cpc, sex=None):
     pd.DataFrame({"patient_id": a, "sex": [sex[k] for k in a], "eligible": True}).to_parquet(paths.patients_table)
     pd.DataFrame({"patient_id": b, "cpc": [float(cpc[k]) for k in b]}).to_parquet(paths.outcomes_table)
     pd.DataFrame({"patient_id": c, "recording_id": [f"rec-{k}" for k in c], "file_order": 0, "analysed": True, "layout_id": "L",
-                  "in_analysis_days": True, "eeg_complete": True, "duplicate_of": "", "possible_duplicate": False}
+                  "in_analysis_days": True, "eeg_complete": True, "duplicate_of": "", "gap_from_previous_s": np.nan, "possible_duplicate": False}
                  ).to_parquet(paths.recordings_table)  # fmt: skip
     for p in ps:
         save_npz(paths.connectivity(p["id"]), {k: np.asarray(v) for k, v in p.items() if k.startswith(("pn_", "dl_spatial"))})

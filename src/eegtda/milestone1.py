@@ -2,11 +2,13 @@
 
 The same five standard measures are judged in both parts. The first, the longest loop, is the MAIN
 measure: it alone gives the verdict of its part. The other four are compared with it. Each goes on when it is
-  reliable     repeatability of the two halves of the recording >= min_reliability
+  reliable     the interval of the repeatability of the two halves of the recording reaches min_reliability;
+               a value under it is labelled "low repeatability" (a strict limit stopped true effects without
+               preventing false ones)
 and, for the coupling part, when the networks themselves hold coupling:
   measurable   more patients have links above their surrogates than below (min_excess)
   calibrated   not too many links below the surrogates, which would mean that they fit badly
-Beside this, for reading the result: `unique`, the share of the repeatable variance that the ordinary
+Beside this, for reading the result: what is `left` of a main measure after the ordinary ones, and `unique`, the share of the repeatable variance that the ordinary
 measures do not predict in the other half of the recording (the best of three predictions: straight
 line on values, on ranks, and curved). It depends on the list, falls with better ordinary measures and
 is too high with few patients, so it decides nothing.
@@ -39,6 +41,7 @@ from eegtda.benchmarks.graph_measures import (
 )
 from eegtda.benchmarks.signal_measures import SIGNAL_MEASURES, SPATIAL_MEASURES
 from eegtda.cohort.metadata import eligible_ids
+from eegtda.cohort.reporting import shares
 from eegtda.config import Config
 from eegtda.connectivity.pooled import choose_windows, pair_dominance
 from eegtda.paths import Paths
@@ -54,19 +57,25 @@ from eegtda.utils.files import whole
 NETWORK = ("mean_coupling", "clustering", "modularity", "efficiency", "fiedler", "link_spread", "strength_spread",
            "pair_count", "pair_dominance", "coupling_nearest", "coupling_near", "coupling_far", "coupling_farthest",
            "mean_delta_coupling")  # fmt: skip
-FACTS = ("suppression", "log_recorded_min", "span_min", "day")
+FACTS = ("suppression", "span_min", "day")
 ORDINARY = (*NETWORK, *SIGNAL_MEASURES, *FACTS)
-SIMPLE = ("mean_coupling", "coupling_nearest", "coupling_near", "coupling_far", "coupling_farthest", *SIGNAL_MEASURES, *FACTS)
+# without the measures that describe the same pattern or wave shape as the loops: the second result beside each verdict
+SIMPLE = ("mean_coupling", "coupling_nearest", "coupling_near", "coupling_far", "coupling_farthest", "mean_delta_coupling",
+          *SIGNAL_MEASURES, *FACTS)  # fmt: skip
+SPECTRUM = ("log_amplitude", "log_share_0.5_4", "log_share_4_8", "log_share_8_13", "log_share_13_30", "spectral_slope",
+            "spectral_entropy", *FACTS)  # fmt: skip
+FEWER = {"coupling": SIMPLE, "signal": SPECTRUM}
 BLOCKS = ("betti0", "triangles", "four_cliques")
 MINUTES = (6, 8, 10, 12, 14, 16, 20)
 LITTLE_SUPPRESSION = 0.05  # share of the time
+AGAINST_SURROGATES = ("coupling_longest", "coupling_longest_5plus")  # patients above and below their own
 
 # name in the reports -> key in the patient's data; `<key>_half` holds the two halves
 COUPLING = {
     **{f"coupling_{c.removesuffix('_avg')}": f"m1_ta_{c}" for c in COUPLING_STANDARD},
     **{f"coupling_{c}_{b}": f"m1_{k}_{c}_avg" for b, k in (("distance_corrected", "dist"), ("theta", "theta"),
                                                           ("alpha", "alpha"), ("delta", "delta")) for c in ("longest", "total")},
-    "coupling_longest_single": "m1_ta_maxlog", "coupling_loop_electrodes": "m1_ta_loop_nodes",
+    "coupling_longest_5plus": "m1_ta_longest5_avg", "coupling_longest_single": "m1_ta_maxlog", "coupling_loop_electrodes": "m1_ta_loop_nodes",
 }  # fmt: skip
 SIGNAL = {**{f"signal_{c}": key(c) for c in SIGNAL_ALL}, "signal_all19_betti0": "dl_betti0"}
 OTHER = {**{b: f"x_{b}" for b in BLOCKS}, **{f"mean_coupling_{b}": f"x_mean_{b}" for b in ("theta", "alpha", "delta")}}
@@ -119,10 +128,6 @@ def _share(x) -> float:
 
 def _f(p: dict, key: str) -> float:
     return float(p.get(key, np.nan))
-
-
-def _log(x: float) -> float:
-    return float(np.log(x)) if x > 0 else float("nan")
 
 
 def edge_tails(p: dict, band: str = "ta") -> dict[str, float]:
@@ -190,7 +195,7 @@ def ordinary(ps: list[dict], signal: bool = False) -> tuple[np.ndarray, np.ndarr
         delta = p["x_mean_delta"] if i is None else p["x_mean_delta_half"][i]
         return [*network_measures(p["pn_ta_z"] if i is None else p["pn_ta_halves"][i], pick("pn_ta_signed"),
                                   float(pick("pn_pair_count")), delta), *pick("pn_signal"), float(pick("pn_suppression")),
-                _log(_f(p, "pn_recorded_min")), float(pick("pn_span_min")), float(pick("pn_day")),
+                float(pick("pn_span_min")), float(pick("pn_day")),
                 *(pick("dl_spatial") if signal else ())]  # fmt: skip
 
     return _fill([row(p, None) for p in ps]), np.stack([_fill([row(p, i) for p in ps]) for i in range(2)])
@@ -259,6 +264,29 @@ def uniqueness(y: np.ndarray, h: np.ndarray, whole: np.ndarray, halves: np.ndarr
     return float(1 - np.mean(cross) / r) if r > 0 and np.isfinite(cross).all() else float("nan")
 
 
+def left_over(y: np.ndarray, h: np.ndarray, whole: np.ndarray) -> dict[str, float]:
+    """What the CPC test has to work with, on ranks as there, without CPC. y: the measure; h: its halves;
+    whole: ordinary measures.
+      share          of the differences between patients that the ordinary measures do not explain
+      repeatability  of that rest in the two halves; before: of the measure itself, on ranks
+      odds_ratio     per SD, about the smallest that is found in 80 % of cohorts of this size, if 40 / 10 / 50 %
+                     have CPC 1-2 / 3 / 4-5 (information of a proportional-odds model, Whitehead 1993). Somewhat
+                     too low when the ordinary measures explain much."""
+    n, c = len(y), np.column_stack([np.ones(len(y)), rank_normal(whole)])
+    q = np.linalg.svd(c, full_matrices=False)
+    q = q[0][:, q[1] > 1e-9 * q[1][0]]
+    free = n - q.shape[1]
+    if free < 20 or np.ptp(y) == 0 or (np.ptp(h, axis=0) == 0).any():
+        return {k: float("nan") for k in ("share", "repeatability", "repeatability_before", "odds_ratio")}
+    v = rank_normal(np.column_stack([y, h]))
+    rest = v - q @ (q.T @ v)
+    share = min(1.0, float((rest[:, 0] ** 2).sum() / free / v[:, 0].var()))
+    info = free * share * (1 - 0.4**3 - 0.1**3 - 0.5**3) / 3
+    return {"share": share, "repeatability": sb(float(np.corrcoef(rest[:, 1:].T)[0, 1])),
+            "repeatability_before": sb(float(np.corrcoef(v[:, 1:].T)[0, 1])),
+            "odds_ratio": float(np.exp((ndtri(0.975) + ndtri(0.8)) / np.sqrt(info)))}  # fmt: skip
+
+
 def minutes_table(cfg: Config, ids: list[str]) -> dict[str, Any]:
     """How many patients could give N usable minutes, and how close together (outcome-blind)."""
     paths = Paths.from_config(cfg)
@@ -277,6 +305,19 @@ def longest_minutes(tab: dict[str, Any], base: int, keep: float) -> int:
     n0 = tab[f"{base}_min"]["n"]
     ok = [m for m in MINUTES if m >= base and n0 and tab[f"{m}_min"]["n"] >= keep * n0]
     return max(ok) if ok else base
+
+
+def loop_groups(ps: list[dict]) -> dict[str, dict[str, int]]:
+    """Counts of patients, described only: electrodes in the longest coupling loop (one network, no noisy
+    copies), and the longest loop against the patient's own surrogates (rank p <= 0.05 on each side, so
+    about 5 % of patients are above and 5 % below by chance)."""
+    size = np.array([_f(p, MEASURES["coupling_loop_electrodes"]) for p in ps])
+    out = {"electrodes": {"4": int((size == 4).sum()), "5": int((size == 5).sum()), "6 or more": int((size > 5).sum()),
+                          "no loop": int(np.isnan(size).sum())}}  # fmt: skip
+    for name in AGAINST_SURROGATES:
+        up, low = (np.array([_f(p, f"{MEASURES[name]}_p_{t}") for p in ps]) <= 0.05 for t in ("upper", "lower"))
+        out[name] = {"above": int(up.sum()), "below": int(low.sum()), "neither": int((~up & ~low).sum())}
+    return out
 
 
 def near(n: int, total: int) -> int | str:
@@ -303,7 +344,7 @@ def analyse(ps: list[dict], rules: dict) -> dict[str, Any]:
         np.stack([_fill([[p[f"x_{b}_half"][i] for b in BLOCKS] for p in pop]) for i in range(2)])  # fmt: skip
     calm = np.array([_f(p, "pn_suppression") < LITTLE_SUPPRESSION for p in pop])
     for name, k in MEASURES.items():
-        if f"{k}_half" not in pop[0]:
+        if not any(f"{k}_half" in p for p in pop):
             continue
         y = values(pop, name)
         h = np.array([np.asarray(p.get(f"{k}_half", [np.nan] * 2), float) for p in pop])
@@ -318,6 +359,8 @@ def analyse(ps: list[dict], rules: dict) -> dict[str, Any]:
         whole, halves = lists[part]
         v["role"] = "main" if name == MAIN[part] else "compared"
         v["unique"] = uniqueness(y[ok], h[ok], whole[ok], halves[:, ok], rel)
+        if name == MAIN[part]:
+            v["left"] = left_over(y[ok], h[ok], whole[ok])
         if name == MAIN["coupling"]:
             v["unique_beyond_building_blocks"] = uniqueness(y[ok], h[ok], np.hstack([whole, blocks])[ok],
                                                             np.concatenate([halves, blocks_h], axis=2)[:, ok], rel)  # fmt: skip
@@ -327,9 +370,12 @@ def analyse(ps: list[dict], rules: dict) -> dict[str, Any]:
         rho = {m: spearman(y, whole[:, i]) for i, m in enumerate(ordinary_names(part == "signal"))}
         v["most_like"] = dict(sorted(rho.items(), key=lambda kv: -abs(np.nan_to_num(kv[1])))[:5])
         why = [f"coupling not {k}" for k in ("measurable", "calibrated") if part == "coupling" and not main[k]]
-        why += [] if rel["reliability"] >= g["min_reliability"] else ["not repeatable enough"]
-        v["decision"] = "stops: " + ", ".join(why) if why else "goes on to the CPC test"
+        why += [] if rel["reliability_ci"][1] >= g["min_reliability"] else ["not repeatable enough"]
+        v["low_repeatability"] = not rel["reliability"] >= g["min_reliability"]
+        v["decision"] = "stops: " + ", ".join(why) if why else "goes on to the CPC test" + (" (low repeatability)" if v["low_repeatability"] else "")
         rep["goes_on"] += [] if why else [name]
+    rep["loops_of_the_network"] = {**{k: shares(v, 1) for k, v in loop_groups(pop).items()},
+                                   "surrogates_with_4_electrodes": _share([_f(p, "m1_ta_loop4_surr") for p in pop])}  # fmt: skip
     rep["enough_patients_for_unique"] = len(pop) >= int(g["min_patients_unique"])
     rep["ordinary_measures"] = {part: x[0].shape[1] for part, x in lists.items()}
     rep["ordinary_repeatability"] = {part: ordinary_repeatability(x[1], part == "signal") for part, x in lists.items()}
@@ -355,6 +401,15 @@ def table(rep: dict[str, Any]) -> list[str]:
             out.append(f"  {'':20s}unique beyond triangles, 4-cliques and Betti-0 too: {f(v['unique_beyond_building_blocks']).strip()}")
         if "reliability_little_suppression" in v:
             out.append(f"  {'':20s}repeatable in patients suppressed under {LITTLE_SUPPRESSION:.0%} of the time: {f(v['reliability_little_suppression']).strip()}")
+    out += ["", "  WHAT IS LEFT OF THE MAIN MEASURES AFTER THE ORDINARY ONES (on ranks, as in the CPC test)"]
+    for part, n in MAIN.items():
+        w = shown.get(n, {}).get("left") or {}
+        if w.get("share") == w.get("share") is not None:  # neither missing nor NaN
+            out += [f"    {n}: {f(100 * w['share']).strip().split('.')[0]} % of the differences between patients are left; repeatability {f(w['repeatability']).strip()}"
+                    f" (before: {f(w['repeatability_before']).strip()})",
+                    f"      with {rep['ordinary_measures'][part]} ordinary measures and this many patients, odds ratios under about "
+                    f"{f(w['odds_ratio']).strip()} per SD will often be missed"]  # fmt: skip
+    out += ["    Little or unrepeatable rest: `not shown` is then likely even if loops matter", ""]
     q = rep["ordinary_repeatability"]
     out += ["  the first of each part is the main measure; the others are compared with it",
             "  repeatability of the ordinary measures, median (lowest quarter): "
@@ -364,6 +419,12 @@ def table(rep: dict[str, Any]) -> list[str]:
         out.append("  too few patients for `unique`: it is too high here")
     rest = [f"{n} {f(v['reliability']).strip()}" for n, v in rep["measures"].items() if n not in shown]
     out += ["  repeatability of the reported measures:"] + [f"    {', '.join(rest[i : i + 4])}" for i in range(0, len(rest), 4)]
+    g = rep["loops_of_the_network"]
+    out += ["", "  THE LONGEST COUPLING LOOP, share of patients (described only)",
+            "    electrodes in it: " + ", ".join(f"{k}: {v}" for k, v in g["electrodes"].items() if v != "0 %")
+            + f" (4 in {g['surrogates_with_4_electrodes']:.0%} of the surrogates)",
+            "      4 is also what one pair of connected sources gives, without any ring"]  # fmt: skip
+    out += [f"    {n}: above own surrogates {g[n]['above']}, below {g[n]['below']} (by chance about 5 % each)" for n in AGAINST_SURROGATES]
     return out
 
 

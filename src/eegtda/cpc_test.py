@@ -6,10 +6,12 @@ Run once, after the outcome-blind part (study.py --cpc). CPC at discharge in thr
   added      the only test with a p-value. Proportional-odds model with sex, electrode layout, ALL ordinary
              measures of that part (ranks) and their curved prediction of the measure, without and with the
              measure (stats/incremental.py). The main measure of a part gives its verdict. The other four
-             are exploratory, with a Holm correction among themselves.
+             are exploratory: p-values as they are, and corrected among themselves (Westfall-Young: the
+             same permutations for all four, each compared with the largest likelihood ratio of the four).
   beside the main measure   the same with the noise of the ordinary measures taken out; with the building
-             blocks of the loops added (coupling); with the mostly suppressed patients included. These say
-             how to read the verdict; they do not change it.
+             blocks of the loops added (coupling); with the mostly suppressed patients included; in patients
+             with little suppression (signal); and with fewer ordinary measures, without those that describe
+             the pattern or wave shape themselves. These say how to read the verdict; they do not change it.
   trend      change per CPC group step in SD units with sex and layout in the model, and the AUROC alone,
              with intervals, for every measure. A trend does not answer the study question.
 
@@ -24,24 +26,29 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from eegtda.cohort.reporting import hide_groups
+from eegtda.cohort.reporting import hide_groups, shares
 from eegtda.config import Config
 from eegtda.milestone1 import (
+    AGAINST_SURROGATES,
     BLOCKS,
     COMPARED,
+    FEWER,
+    LITTLE_SUPPRESSION,
     MAIN,
     MEASURES,
     _f,
     _fill,
     curved_prediction,
     load,
+    loop_groups,
     ordinary,
+    ordinary_names,
     part_of,
     population,
     rank_normal,
     values,
 )
-from eegtda.stats.association import holm, make_strata, trend
+from eegtda.stats.association import make_strata, max_lr, trend
 from eegtda.stats.incremental import added_value, auroc, interval, noise_corrected, resample
 from eegtda.topology.graph_topology import N_EDGES
 from eegtda.topology.one_electrode import GRID
@@ -133,12 +140,14 @@ def run(cfg: Config, rules: dict, goes_on: list[str]) -> dict[str, Any]:
         if name in goes_on:
             v["added"] = added(cfg, rules, ps, known, name, cpc, mg, rng)
     for part in COMPARED:
-        p = {n: out["results"][n]["added"]["p"] for n in COMPARED[part] if "added" in out["results"][n]}
-        final = {n: q for n, q in p.items() if n == MAIN[part]}
-        final.update(holm({n: q for n, q in p.items() if n != MAIN[part]}))
+        a = {n: out["results"][n]["added"] for n in COMPARED[part] if "added" in out["results"][n]}
+        final = {n: v["p"] for n, v in a.items() if n == MAIN[part]}
+        final.update(max_lr({n: (v.pop("lr"), v.pop("lr_permuted")) for n, v in a.items() if n != MAIN[part]}))
         for n, q in final.items():
             out["results"][n]["added"].update(p_final=q, shown=bool(q <= st.alpha))
     y, names = groups_of(level, mg)
+    out["loops_of_the_network"] = {g: {k: shares(v, 5) for k, v in loop_groups([known[i] for i in np.flatnonzero(y == j)]).items()}
+                                   for j, g in enumerate(names) if (y == j).sum() >= mg}  # fmt: skip
     out["betti1_curves"] = {
         "coupling, over the share of links included, minus surrogates":
             curves(known, y, names, "m1_ta_curve", np.arange(1, N_EDGES + 1) / N_EDGES, mg),
@@ -153,31 +162,51 @@ def added(cfg: Config, rules: dict, ps: list[dict], known: list[dict], name: str
     st, part = cfg.stats, part_of(name)
     cv = (st.n_bootstrap, st.n_splits, st.n_repeats)
 
-    def model(who: list[dict]) -> tuple:
+    def model(who: list[dict], only: tuple[str, ...] = ()) -> tuple:
         who = [p for p in who if np.isfinite(_f(p, MEASURES[name])) and np.isfinite(cpc.get(p["id"], np.nan))]
         y, _ = groups_of(np.array([cpc[p["id"]] for p in who], float), min_group)
         whole, halves = ordinary(who, part == "signal")
-        x, comp = rank_normal(values(who, name)[:, None])[:, 0], rank_normal(whole)
+        keep = [i for i, n in enumerate(ordinary_names(part == "signal")) if not only or n in only]
+        x, comp = rank_normal(values(who, name)[:, None])[:, 0], rank_normal(whole[:, keep])
         z, strata = covariates(cfg, [p["id"] for p in who])
         # what the ordinary measures predict of this one in a curved way counts as ordinary too
         return who, y, x, comp, halves, z, strata, np.hstack([z, curved_prediction(x, comp), comp])
 
     who, y, x, comp, halves, z, strata, base = model(known)
-    out = added_value(y, base, x, strata, rng, int(rules["cpc_test"]["n_permutations"]), *cv)
+    n_perm, keys = int(rules["cpc_test"]["n_permutations"]), None
+    if name != MAIN[part]:  # patient by patient the same permutations for the four measures of a part
+        keys = make_rng(cfg.project.seed, "cpc_test", "shared", part).random((n_perm, len(known)))
+        keys = keys[:, np.isin([p["id"] for p in known], [p["id"] for p in who])]
+    out = added_value(y, base, x, strata, rng, n_perm, *cv, keys=keys)
     out["ordinary_measures"] = comp.shape[1]
     if name != MAIN[part]:
         return out
-    out["p_noise_corrected"] = noise_corrected(y, z, comp, np.stack([rank_normal(h) for h in halves]), x)
+    out["p_noise_corrected"] = noise_corrected(y, z, comp, np.stack([rank_normal(h) for h in halves]), x,
+                                               rank_normal(_fill([p[f"{MEASURES[name]}_half"] for p in who])).T)
     beside = ("odds_ratio_per_sd", "odds_ratio_ci", "auroc_gain")
     if part == "coupling":
         blocks = rank_normal(_fill([[p[f"x_{b}"] for b in BLOCKS] for p in who]))
         b = added_value(y, np.hstack([base, blocks]), x, strata, rng, 0, *cv)
         out["beyond_building_blocks"] = {k: b[k] for k in beside}
+    else:  # is it more than bursts?
+        calm = [p for p in known if _f(p, "pn_suppression") < LITTLE_SUPPRESSION]
+        g = groups_of(np.array([cpc[p["id"]] for p in calm if np.isfinite(_f(p, MEASURES[name]))], float), min_group)[0]
+        if np.bincount(g, minlength=2).min() >= min_group and g.size > 2 * base.shape[1]:
+            c = model(calm)
+            b = added_value(c[1], c[-1], c[2], c[6], rng, 0, *cv)
+            out["with_little_suppression"] = {k: b[k] for k in beside}
+    f = model(known, FEWER[part])
+    b = added_value(f[1], f[-1], f[2], f[6], rng, 0, *cv)
+    out["with_fewer_measures"] = {"ordinary_measures": f[3].shape[1], **{k: b[k] for k in beside}}
     everyone = model(ps)
     if len(everyone[0]) > len(who):
         b = added_value(everyone[1], everyone[-1], everyone[2], everyone[6], rng, 0, *cv)
         out["with_suppressed_patients"] = {k: b[k] for k in beside}
     return out
+
+
+LEFT_OUT = {"coupling": "clustering and other measures of the network pattern",
+            "signal": "wave shape, network and spatial measures"}  # fmt: skip
 
 
 def verdict(v: dict[str, Any], milestone: dict[str, Any]) -> list[str]:
@@ -189,16 +218,15 @@ def verdict(v: dict[str, Any], milestone: dict[str, Any]) -> list[str]:
         return ["NOT SHOWN to add to ordinary measures" + ("" if a["fit_ok"] else " (the model could not be fitted)"),
                 "This does not prove that there is nothing: modest effects are often missed."]  # fmt: skip
     noise = ("Also shown when the noise of the ordinary measures is taken out." if a["p_noise_corrected"] <= 0.05 else
-             "More precise ordinary measures might explain it: not shown when their noise is taken out.")  # fmt: skip
+             "Not shown when the noise of the ordinary measures is taken out. That check misses many real effects.")  # fmt: skip
+    if milestone.get("low_repeatability"):
+        noise += " The measure has low repeatability."
     if v["part"] == "coupling":
         ci = a["beyond_building_blocks"]["odds_ratio_ci"]
         if ci is None or ci[0] <= 1 <= ci[1]:
             return ["NETWORK STRUCTURE ADDS to ordinary measures; not shown for loops specifically",
                     "Not shown beyond triangles, 4-cliques and Betti-0.", noise]  # fmt: skip
         return ["ADDS to ordinary measures", noise, "It means the pattern of the coupling; one pair of connected sources can do the same as a ring."]
-    if not (milestone.get("reliability_little_suppression") or 0) >= 0.5:
-        return ["ADDS to ordinary measures, POSSIBLY BECAUSE OF BURSTS",
-                "Not shown to be repeatable in patients with little suppression.", noise]  # fmt: skip
     return ["ADDS to ordinary measures", noise, "Bursts, discharges and artifacts are also `not a steady linear signal`."]
 
 
@@ -232,19 +260,32 @@ def table(rep: dict[str, Any], milestone: dict[str, Any]) -> list[str]:
             out.append(f"      noise of the ordinary measures taken out: p = {pv(a['p_noise_corrected'])}; their repeatability: "
                        f"median {num(q.get('median'))}, lowest quarter {num(q.get('lowest_quarter'))}")  # fmt: skip
             for k, words in (("beyond_building_blocks", "with triangles, 4-cliques and Betti-0 as well"),
-                             ("with_suppressed_patients", "with mostly suppressed patients included")):  # fmt: skip
+                             ("with_suppressed_patients", "with mostly suppressed patients included"),
+                             ("with_little_suppression", f"only patients suppressed under {LITTLE_SUPPRESSION:.0%} of the time")):  # fmt: skip
                 if k in a:
                     out.append(f"      {words}: odds ratio {num(a[k]['odds_ratio_per_sd'])} ({rng(a[k]['odds_ratio_ci'])})")
-    out += ["", "  FEASIBILITY of five standard measures. The first of each part is the main one; the p-values of the other",
-            "  four are corrected among themselves and exploratory: they cannot change the verdict.",
-            f"    {'':20s}{'repeatable':>11s}{'unique':>8s}   {'SD per CPC step':24s}{'AUROC alone':22s}{'adds: odds ratio per SD':28s}{'p':8s}reading"]  # fmt: skip
+            if a["odds_ratio_per_sd"] is not None and part == "signal" and "with_little_suppression" not in a:
+                out.append("      too few patients with little suppression to see whether bursts explain it")
+            w = m.get("left") or {}
+            if w.get("share") == w.get("share") is not None:  # neither missing nor NaN
+                out.append(f"      left after the ordinary measures: {100 * w['share']:.0f} % of the differences between patients, repeatability {num(w['repeatability'])}")
+            w = a["with_fewer_measures"]
+            out += [f"      with only {w['ordinary_measures']} ordinary measures, without {LEFT_OUT[part]}: "
+                    f"odds ratio {num(w['odds_ratio_per_sd'])} ({rng(w['odds_ratio_ci'])})",
+                    "        This cannot change the verdict. If only this one is clear, the measure follows CPC but is not shown to say",
+                    "        more than those measures do, and false credit is likely."]  # fmt: skip
+    out += ["", "  FEASIBILITY of five standard measures. The first of each part is the main one. The other four are",
+            "  exploratory and cannot change the verdict. p: each measure by itself. corrected: allows for testing four measures",
+            "  (Westfall-Young). `adds` follows the corrected one; for the main measure there is nothing to correct.",
+            f"    {'':20s}{'repeatable':>11s}{'unique':>8s}   {'SD per CPC step':24s}{'AUROC alone':22s}{'adds: odds ratio per SD':28s}{'p':8s}{'corrected':11s}reading"]  # fmt: skip
     for part in COMPARED:
         for n in COMPARED[part]:
             v, m, a = res[n], ms.get(n, {}), res[n].get("added")
             alone = ("-", "-") if "not_shown" in v else (f"{v['sd_per_group_step']:+.2f} ({rng(v['sd_per_group_step_ci'])})",
                                                         f"{num(v['auroc_alone'])} ({rng(v['auroc_alone_ci'])})")  # fmt: skip
-            adds = ("-", "-") if a is None else (f"{num(a['odds_ratio_per_sd'])} ({rng(a['odds_ratio_ci'])})", pv(a["p_final"]))
-            out.append(f"    {n:20s}{num(m.get('reliability')):>11s}{num(m.get('unique')):>8s}   {alone[0]:24s}{alone[1]:22s}{adds[0]:28s}{adds[1]:8s}{reading(v, m)}")
+            adds = ("-", "-", "-") if a is None else (f"{num(a['odds_ratio_per_sd'])} ({rng(a['odds_ratio_ci'])})", pv(a["p"]),
+                                                      "" if n == MAIN[part] else pv(a["p_final"]))  # fmt: skip
+            out.append(f"    {n:20s}{num(m.get('reliability')):>11s}{num(m.get('unique')):>8s}   {alone[0]:24s}{alone[1]:22s}{adds[0]:28s}{adds[1]:8s}{adds[2]:11s}{reading(v, m)}")
     first = next(iter(res.values()))["groups"]
     out += ["", "  EVERY MEASURE PER CPC GROUP: median (middle half); change per group step in SD; AUROC alone for CPC 3-5",
             f"    {'':38s}" + "".join(f"{g:32s}" for g in first) + f"{'SD per step':24s}AUROC"]  # fmt: skip
@@ -255,4 +296,10 @@ def table(rep: dict[str, Any], milestone: dict[str, Any]) -> list[str]:
                       + f"{num(v['auroc_alone'])} ({rng(v['auroc_alone_ci'])})"))  # fmt: skip
     out += ["    Intervals are not corrected for the number of measures: the best one looks good partly by chance.",
             "    AUROC 0.5 = no separation, below 0.5 = lower with worse outcome. Meaning of the names: docs, 2"]  # fmt: skip
+    if rep.get("loops_of_the_network"):
+        out += ["", "  THE LONGEST COUPLING LOOP PER CPC GROUP, share of patients (described only, no test; rounded to 5 %)"]
+        for g, v in rep["loops_of_the_network"].items():
+            out.append(f"    {g}: electrodes " + ", ".join(f"{k}: {x}" for k, x in v["electrodes"].items() if x != "0 %"))
+            out += [f"      {n}: above own surrogates {v[n]['above']}, below {v[n]['below']}" for n in AGAINST_SURROGATES]
+        out.append("    4 electrodes is also what one pair of connected sources gives, without any ring")
     return out
