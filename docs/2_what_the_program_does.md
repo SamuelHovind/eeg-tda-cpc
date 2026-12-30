@@ -13,7 +13,7 @@
 | **Stage 3: networks and segments** | Takes that many usable minutes, as close together as possible inside one recording. Every minute gives the same number of pieces. Calculates one coupling network per patient and band, 100 surrogate networks, clean 5-second segments, and the ordinary measures |
 | **Stage 4: loops** | Finds the loops and calculates all loop measures |
 
-Suppression is measured between neighbouring electrodes (bipolar): peak to peak under 10 microvolts within half a second, for at least half a second, as in Ruijter 2018. At least three quarters of the pairs must be suppressed (own choice).
+Suppression is measured between neighbouring electrodes (bipolar): peak to peak under 10 microvolts within half a second, for at least half a second, as in Ruijter 2018. The whole flat stretch counts; until version 1.1.0 its first and last quarter of a second did not, so stretches under about 1 second were missed. At least three quarters of the pairs must be suppressed (own choice).
 
 Mains noise only removes a piece when it is above 50 microvolts; weaker noise is taken out by the filter.
 
@@ -48,11 +48,20 @@ Mains noise only removes a piece when it is above 50 microvolts; weaker noise is
 |---|---|
 | `coupling_..._distance_corrected` | longest and total with the effect of electrode distance removed as well |
 | `coupling_..._theta`, `_alpha`, `_delta` | longest and total in 4-8, 8-13 and 1-4 Hz |
+| `coupling_longest_5plus` | the longest loop among those with 5 or more electrodes. It was meant to leave out the loop of 4 that one pair of connected sources gives, but it does not tell a ring from a pair when the sources lie inside the head (document 3). It cannot see a true ring of 4 |
 | `coupling_longest_single`, `coupling_loop_electrodes` | longest loop without the 20 copies; number of electrodes in it (4 is also what one pair of connected sources gives) |
+| `signal_longest_centred`, `signal_total_centred` | every dot is centred and scaled to length 1 first, as in Perea and Harer 2015, so only the shape of the wave counts |
 | `signal_..._raw` | without subtracting the surrogates |
 | `signal_all19_...` | all 19 electrodes in one cloud instead of one electrode at a time |
 | `triangles`, `four_cliques`, `betti0` | the building blocks of the coupling loops |
 | `mean_coupling_theta`, `_alpha`, `_delta` | ordinary mean coupling per band |
+
+**Groups of patients, described only** (share of patients, for everyone and per CPC group; small groups are hidden and shares per CPC group are rounded to 5 %):
+
+| Group | Meaning |
+|---|---|
+| Electrodes in the longest coupling loop: 4 / 5 / 6 or more | 4 is also what one pair of connected sources gives. The share of 4 in the surrogates is shown beside it |
+| Above / below own surrogates, for `coupling_longest` and `coupling_longest_5plus` | the patient's value is among the highest or lowest 5 % of the patient's own surrogates. By chance about 5 % of patients are above and 5 % below |
 
 **Direction:** higher is not simply "more or better loops". In made-up networks a real ring made the longest loop longer but left the total unchanged. In the signal, real loops and bursts can move total and entropy the same way.
 
@@ -60,24 +69,29 @@ Mains noise only removes a piece when it is above 50 microvolts; weaker noise is
 
 | Rule | Limit | Part |
 |---|---|---|
-| Reliable: the two halves of the recording agree | at least 0.5 | both |
+| Reliable: the two halves of the recording agree | stopped only if the whole 95 % interval is below 0.5. A value under 0.5 is labelled "low repeatability" | both |
 | Measurable: more coupling than the surrogates | at least 10 percentage points more patients above than below | coupling |
 | Calibrated: the surrogates fit the data | at most 7.5 % of pairs below the surrogates' 5th percentile | coupling |
 
 Judged in patients suppressed less than half of the time. "Reliable" means stable within the minutes used, not from day to day. The report also shows **unique**: the share of the repeatable part that the ordinary measures cannot predict. It decides nothing; values under about 0.2 mean little.
 
-**Ordinary measures:** 32 for coupling and 52 for signal. The full list with sources is in document 6. The report shows how repeatable they are, because that decides how far an "adds" can be trusted (document 3).
+**What is left** (main measures, on ranks as in the CPC test): the share of the differences between patients that the ordinary measures do not explain, how repeatable that rest is, and the odds ratio per SD that can about be found with this many patients (80 % chance, at best). It is known before the CPC test. If little is left, or the rest repeats poorly, "not shown" is likely even if loops matter.
+
+**Ordinary measures:** 31 for coupling and 51 for signal. The full list with sources is in document 6. The report shows how repeatable they are, because that decides how far an "adds" can be trusted (document 3).
 
 ## The CPC test (`--cpc`, once)
 
 | Analysis | For | Result |
 |---|---|---|
 | **Added value over all ordinary measures** | the main measure of each part | p-value, odds ratio, AUROC. **This is the verdict** |
-| The same | the other four measures | p-values corrected among themselves (Holm): **exploratory** |
+| The same | the other four measures | p-value by itself, and corrected for testing four (Westfall-Young): **exploratory** |
 | The same with the noise of the ordinary measures taken out | main | information beside the verdict |
 | The same with the building blocks added | main, coupling | odds ratio with interval |
 | The same with the heavily suppressed patients included | main | odds ratio with interval |
+| The same only in patients suppressed under 5 % of the time | main, signal | odds ratio with interval. Shows whether bursts may explain a finding |
+| The same with fewer ordinary measures: without the network pattern (coupling, 23 left) or without wave shape, network and spatial measures (signal, 10 left) | main | odds ratio with interval, **cannot change the verdict** |
 | Median, quartiles, trend and AUROC per CPC group | every measure | intervals, no p-value |
+| Loop size, and above / below own surrogates, per CPC group | coupling | shares, no p-value |
 | Betti-1 curves per CPC group | both parts | for figures |
 
 Sex and electrode layout are in every model. A group needs at least 20 patients with the measure; with fewer patients with CPC 3, they are joined with CPC 4-5.
@@ -88,13 +102,53 @@ Sex and electrode layout are in every model. A group needs at least 20 patients 
 |---|---|
 | ADDS to ordinary measures | shown at the 5 % level |
 | NETWORK STRUCTURE ADDS ...; not shown for loops specifically | not shown beyond triangles, 4-cliques and Betti-0 |
-| ADDS ..., POSSIBLY BECAUSE OF BURSTS | the signal measure is not shown to be repeatable in patients with little suppression |
 | Also shown when the noise ... is taken out | the finding holds up when the ordinary measures are allowed to be noisy |
-| More precise ordinary measures might explain it | it does not hold up there. This does not mean that it is false: the check often misses real effects |
-| NOT SHOWN | no evidence of added value. This is not proof that there is none |
+| Not shown when the noise ... is taken out | it does not hold up there. This is not evidence against it: the check misses many real effects |
+| The measure has low repeatability | its repeatability is under 0.5. The p-value is still valid, but the effect looks smaller than it is |
+| NOT SHOWN | no evidence that this measured value adds to the list. It is not proof that there is none, and does not mean that loops are unrelated to CPC |
+| the model could not be fitted | no result. Do not read it as "not shown" |
 | NOT TESTED | the measure did not go on; the reason is given |
 
-There are two verdicts, each at the 5 % level. The chance that at least one is false by accident is therefore about 10 %.
+**Rules for reading, fixed before the CPC test:**
+
+| Result | Read it as |
+|---|---|
+| Size of effect that can be found | a limit of the study, not a limit for what matters. Smaller effects are also of interest, but are often missed. Three things set the limit: how repeatable the measure is, how much of it is left after the ordinary measures, and how well the ordinary measures alone predict CPC. With about 350 patients only odds ratios of about 1.7 or more per SD are found reliably (80 % of made-up cohorts), and about 2.0 or more if the ordinary measures alone predict CPC very well. This applies to all the measures |
+| Smallest odds ratio printed in `summary.txt` | too low: effects of that size were found in about 61 % of made-up cohorts, not 80 %. Raise it to the power 1.3 for "reliably found" (1.5 becomes about 1.7). If the ordinary measures alone predict CPC very well (AUROC near 0.9), use 1.6 (1.5 becomes about 1.9) |
+| p-value and interval disagree | the p-value decides. The interval left out 1 while p was over 0.05 in up to 19 % of made-up cohorts |
+| NOT SHOWN | undecided, whatever the interval is. It never means that relevant effects are unlikely. Report the odds ratio with its interval: it shows about which effect sizes fit the data |
+| NETWORK STRUCTURE ADDS; not shown for loops specifically | something adds; whether it is loops or their building blocks is undecided. It is not evidence against loops |
+| Clear only with fewer ordinary measures | the measure follows CPC, but is not shown to say more than clustering and similar measures (coupling) or wave shape (signal). It is not a finding about loops: in made-up cohorts this line gave loops false credit in 11-61 % |
+| Signal ADDS, but the odds ratio is near 1 in patients with little suppression | bursts may explain it. Do not read this line at all with fewer than 250 such patients: with 130, a true odds ratio of 1.73 was shown as 3.21, and 45 % of the models could not be fitted |
+| ADDS | the arrangement of coupling, or the shape of the signal, holds information that is not in the list. Not that loops, rings or circuits were detected |
+| Any odds ratio | is per SD of the whole measure, not of what is left after the ordinary ones, so do not compare the two parts directly. Probably too large, and its interval too narrow, because there are many ordinary measures. In the worst case (250 patients, 51 measures) a true 1.73 was shown as about 2.6 |
+| A reported measure or group looks strong | an idea for a later study. It cannot change or rescue a verdict |
+| `coupling_longest` follows CPC but `coupling_longest_5plus` does not | nothing about where the finding comes from. Pairs, chains, stars and rings of sources all gave this pattern in made-up EEG |
+
+The test only sees relations that rise or fall steadily with CPC. A measure that is highest or lowest in CPC 3 is mostly missed, so look at the group medians too.
+
+There are two verdicts, each at the 5 % level. The chance that at least one is false by accident is therefore about 10 %. Write this beside the verdicts. Noisy ordinary measures make it higher.
+
+**Changed on 30 December 2026, before the CPC test.** Until then the table had a "smallest effect of interest", an odds ratio of 1.5 per SD (0.67 in the other direction), and "not shown" with an interval inside those limits was to be read as "effects of interest are unlikely". The limit was a suggested value without a clinical basis. It was in the rules of 29 December, but was never chosen as a limit for what matters. It was taken out because smaller effects are also of interest: large odds ratios are what this study can detect, not the smallest that matter. The tests, the verdicts, the code and the settings are the same.
+
+**Two extra exploratory tests.** `exploratory_loops.py` (document 1) asks two more questions, answered from the files of the finished part 1. They were chosen, and their rules fixed, on 29 December 2026, before any CPC result. On 30 December 2026 both were kept, after the part without CPC had been run.
+
+| Test | Measure | Adjusted for, besides sex and electrode layout |
+|---|---|---|
+| Delta coupling loops | `coupling_longest_delta`, 1-3.75 Hz | the 31 ordinary measures of the coupling part, ten ordinary measures of the delta network, and the main coupling loop |
+| Signal loops from 10-second pieces | the longest signal loop, with a delay up to 0.48 s (the study: 5 s and 0.24 s) | the 51 ordinary measures of the signal part |
+
+The patients and the test are as in the study. The two p-values are corrected with Holm, apart from the Westfall-Young correction above. Corrected p at most 0.05 is read as "may add (exploratory)", otherwise "not shown", with the same meaning as above. **Both are reported whatever they show, and neither can change a verdict.**
+
+**Extra checks before the CPC test.** `extra_checks.py` (document 1) reads the finished part 1, without CPC:
+
+| Count | Rule |
+|---|---|
+| Weak EEG left out as suppressed, or flat EEG hidden by fast noise | over about 5 % of patients: report it, and give the result with the heavily suppressed patients included equal weight |
+| Patients suppressed under 5 % | under 250: do not read the line for patients with little suppression |
+| Steady lag | if many patients are low, "not shown" for coupling says little |
+
+None of them changes the verdict or who is analysed.
 
 **The feasibility table** has one line per measure and part, with a short reading:
 

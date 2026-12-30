@@ -52,10 +52,20 @@ These are **recorded** minutes. Usable minutes, and so the number of patients an
 | **Hour of the arrest** | Days 1-2 can be anything from just after the arrest to 72 hours |
 | **Age, heart rhythm, temperature treatment** | Only sex can be adjusted for |
 | **Hospital and recording reference** | Differences in equipment cannot be separated fully; electrode layout and sampling rate are a rough stand-in |
-| **Seizures and periodic discharges are not labelled** | A signal finding may come from them |
+| **Seizures and periodic discharges are not labelled** | It cannot be checked whether they explain a finding |
 | **CPC at discharge, not later** | Later recovery is not seen |
-| **Repeating discharges are not measured by any ordinary measure** | They form loops too, so a signal finding may come from them |
-| **Loose electrodes, electrode pops and heartbeat signals** | Below 500 microvolts they are kept, and the average reference spreads them. Patients with one very strong electrode are counted in `data_use.txt` |
+| **Repeating discharges are not measured by any ordinary measure** | They can raise or lower the signal score, or leave it as it is. A signal finding may come from them, and "not shown" says nothing about them |
+| **Loose electrodes, electrode pops and heartbeat signals** | Below 500 microvolts they are kept, and the average reference spreads them. Patients with one very strong electrode are counted in `data_use.txt`. In the signal part a pop lowers the score, so artifacts can hide loops as well as imitate them |
+| **Overlapping files** | Exact copies are removed, but a shortened copy is not recognised. Its minutes could end up in both halves and make measures look more repeatable. Such files and patients are counted in `data_use.txt` |
+| **A flat reference or dead electrode** | Makes minutes unusable and can cost the patient. If the recording reference is a scalp electrode stored as zeros, all its files are lost. The program cannot tell this from a dead electrode, so it counts such files and says so in the log, with `--status` and in `data_use.txt` |
+| **Very weak, slow EEG** | Can count as suppressed although it never stops, because it also stays under 10 microvolts for half a second. In made-up EEG this happened up to about 17 microvolts peak to peak within a second (now and then up to 21), mostly when nearly all activity was very slow. A patient passes the 50 % limit, and leaves the main analysis, below about 12-13.5 microvolts. By the ACNS 2021 terms this is low voltage, not suppression |
+| **Flat EEG with fast noise** | The opposite error: 1.5 microvolts (SD) of noise above 20 Hz made flat EEG count as not suppressed in made-up EEG |
+| **Suppressed patients are left out** | This also removes survivors: in a study of 1000 patients, 17-24 % of those with suppression survived to discharge (Dey 2026, 10.1212/wn9.0000000000000099, abstract) |
+| **Lag that changes direction** | All minutes are pooled, so coupling is lost if the lag turns: in made-up EEG a strong ring lost about 40 % of its score with 2 of 8 minutes turned, and all of it with 4 |
+| **First usable minutes** | Usually the start of the recording is used. Sedation and stimulation at that time are unknown |
+| **Strong, slow bursts** | Suppression is measured after the 0.5 Hz filter, and the filter lets very strong slow bursts spread into the flat stretches beside them. In made-up EEG the share was right for bursts up to about 30 microvolts SD, up to 15 percentage points too low at 60, and far too low at 100 (0.07-0.73 instead of 0.54-0.88). Some patients with strong bursts can therefore count as less suppressed than they are |
+| **Coupling without a time lag** | Not seen. In made-up EEG a ring with no lag was missed completely and one with 8 ms lag was seen partly. A signal in phase over the whole head is removed by the average reference |
+| **Muscle activity on quiet EEG** | The muscle rule compares with the strength of the EEG, so weak EEG loses minutes first. Patients with muscle twitches (myoclonus) on suppressed EEG can be lost |
 | **19 scalp electrodes** | The network describes scalp signals, not brain circuits |
 | **Mostly one short recording per patient** | Nothing can be said about change over hours or days |
 | **Who was recorded, and for how long** | Probably depends on the patient's condition. Losses are therefore shown per CPC group |

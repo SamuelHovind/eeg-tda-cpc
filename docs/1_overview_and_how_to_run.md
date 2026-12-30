@@ -18,7 +18,7 @@ Two things are answered per part:
 
 The CPC test is run once, and only for measures that are repeatable.
 
-"Not shown" is also a valid answer. It does not prove that nothing is there, because the number of patients limits what can be found.
+"Not shown" is also a valid answer. It does not prove that nothing is there, because the number of patients limits what can be found. A high loop score does not prove that there is a ring either. The rules for reading both are in document 2 and are fixed before the CPC test.
 
 ## The other documents
 | Document | Answers |
@@ -57,15 +57,28 @@ nohup python -m eegtda.study --config configs/viking.yaml --jobs 2 > study.log 2
 ```
 The command prints only a job number; the text goes to `study.log`. A second start in the same output folder is refused. Start with 2 jobs, because Stage 1 needs up to about 2.2 GB per job for 24-hour files. From Stage 3 it can be stopped with `kill %1` (same terminal) or `pkill -f eegtda.study`; wait two minutes, then start it again with 4 jobs.
 
-**6. Follow it.** Shows progress, never results.
+**6. Follow it.** Shows progress, never results. After Stage 1 it also says how many files have an electrode without signal from start to end. If a line starts with "LOOK" and the number is large, stop the run and find out why: no minute of these files can be used (document 4).
 ```bash
 python -m eegtda.study --config configs/viking.yaml --status
+```
+**Before step 7: extra checks.** Counts of patients only; reads no CPC and changes nothing. `extra_checks.py` may lie in `scripts/`, never in `src/`. How to read it: document 2.
+```bash
+python scripts/extra_checks.py --config configs/viking.yaml
+```
+**Also before step 7: the two extra exploratory tests, without CPC.** `exploratory_loops.py` lies in `scripts/`, never in `src/`. It reads no CPC here. What it tests: document 2.
+```bash
+python scripts/exploratory_loops.py --config configs/viking.yaml --jobs 4
 ```
 **7. Run the CPC test, once,** when status shows "part 1 finished: True" and `results/export/study/summary.txt` has been read.
 ```bash
 python -m eegtda.study --config configs/viking.yaml --cpc
 ```
 After this, neither part can be run again in the same output folder.
+
+**Then the two extra exploratory tests.** Report both, whatever they show. They cannot change a verdict.
+```bash
+python scripts/exploratory_loops.py --config configs/viking.yaml --cpc
+```
 
 **8. Extra tables, if wanted.** Description only, no p-values, and they change nothing in the study.
 ```bash
@@ -83,7 +96,7 @@ python scripts/topology_steps.py --config configs/viking.yaml         # ordinary
 | Changed code or settings | The program refuses to continue in the old output folder. Use new, empty output folders (`paths` in `configs/viking.yaml`) |
 | Which data were used, and why not the rest | `results/export/study/data_use.txt` |
 | Write the export folder again | `--export` |
-| Time | Roughly 4-8 hours for about 551 patients (estimate from test data) |
+| Time | Roughly 5-10 hours for about 551 patients (estimate from test data) |
 
 **Until the main part has finished,** do not change code or settings. **After the CPC test,** the method can no longer be changed without having seen results.
 

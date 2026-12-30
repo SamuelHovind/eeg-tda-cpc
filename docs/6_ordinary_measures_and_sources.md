@@ -7,7 +7,7 @@ A measure is included if at least one of these holds:
 
 The list answers "does topology add to what ordinary measures already show?". It is not a search for the best predictor, so no measure on it is tested or claimed as a finding.
 
-## Common list, used for both parts (32)
+## Common list, used for both parts (31)
 
 | Measures | Reason | Source |
 |---|---|---|
@@ -30,7 +30,7 @@ The list answers "does topology add to what ordinary measures already show?". It
 | Spread of link strength and of electrode strength (2) | B | A few strong links or electrodes can change the order in which loops appear |
 | Number of lagged pairs, and dominance of one pair (2) | B | One lagged pair of sources can make a loop of 4 electrodes (own simulation) |
 | Mean coupling at four distances (4) | B | Nearby electrodes are more strongly coupled |
-| Recorded minutes, time span, recording day (3) | B | Amount and timing of data. The value of EEG measures changes with time after arrest: Ghassemi 2019, Carrasco-Gomez 2021 |
+| Time span, recording day (2) | B | Timing of data. The value of EEG measures changes with time after arrest: Ghassemi 2019, Carrasco-Gomez 2021 |
 
 The signal measures on this list are calculated per electrode from clean 5-second pieces and averaged over the 19 electrodes.
 
@@ -45,12 +45,13 @@ The signal measures on this list are calculated per electrode from clean 5-secon
 | Mean coherence in three bands (3) | A | Carrasco-Gomez 2021; Tjepkema-Cloostermans 2013 (delta) |
 | Delay used in the embedding | B | Decides the shape of the point cloud |
 
-Total for the signal part: 32 + 20 = 52.
+Total for the signal part: 31 + 20 = 51.
 
 ## Left out, and why
 
 | Measure | Why |
 |---|---|
+| Recorded minutes | On the list until version 1.1.2. The analysed minutes are the same for everyone, and the recorded length can be decided by death or seizures |
 | Betti-0, triangles, 4-cliques | Building blocks of topology, not ordinary EEG measures. Reported separately |
 | Skewness of link strength, share of links at or below zero | No source found, and they largely repeat the spread and the mean |
 | Skewness and minimum of electrode strength | No source found, and electrode strength is removed before the loops are calculated |
@@ -60,6 +61,11 @@ Total for the signal part: 32 + 20 = 52.
 | Variation of the network over time (Kustermann 2020) | One-minute networks are too noisy with 19 electrodes |
 | An automatic measure of repeating discharges | The one tried followed rhythms, not discharges |
 | Sample entropy | The two entropies cover irregularity |
+
+## The shorter lists
+Used only for the second result beside the verdict (document 2).
+- **Coupling (23):** mean coupling, mean delta coupling, coupling at four distances, the 14 signal measures, suppression, time span and day. Left out: clustering, modularity, efficiency, Fiedler value, the two spreads, number of pairs and dominance of one pair.
+- **Signal (10):** amplitude, the four band shares, spectral slope, spectral entropy, suppression, time span and day.
 
 ## How many measures do other studies use?
 
@@ -73,7 +79,7 @@ Total for the signal part: 32 + 20 = 52.
 | Sitt 2014 (disorders of consciousness) | 181 recordings | 92 | one by one and combined |
 | Carrasco-Gomez 2021 | 594 | 816 coupling measures beside others | a prediction model |
 | Engemann 2018 (disorders of consciousness) | 327 recordings | 112 (28 x 4 summaries; fewer at rest) | decision trees |
-| **This study** | known after Stage 2 | **32 / 52** | all in one model |
+| **This study** | known after Stage 2 | **31 / 51** | all in one model |
 
 These studies use many measures to predict. This study uses them as a control, which is a different purpose.
 

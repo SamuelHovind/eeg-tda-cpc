@@ -59,6 +59,8 @@ The longest loop is the main measure; the others are compared with it. For bars 
 
 Unit of b and d: share of the 171 pairs (coupling), or the cloud's median distance (signal). No loops gives 0.
 
+**Loops of 5 or more electrodes** (reported). The size of a loop is the number of electrodes in the shortest cycle through the pair that opens it, among the pairs ranked before it. `coupling_longest_5plus` is max log(d_i / b_i) over loops of size 5 or more, 0 if there are none, with the same score S as below. `coupling_loop_electrodes` is the size of the longest loop of z itself.
+
 **Coupling score.** Let φ be a measure and ε random noise with each pair's own surrogate SD. With the mean over 20 draws of ε:
 
 $$S = \overline{\varphi(z+\varepsilon)} - \operatorname{median}_u\, \overline{\varphi(z^{(u)}+\varepsilon)}$$
@@ -80,10 +82,15 @@ $$v_t = \left(x_t,\ x_{t+\tau},\ \dots,\ x_{t+6\tau}\right)\in\mathbb{R}^7$$
 
 $$S = \operatorname{mean}_{\text{electrodes, segments}}\left[\varphi(\text{data}) - \operatorname{mean}_{2}\,\varphi(\text{surrogate})\right]$$
 
+**Centred version** (reported): v_t is replaced by (v_t - mean v_t) / ‖v_t - mean v_t‖ before the 150 points are chosen. The surrogates are the same.
+
+**Suppression.** With r_c(t) the peak to peak of bipolar channel c in the half second centred on t, a moment is flat if r_c < 10 µV in at least 75 % of the channels. The flat moments are widened to all of their half-second windows, and runs of at least half a second count.
+
 ## 5. Before the CPC test
 Let A and B be a measure in the first and second half of the minutes, and r their correlation across patients.
 
-- **Reliable:** 2r / (1 + r) ≥ 0.5 (Spearman-Brown).
+- **Reliable:** 2r / (1 + r) (Spearman-Brown). Stopped if the upper end of its 95 % patient-bootstrap interval is below 0.5.
+- **What is left** (reported, decides nothing): S and its two halves as normal scores of their ranks, minus their linear prediction from the normal scores of the ordinary measures. Share = variance of the rest of S, corrected for the number of measures. Repeatability = 2r / (1 + r) of the rest of the two halves. Smallest odds ratio = exp(2.80 / √I) with I = (free patients) · share · (1 - 0.4³ - 0.1³ - 0.5³) / 3, for 40 / 10 / 50 % in the three groups (Whitehead 1993). It is too low: raise it to the power 1.3, or 1.6 when the ordinary measures predict CPC very well (document 2).
 - **Measurable** (coupling): a patient is flagged "above" if the share of pairs over their surrogates' 95th percentile is itself unusual for the surrogates, and "below" likewise with the 5th. Share above minus share below ≥ 0.10.
 - **Calibrated** (coupling): share of all pairs below their surrogates' 5th percentile ≤ 0.075.
 - **Unique** (reported, decides nothing): 1 - R²/r. R² is the cross-validated share of the measure in one half predicted by ordinary measures from the **other** half, averaged over both directions, never below 0. The best of the predictions counts: ridge regression on values, ridge on ranks, and curved ones (trees; squares and products of the first 8 principal components). Dividing by r is right because r is the most that any predictor from the other half could explain.
@@ -92,8 +99,8 @@ Let A and B be a measure in the first and second half of the minutes, and r thei
 Outcome G = 1, 2, 3 for CPC 1-2, 3, 4-5. S is the measure as normal scores of its ranks.
 
 - **Added value (the verdict, for the main measure):** proportional odds model logit P(G ≤ j) = θ_j - η. The model with sex, electrode layout, all ordinary measures (normal scores of their ranks) and their curved prediction of S is compared with the same model plus S. Likelihood ratio; p from 1000 permutations of the part of S that the model without S does not explain (Freedman-Lane), within groups of the same sex and layout. If the model cannot be fitted, p = 1. AUROC for CPC 3-5 against 1-2 from 5-fold cross-validation, repeated 3 times; its interval comes from drawing patients again with fixed predictions and is somewhat too narrow.
-- **The other four measures:** the same test, Holm correction among the four.
-- **Noise taken out** (information): linear regression of G on sex, layout, S and s. Here s = Σ w_k x_k is one number, the ridge prediction of S from the ordinary measures x. The noise variance of s is estimated from the two halves, (s₁ - s₂)/2, and subtracted (errors in variables), at most 80 %. Noise that both halves share is not seen.
+- **The other four measures:** the same test, each with its own curved prediction, with the same 1000 permutations of the patients for all four. The correction is Westfall-Young, step-down: with the likelihood ratios in falling order, the corrected p of number k is the share of permutations in which the largest ratio of the measures k to 4 is at least as large, and never smaller than the one before. The uncorrected p is shown beside it.
+- **Noise taken out** (information): linear regression of G on sex, layout, S and s. Here s = Σ w_k x_k is one number, the ridge prediction of S from the ordinary measures x. The noise variance of s is estimated from the two halves, (s₁ - s₂)/2, and subtracted (errors in variables), at most 80 %. The covariance of the noise of s and of S, estimated in the same way, is subtracted too, because both come from the same minutes. The halves are first put on the scale of the whole. Noise that both halves share is not seen.
 - **Trend** (interval only): S = α + βG + sex + layout + error, in SD per group step, 95 % patient bootstrap.
 
 ## References
@@ -101,4 +108,5 @@ Outcome G = 1, 2, 3 for CPC 1-2, 3, 4-5. S is the measure as normal scores of it
 - Perea and Harer 2015, 10.1007/s10208-014-9206-z, sliding windows and persistence
 - Atienza et al. 2020, 10.1016/j.patcog.2020.107509, persistent entropy
 - Schreiber and Schmitz 2000, surrogate time series
-- Bobrowski and Skraba 2023, 10.1038/s41598-023-37842-2, death divided by birth as the length of a loop
+- Sizemore et al. 2018, 10.1007/s10827-017-0672-6, death divided by birth over the density of a network
+- Bobrowski and Skraba 2023, 10.1038/s41598-023-37842-2, death divided by birth in clouds of points
