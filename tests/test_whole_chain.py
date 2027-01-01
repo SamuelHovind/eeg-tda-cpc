@@ -8,7 +8,7 @@ import pandas as pd
 import pytest
 from scipy.signal import lfilter
 
-from eegtda import pipeline, preflight
+from eegtda import checks, pipeline, preflight
 from eegtda.cohort import data_use, metadata
 from eegtda.config import Config
 from eegtda.paths import Paths
@@ -103,6 +103,11 @@ def test_known_answers(small):
     assert use["selected patients"]["total"] == "5" and use["minutes"]["used in the analysis"] == "16"
     p = {k.split(" at least")[0]: v for k, v in use["selected patients"].items()}
     assert {"ANALYSED", "suppressed", "fewer than 8 usable minutes"} <= set(p) and set(p.values()) <= {"5", "<5", "*"}
+
+    c = checks.before_the_test(small, 0.5)  # the checks read what the stages really save
+    assert len(c) == 5 and c["steady lag: pooled coupling / mean of single minutes"] == "too few patients with coupling"
+    m = list(checks.minutes_and_days(small, 0.5).values())
+    assert m[0]["day 1"].startswith("5 ") and m[1]["8 minutes"].startswith("<5") and m[1]["20 minutes"].startswith("0")
 
 
 def test_a_patient_lost_in_stage_1_comes_back(small, monkeypatch):

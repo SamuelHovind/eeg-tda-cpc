@@ -13,8 +13,8 @@ It is answered in two parts, each with its own verdict:
 | **Signal** | one moment of one electrode | a pattern the signal keeps returning to |
 
 Two things are answered per part:
-- **The verdict:** does the main measure, the longest loop, add to the ordinary measures in explaining the outcome (CPC at discharge: 1-2 / 3 / 4-5)?
-- **Feasibility:** how do five standard topological measures perform (repeatable, own information, relation to CPC, added value)?
+- **The verdict:** do the loops add to the ordinary measures in explaining the outcome (CPC at discharge: 1-2 / 3 / 4-5)? Five characteristics are tested with one shared correction: how many loops, the longest, the total length, the spread of the lengths, and the place (how early or late they appear).
+- **Feasibility:** how do seven topological measures perform (repeatable, own information, relation to CPC, added value)?
 
 The CPC test is run once, and only for measures that are repeatable.
 
@@ -32,7 +32,7 @@ The CPC test is run once, and only for measures that are repeatable.
 ## How to run (secure side, Linux, Python 3.9 or newer)
 All commands are given in the program folder.
 
-**1. Prepare.** Needs numpy, scipy, pandas, pyarrow, joblib, PyYAML, ripser and scikit-learn. matplotlib is only for the head map.
+**1. Prepare.** Needs numpy, scipy, pandas, pyarrow, joblib, PyYAML, ripser and scikit-learn. matplotlib is only for the head map and the loop figures.
 ```bash
 source ~/tda-env/bin/activate
 export PYTHONPATH=src OMP_NUM_THREADS=1
@@ -61,30 +61,25 @@ The command prints only a job number; the text goes to `study.log`. A second sta
 ```bash
 python -m eegtda.study --config configs/viking.yaml --status
 ```
-**Before step 7: extra checks.** Counts of patients only; reads no CPC and changes nothing. `extra_checks.py` may lie in `scripts/`, never in `src/`. How to read it: document 2.
-```bash
-python scripts/extra_checks.py --config configs/viking.yaml
-```
-**Also before step 7: the two extra exploratory tests, without CPC.** `exploratory_loops.py` lies in `scripts/`, never in `src/`. It reads no CPC here. What it tests: document 2.
-```bash
-python scripts/exploratory_loops.py --config configs/viking.yaml --jobs 4
-```
+**Before step 7: read the checks.** Section 3 of `results/export/study/data_use.txt` holds four counts that say how far the results can be trusted, and `summary.txt` says whether the two extra exploratory tests go on. How to read them: document 2.
+
 **7. Run the CPC test, once,** when status shows "part 1 finished: True" and `results/export/study/summary.txt` has been read.
 ```bash
 python -m eegtda.study --config configs/viking.yaml --cpc
 ```
 After this, neither part can be run again in the same output folder.
 
-**Then the two extra exploratory tests.** Report both, whatever they show. They cannot change a verdict.
-```bash
-python scripts/exploratory_loops.py --config configs/viking.yaml --cpc
-```
+The same command also gives the two extra exploratory tests. Report both, whatever they show. They cannot change a verdict.
+
+**Do not use the separate scripts of version 1.1.4** (`exploratory_loops.py`, `extra_checks.py`). They are part of the program now. `exploratory_loops.py` would also print a wrong smallest odds ratio.
 
 **8. Extra tables, if wanted.** Description only, no p-values, and they change nothing in the study.
 ```bash
 python scripts/head_map.py --config configs/viking.yaml --jobs 4      # signal part per electrode and region
 python scripts/topology_steps.py --config configs/viking.yaml         # ordinary measures, building blocks and loops, step by step
+python scripts/loop_figures.py results/export/study/cpc_test.json     # mean persistence image, landscape and Betti-1 curve per CPC group
 ```
+`loop_figures.py` needs matplotlib and reads only the exported file, so it can also be run on another computer. The figures are description only. CPC 3 has few patients, so its panels look more uneven and stronger in colour by chance.
 
 ## Good to know
 | Situation | What to do |
@@ -96,7 +91,7 @@ python scripts/topology_steps.py --config configs/viking.yaml         # ordinary
 | Changed code or settings | The program refuses to continue in the old output folder. Use new, empty output folders (`paths` in `configs/viking.yaml`) |
 | Which data were used, and why not the rest | `results/export/study/data_use.txt` |
 | Write the export folder again | `--export` |
-| Time | Roughly 5-10 hours for about 551 patients (estimate from test data) |
+| Time | Roughly 6-12 hours for about 551 patients (estimate from test data). The 10-second pieces add about half a minute per patient and job |
 
 **Until the main part has finished,** do not change code or settings. **After the CPC test,** the method can no longer be changed without having seen results.
 

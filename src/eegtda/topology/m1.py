@@ -6,12 +6,18 @@ chosen. Every measure is the value of the network minus the median of the patien
 which go through identical steps. A single chance link can close a 4-electrode loop, so each value is
 the mean over AVG_DRAWS copies of the network with its own noise level added.
 
-  longest_avg    log(death / birth) of the longest loop: the MAIN measure of the part
+The five MAIN measures of the part, tested together against CPC:
+  number_avg     how many: mean number of open loops at COUNT_DENSITIES
+  longest_avg    log(death / birth) of the longest loop
   total_avg      sum of all bar lengths (area under the Betti-1 curve)
+  spread_avg     standard deviation of the bar lengths: high when a few are long and the rest short
+  place_avg      mean birth: the share of all links that is in place when the loops open (high = late)
+Compared with them:
   entropy_avg    persistent entropy of the bar lengths
-  number_avg     mean number of open loops at COUNT_DENSITIES
   landscape_avg  area under all persistence landscapes
-  maxlog         the longest loop without the noisy copies; curve: Betti-1 at every rank
+For figures: curve (Betti-1 at every rank), image (loops per cell of birth x length) and landscape_layers (the
+first LAYERS layers), as the network minus the mean of its surrogates.
+  maxlog         the longest loop without the noisy copies
   loop_nodes     electrodes in the shortest cycle through the link that opens the longest loop; 4 is
                  also what ONE lagged source pair gives through volume conduction
   longest5_avg   as longest_avg, but only loops of at least LONG_LOOP electrodes count (0 if there are
@@ -33,11 +39,14 @@ import numpy as np
 
 from eegtda.topology.graph_topology import EDGES, N_EDGES, N, edge_ranks, loop_bars, residual
 
-STANDARD = ("longest_avg", "total_avg", "entropy_avg", "number_avg", "landscape_avg")  # the main measure first
+STANDARD = ("number_avg", "longest_avg", "total_avg", "spread_avg", "place_avg", "entropy_avg", "landscape_avg")
+N_MAIN = 5  # the first five are the main measures
 READOUTS = (*STANDARD, "maxlog")  # in the order of `summary`
 AVG_DRAWS = 20
 COUNT_DENSITIES = (0.05, 0.10, 0.15, 0.20, 0.25)
 LONG_LOOP = 5  # electrodes
+IMAGE_BINS, LAYERS = 19, 5  # cells per side of the image (nine ranks each); layers of the landscape
+LANDSCAPE_RANKS = np.arange(2, N_EDGES + 1, 3)
 
 
 def thresholds(vals: np.ndarray, alpha: float = 0.05, axis: int = 0) -> tuple[np.ndarray, np.ndarray]:
@@ -56,17 +65,29 @@ def bar_ranks(z: np.ndarray, distance: bool = False) -> np.ndarray:
 
 
 def summary(z: np.ndarray, distance: bool = False) -> np.ndarray:
-    """STANDARD, then Betti-1 at every rank, of one network."""
+    """STANDARD, then Betti-1 at every rank, the image and the landscape (flattened), of one network."""
     d, e = bar_ranks(z, distance), N_EDGES
     if not d.size:
-        return np.zeros(len(STANDARD) + e)
+        return np.zeros(len(STANDARD) + e + IMAGE_BINS**2 + LAYERS * LANDSCAPE_RANKS.size)
     ranks = np.arange(1, e + 1)
     curve = ((d[:, :1] <= ranks) & (d[:, 1:] > ranks)).sum(axis=0)
     cuts = np.rint(np.array(COUNT_DENSITIES) * e).astype(int)
     x = (d[:, 1] - d[:, 0]) / e
     p = x / x.sum()
-    return np.array([np.log(d[:, 1] / d[:, 0]).max(), x.sum(), -(p * np.log(p)).sum(), curve[cuts - 1].mean(),
-                     (x**2).sum() / 4, *curve])  # fmt: skip
+    size = e / IMAGE_BINS
+    image = np.zeros((IMAGE_BINS, IMAGE_BINS))
+    np.add.at(image, (((d[:, 0] - 1) // size).astype(int), ((d[:, 1] - d[:, 0] - 1) // size).astype(int)), 1)
+    return np.r_[curve[cuts - 1].mean(), np.log(d[:, 1] / d[:, 0]).max(), x.sum(), x.std(), d[:, 0].mean() / e,
+                 -(p * np.log(p)).sum(), (x**2).sum() / 4, curve, image.ravel(), layers(d, LANDSCAPE_RANKS, LAYERS).ravel() / e]  # fmt: skip
+
+
+def layers(bars: np.ndarray, grid: np.ndarray, n: int) -> np.ndarray:
+    """(n, grid) the first n layers of the persistence landscape."""
+    tents = np.clip(np.minimum(grid - bars[:, :1], bars[:, 1:] - grid), 0, None)
+    out = np.zeros((n, grid.size))
+    top = -np.sort(-tents, axis=0)[:n]
+    out[: len(top)] = top
+    return out
 
 
 def cycle_lengths(ranks: np.ndarray) -> np.ndarray:
@@ -104,8 +125,8 @@ def score(z: np.ndarray, surrogates: np.ndarray, rng: np.random.Generator, dista
     s = np.asarray(surrogates, dtype=float)
     nets = np.vstack([np.asarray(z, dtype=float)[None], s])
     sd = s.std(axis=0)
-    raw = np.array([summary(v, distance)[0] for v in nets])
-    avg = np.zeros((len(nets), len(STANDARD) + nets.shape[1]))
+    raw = np.array([summary(v, distance)[STANDARD.index("longest_avg")] for v in nets])
+    avg = np.zeros((len(nets), len(summary(nets[0]))))
     long = np.zeros(len(nets))
     for _ in range(AVG_DRAWS):
         copies = nets + sd * rng.normal(size=nets.shape)
@@ -115,7 +136,9 @@ def score(z: np.ndarray, surrogates: np.ndarray, rng: np.random.Generator, dista
     avg /= AVG_DRAWS
     cols = dict(zip(READOUTS, (*avg[:, : len(STANDARD)].T, raw)))
     out: dict[str, Any] = {}
-    out["curve"] = avg[0, len(STANDARD) :] - avg[1:, len(STANDARD) :].mean(axis=0)
+    rest = avg[0, len(STANDARD) :] - avg[1:, len(STANDARD) :].mean(axis=0)
+    out["curve"], image, land = np.split(rest, [N_EDGES, N_EDGES + IMAGE_BINS**2])
+    out["image"], out["landscape_layers"] = image.reshape(IMAGE_BINS, IMAGE_BINS), land.reshape(LAYERS, -1)
     if long_loops:
         cols["longest5_avg"] = long
     for k, v in cols.items():
@@ -135,7 +158,8 @@ def patient_readouts(conn: dict[str, np.ndarray], rng: np.random.Generator) -> d
         sc = score(conn[f"pn_{src}_z"], conn[f"pn_{src}_surrogates"], rng, distance, name == "ta")
         halves = [score(conn[f"pn_{src}_halves"][i], conn[f"pn_{src}_half_surrogates"][i], rng, distance, name == "ta") for i in range(2)]
         if name != "ta":  # used for the main band only
-            sc.pop("curve")
+            for k in ("curve", "image", "landscape_layers"):
+                sc.pop(k)
         out.update({f"m1_{name}_{k}": np.asarray(v) for k, v in sc.items()})
         out.update({f"m1_{name}_{k}_half": np.array([h[k] for h in halves], dtype=float) for k in READOUTS})
         if name == "ta":

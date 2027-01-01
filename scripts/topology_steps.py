@@ -10,7 +10,7 @@ changes nothing in the study. Every group is tried alone and together with the c
                      recording; not clustering, modularity and the like (coupling only)
   building blocks    Betti-0, triangles, 4-cliques (coupling only): what the loops are made from (the
                      Euler identity ties the number of loops to them)
-  loops              the main measure of the part: the longest loop
+  loops              the five main measures of the part: number, longest, total, spread and place
   all topology       building blocks + loops (coupling only)
 
 Model: the same kind as the study's "added value": proportional odds over the same CPC groups. Sex is in
@@ -19,7 +19,7 @@ against 1-2 in patients not used to fit, the same splits for every model, 10 x 5
 are 95 % patient bootstraps.
 
 Not the same as the study: its "added value" takes one measure at a time and also gives the classical
-model a curved prediction of that measure. A gain here can therefore be a curved relation with the
+model a curved prediction of that measure; here the five enter together. A gain here can therefore be a curved relation with the
 classical measures, or the same thing measured more precisely. The study's verdicts stand.
 """
 
@@ -131,7 +131,8 @@ def main(argv: list[str] | None = None) -> int:
            "Sex is in every model."]  # fmt: skip
     table = [["part", "row", "name", "measures", "estimate", "low", "high"]]
     for part, main in MAIN.items():
-        who = [p for p, ok in zip(ps, np.isfinite(values(ps, main))) if ok]
+        five = np.column_stack([values(ps, n) for n in main])
+        who = [p for p, ok in zip(ps, np.isfinite(five).all(axis=1)) if ok]
         ids = [p["id"] for p in who]
         y, _ = groups_of(cpc.reindex(ids).to_numpy(float), mg)
         out += ["", part.upper()]
@@ -139,7 +140,7 @@ def main(argv: list[str] | None = None) -> int:
             out.append(f"  not done: a CPC group has fewer than {mg} patients")
             continue
         g = {"K": rank_normal(ordinary(who, part == "signal")[0]),
-             "L": rank_normal(values(who, main)[:, None])}  # fmt: skip
+             "L": rank_normal(five[np.isfinite(five).all(axis=1)])}  # fmt: skip
         if part == "coupling":
             g["S"] = g["K"][:, [ORDINARY.index(n) for n in SIMPLE]]
             g["B"] = rank_normal(_fill([[p[f"x_{b}"] for b in BLOCKS] for p in who]))

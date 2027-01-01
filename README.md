@@ -6,8 +6,9 @@ reliable information that ordinary EEG measures do not? Two parts with separate 
 1. **Coupling:** loops in the network between the 19 electrodes.
 2. **Signal:** loops in the shape of the signal over time, one electrode at a time, minus linear surrogates.
 
-Each part has one main measure, the longest loop, tested once: does it add to the ordinary measures in explaining
-CPC at discharge? A feasibility table shows how five standard topological measures perform.
+Each part has five main measures of its loops (number, longest, total length, spread of the lengths, place), tested once with
+one shared correction: do they add to the ordinary measures in explaining CPC at discharge? A feasibility table shows how
+seven topological measures perform.
 
 ## Run
 
@@ -41,6 +42,7 @@ src/eegtda/   study.py       the command: order, locks, export
               preprocessing/ Stage 1    windows/ Stage 2    connectivity/ Stage 3    topology/ Stage 4
               benchmarks/    the ordinary measures
               milestone1.py  repeatability; which measures go on      cpc_test.py  the CPC test
+              exploratory.py two extra exploratory tests           checks.py    counts to read before the CPC test
               stats/, export.py
 tests/        made-up data only; run with `pytest` (not needed on the secure side)
 ```

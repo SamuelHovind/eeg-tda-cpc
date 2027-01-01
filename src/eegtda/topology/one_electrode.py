@@ -13,8 +13,11 @@ already gives is taken out. Two things are needed for that:
   alone      made from this electrode only; one phase shift shared by 19 electrodes spoils each spectrum
 A small remainder is left; for the longest loop it mainly follows the slope of the spectrum.
 
-Main measure: longest (loop). Compared with it: total (persistence = area under the Betti-1 curve),
-entropy (persistent entropy), number (of loops), landscape (area). Also reported: four without
+Five main measures, tested together against CPC: number (of loops), longest (loop), total (persistence =
+area under the Betti-1 curve), spread (standard deviation of the lengths) and place (mean birth: the radius at
+which the loops open). Compared with them: entropy (persistent entropy) and landscape (area). For figures:
+the Betti-1 curve, the image (loops per cell of birth x length) and the first LAYERS layers of the landscape.
+Also reported: four without
 subtraction (`_raw`), all 19 electrodes in one cloud (`all19_`, topology/delay.py), and longest and total
 with every dot centred and scaled to length 1 (`_centred`), with the same surrogates. In made-up EEG the
 centred ones saw repeating discharges better and strong rhythms worse, and rose with bursts.
@@ -25,6 +28,8 @@ as more than bursts if the measure is repeatable in patients with little suppres
 
   segments   n_segments per half, evenly spread over the clean 5 s segments that Stage 3 stored
   scaling    per electrode over all segments of the half; delay per electrode and half
+  long       the longest loop again from 10 s pieces with a delay up to 0.48 s (`longest_10s`), for an exploratory test:
+             better for slow rhythms, less repeatable in made-up patients
   points     150 per cloud (farthest-point sampling), bars in units of the cloud's median distance
 """
 
@@ -33,14 +38,20 @@ from __future__ import annotations
 import numpy as np
 
 from eegtda.topology import delay
+from eegtda.topology.m1 import layers
 
-STANDARD = ("longest", "total", "entropy", "number", "landscape")  # the main measure first
-NAMES = ("total", "number", "entropy", "longest", "landscape")  # order in the files
+STANDARD = ("number", "longest", "total", "spread", "place", "entropy", "landscape")  # the first five are the main measures
+NAMES = ("total", "number", "entropy", "longest", "landscape", "spread", "place")  # order in the files
 RAW = ("total", "number", "entropy", "longest")  # also reported without subtraction
 CENTRED = ("longest", "total")  # also with every dot centred and scaled to length 1
 ALL19 = tuple(f"all19_{c}" for c in delay.SUMMARIES)
 MEASURES = (*NAMES, *(f"{c}_raw" for c in RAW), *(f"{c}_centred" for c in CENTRED), *ALL19)  # everything Milestone 1 reports
+LONG_PIECE_S, LONG_DELAY, LONG_MIN = 10.0, 62, 6  # seconds; samples at 128 Hz; pieces needed per half
 GRID = np.linspace(0.02, 1.5, 40)  # radius / median distance
+IMAGE_BINS, BIRTH_STEP, LENGTH_STEP = 30, 0.05, 0.03  # cells of the image; the last cell also holds what lies beyond it
+LANDSCAPE_GRID, LAYERS = np.linspace(0, 1.5, 61), 5
+PICTURES = {"curve": (GRID.size,), "image": (IMAGE_BINS, IMAGE_BINS), "landscape_layers": (LAYERS, LANDSCAPE_GRID.size)}  # for figures
+N_PICTURES = sum(int(np.prod(s)) for s in PICTURES.values())
 
 
 def end_match(x: np.ndarray, longest_cut: int) -> np.ndarray:
@@ -61,15 +72,18 @@ def key(name: str) -> str:
 
 
 def cloud(d: np.ndarray) -> np.ndarray:
-    """NAMES, then the Betti-1 curve on GRID, of one cloud."""
+    """NAMES, then PICTURES (flattened: Betti-1 curve on GRID, image, landscape), of one cloud."""
     med = float(np.median(d[np.triu_indices(len(d), 1)]))
     b = delay.bars(d) / med if med > 0 else np.empty((0, 2))
     if not len(b):
-        return np.zeros(len(NAMES) + GRID.size)
+        return np.zeros(len(NAMES) + N_PICTURES)
     x = b[:, 1] - b[:, 0]
     p = x / x.sum()
     betti = ((b[:, :1] <= GRID) & (b[:, 1:] > GRID)).sum(axis=0)
-    return np.r_[x.sum(), len(x), -(p * np.log(p)).sum(), x.max(), (x**2).sum() / 4, betti]
+    image = np.zeros((IMAGE_BINS, IMAGE_BINS))
+    np.add.at(image, tuple(np.minimum(v // s, IMAGE_BINS - 1).astype(int) for v, s in ((b[:, 0], BIRTH_STEP), (x, LENGTH_STEP))), 1)
+    return np.r_[x.sum(), len(x), -(p * np.log(p)).sum(), x.max(), (x**2).sum() / 4, x.std(), b[:, 0].mean(),
+                 betti, image.ravel(), layers(b, LANDSCAPE_GRID, LAYERS).ravel()]  # fmt: skip
 
 
 def clouds(y: np.ndarray, lag: int, dim: int, n_points: int) -> np.ndarray:
@@ -83,13 +97,13 @@ def patient_readouts(conn: dict[str, np.ndarray], rng: np.random.Generator, dim:
     """e1_* from Stage 3's dl_x (S, C, T) and dl_half (S,). For each of NAMES: data minus surrogates
     (`e1_total`), the same per half (`_half`), without subtraction (`_raw`, `_raw_half`) and the
     surrogates themselves (`_surr`, `_surr_half`); for CENTRED data minus surrogates (`e1_total_centred`);
-    e1_curve and e1_curve_surr (GRID). NaN when a half
+    e1_curve and e1_curve_surr (GRID); e1_image and e1_landscape_layers (data minus surrogates). NaN when a half
     has fewer than `min_segments` clean segments; {} when Stage 3 stored no segments."""
     if "dl_x" not in conn:
         return {}
     x, half = np.asarray(conn["dl_x"], dtype=float), np.asarray(conn["dl_half"])
     k, c = len(NAMES), x.shape[1]
-    end = k + GRID.size
+    end = k + N_PICTURES
     v, s = np.full((2, 2, end + len(CENTRED)), np.nan)
     n, tau, used = [int((half == i).sum()) for i in range(2)], np.full((2, c), np.nan), [0, 0]
     if min(n) >= min_segments:
@@ -104,7 +118,12 @@ def patient_readouts(conn: dict[str, np.ndarray], rng: np.random.Generator, dim:
                     data.append(clouds(y, lag[e], dim, n_points))
                     surr += [clouds(delay.surrogate(y, rng), lag[e], dim, n_points) for _ in range(n_surrogates)]
             v[i], s[i] = np.mean(data, axis=0), np.mean(surr, axis=0)
-    out = {"curve": v[:, k:end].mean(axis=0), "curve_surr": s[:, k:end].mean(axis=0), "delay_half": tau, "n_half": used}
+    at = k + GRID.size
+    out = {"curve": v[:, k:at].mean(axis=0), "curve_surr": s[:, k:at].mean(axis=0), "delay_half": tau, "n_half": used}
+    for m in ("image", "landscape_layers"):
+        n_cells = int(np.prod(PICTURES[m]))
+        out[m] = (v - s)[:, at : at + n_cells].mean(axis=0).reshape(PICTURES[m])
+        at += n_cells
     for j, m in enumerate(NAMES):
         for tag, h in (("", v[:, j] - s[:, j]), ("_raw", v[:, j]), ("_surr", s[:, j])):
             out.update({m + tag: h.mean(), f"{m}{tag}_half": h})
@@ -112,3 +131,26 @@ def patient_readouts(conn: dict[str, np.ndarray], rng: np.random.Generator, dim:
         h = v[:, j] - s[:, j]
         out.update({f"{m}_centred": h.mean(), f"{m}_centred_half": h})
     return {f"e1_{a}": np.array(b) for a, b in out.items()}
+
+
+def long_readouts(conn: dict[str, np.ndarray], rng: np.random.Generator, dim: int = 7, n_points: int = 150,
+                  n_segments: int = 20, n_surrogates: int = 2) -> dict[str, np.ndarray]:  # fmt: skip
+    """e1_longest_10s and its halves from Stage 3's dl_x10: the longest loop minus surrogates, with the steps above, and the share
+    of electrodes at the longest delay (`_limit`). NaN when a half has fewer than LONG_MIN pieces."""
+    if "dl_x10" not in conn:
+        return {}
+    x, half = np.asarray(conn["dl_x10"], dtype=float), np.asarray(conn["dl_half10"])
+    v, limit, j = np.full(2, np.nan), [], NAMES.index("longest")
+    if min((half == i).sum() for i in range(2)) >= LONG_MIN:
+        for i in range(2):
+            seg = delay.standardise(x[half == i])
+            lag = [delay.embedding_delay(seg[:, [e]], longest=LONG_DELAY) for e in range(seg.shape[1])]
+            limit += [t >= LONG_DELAY for t in lag]
+            out = []
+            for w in seg[np.unique(np.rint(np.linspace(0, len(seg) - 1, min(n_segments, len(seg)))).astype(int))]:
+                for e, t in enumerate(lag):
+                    y = end_match(w[e], w.shape[1] // 5)[None]
+                    s = [cloud(delay.distances(delay.surrogate(y, rng), t, dim, n_points))[j] for _ in range(n_surrogates)]
+                    out.append(cloud(delay.distances(y, t, dim, n_points))[j] - np.mean(s))
+            v[i] = np.mean(out)
+    return {"e1_longest_10s": np.array(v.mean()), "e1_longest_10s_half": v, "e1_longest_10s_limit": np.array(np.mean(limit) if limit else np.nan)}

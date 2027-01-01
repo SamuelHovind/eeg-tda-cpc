@@ -7,7 +7,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from eegtda import cpc_test, milestone1, pipeline, study
+from eegtda import checks, cpc_test, milestone1, pipeline, study
 from eegtda.cohort import data_use
 from eegtda.config import Config, ConfigError
 from eegtda.paths import Paths
@@ -33,6 +33,8 @@ def ready(monkeypatch, tmp_configs):
     monkeypatch.setattr(milestone1, "minutes_table", lambda cfg, ids: {f"{k}_min": {"n": 120 if k <= 10 else 60} for k in milestone1.MINUTES})
     monkeypatch.setattr(data_use, "selection", lambda cfg: block)
     monkeypatch.setattr(data_use, "processing", lambda cfg, s: block)
+    for name in ("before_the_test", "minutes_and_days"):  # these need the files of the real stages; see test_whole_chain
+        monkeypatch.setattr(checks, name, lambda cfg, s: {"a check": "120"})
     monkeypatch.setattr(study, "run_stage", lambda s, cfg, n_jobs=1, resume=False: calls.append((s, cfg.analysis_minutes)))
     return config, calls
 

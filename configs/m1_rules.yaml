@@ -1,6 +1,6 @@
-# The rules of the study, fixed before any CPC result. The five measures per part, and
-# which is the main one, are set in the code: src/eegtda/topology/m1.py and one_electrode.py (STANDARD).
-version: 6
+# The rules of the study, fixed before any CPC result. The measures per part, and
+# which five are the main ones, are set in the code: src/eegtda/topology/m1.py and one_electrode.py (STANDARD).
+version: 7
 population_suppression_max: 0.5   # patients suppressed this share of the time or more are left out
 gates:
   min_reliability: 0.5            # repeatability of the two halves; stops only if its whole interval is lower

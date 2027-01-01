@@ -29,7 +29,7 @@ from typing import Any
 
 import yaml
 
-from eegtda import cpc_test, milestone1, preflight
+from eegtda import checks, cpc_test, milestone1, preflight
 from eegtda.cohort import data_use, reporting
 from eegtda.cohort.metadata import eligible_ids, index_recordings
 from eegtda.config import Config
@@ -113,7 +113,9 @@ def export(config: str, cfg: Config) -> None:
     m1 = mask(m1)
     cpc = mask(_read(src / "cpc_test.json")) if (src / "cpc_test.json").exists() else None
     summary = milestone1.table(m1) + ["", *(cpc_test.table(cpc, m1) if cpc else ["CPC test: not run yet (--cpc)"])]
-    data = (data_use.table(use["selection"], "1. WHAT WAS SELECTED") + data_use.table(use["processing"], "2. WHAT WAS USED"))
+    data = [line for k, title in (("selection", "1. WHAT WAS SELECTED"), ("processing", "2. WHAT WAS USED"),
+                                  ("checks", "3. CHECKS TO READ BEFORE THE CPC TEST (docs, 2)"),
+                                  ("more", "4. OTHER MINUTES AND DAYS, not used (rounded to 5)")) for line in data_use.table(use[k], title)]  # fmt: skip
     settings = {"code_and_settings": fingerprint(config, cfg), "analysis_minutes": f"{cfg.analysis_minutes} min",
                 "patients_stopped_by_a_program_error": len(failed_ids(cfg)), "packages": _packages()}  # fmt: skip
     text = {"summary.txt": "\n".join(summary) + "\n", "data_use.txt": "\n".join(data) + "\n",
@@ -174,8 +176,9 @@ def blind_part(config: str, jobs: int, limit: int | None = None, accept_failed: 
             cfg = _load(config, limit)
         run_stage(s, cfg, n_jobs=jobs, resume=True)
     with outcome_blind():
-        _json(study / "data_use.json", {"selection": data_use.selection(cfg),
-                                        "processing": data_use.processing(cfg, float(rules["population_suppression_max"]))})  # fmt: skip
+        most = float(rules["population_suppression_max"])
+        _json(study / "data_use.json", {"selection": data_use.selection(cfg), "processing": data_use.processing(cfg, most),
+                                        "checks": {"patients": checks.before_the_test(cfg, most)}, "more": checks.minutes_and_days(cfg, most)})  # fmt: skip
         milestone1.run(cfg, rules)
         ps = milestone1.load(cfg, eligible_ids(cfg))
         later = {"with enough usable minutes": [p["id"] for p in ps],
@@ -212,7 +215,9 @@ def cpc_part(config: str, accept_failed: bool = False) -> int:
     now = datetime.now(timezone.utc).isoformat(timespec="seconds")
     state = {"attempts": state["attempts"] + 1, "started": now, "completed": False}
     _json(lock, state)  # an attempt that crashed gave no result and may be repeated; attempts are counted
-    _json(d / "cpc_test.json", {**cpc_test.run(cfg, rules, _read(d / "milestone1.json")["goes_on"]),
+    m1 = _read(d / "milestone1.json")
+    more = tuple(k for k, v in m1["exploratory"].items() if v["goes_on"])
+    _json(d / "cpc_test.json", {**cpc_test.run(cfg, rules, m1["goes_on"], more),
                                 "attempt_number": f"attempt {state['attempts']}"})  # fmt: skip
     _json(lock, {**state, "completed": True})
     export(config, cfg)

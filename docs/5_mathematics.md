@@ -45,19 +45,23 @@ So the number of loops at each rank is closely tied to the number of triangles. 
 **Betti-0** follows the minimum spanning tree: each of its 18 pairs joins two components.
 
 ## 3. Measures
-The longest loop is the main measure; the others are compared with it. For bars [b_i, d_i) with lengths l_i = d_i - b_i:
+The first five below are the main measures (number, longest, total, spread, place); entropy and landscape area are compared with them. For n bars [b_i, d_i) with lengths l_i = d_i - b_i:
 
 | Measure | Definition |
 |---|---|
 | Longest loop, coupling | max log(d_i / b_i) |
 | Longest loop, signal | max l_i |
 | Total persistence | Σ l_i, equal to the area under the Betti-1 curve |
+| Spread of the lengths | √(Σ (l_i - l̄)² / n) |
+| Place | Σ b_i / n |
 | Persistent entropy | -Σ p_i log p_i, with p_i = l_i / Σ l |
 | Number of loops, signal | number of bars |
 | Number of loops, coupling | mean number of open loops at 5, 10, 15, 20, 25 % of the pairs |
 | Landscape area | Σ l_i² / 4, equal to the area under all landscapes |
 
 Unit of b and d: share of the 171 pairs (coupling), or the cloud's median distance (signal). No loops gives 0.
+
+**For figures.** Image: number of loops in each cell of birth × length, without smoothing (coupling 19 × 19 cells of 9 ranks; signal 30 × 30 cells of 0.05 × 0.03). Landscape: layer k at x is the k-th largest of max(0, min(x - b_i, d_i - x)), k = 1-5. Both as data minus the mean of the surrogates.
 
 **Loops of 5 or more electrodes** (reported). The size of a loop is the number of electrodes in the shortest cycle through the pair that opens it, among the pairs ranked before it. `coupling_longest_5plus` is max log(d_i / b_i) over loops of size 5 or more, 0 if there are none, with the same score S as below. `coupling_loop_electrodes` is the size of the longest loop of z itself.
 
@@ -90,7 +94,7 @@ $$S = \operatorname{mean}_{\text{electrodes, segments}}\left[\varphi(\text{data}
 Let A and B be a measure in the first and second half of the minutes, and r their correlation across patients.
 
 - **Reliable:** 2r / (1 + r) (Spearman-Brown). Stopped if the upper end of its 95 % patient-bootstrap interval is below 0.5.
-- **What is left** (reported, decides nothing): S and its two halves as normal scores of their ranks, minus their linear prediction from the normal scores of the ordinary measures. Share = variance of the rest of S, corrected for the number of measures. Repeatability = 2r / (1 + r) of the rest of the two halves. Smallest odds ratio = exp(2.80 / √I) with I = (free patients) · share · (1 - 0.4³ - 0.1³ - 0.5³) / 3, for 40 / 10 / 50 % in the three groups (Whitehead 1993). It is too low: raise it to the power 1.3, or 1.6 when the ordinary measures predict CPC very well (document 2).
+- **What is left** (reported, decides nothing): S and its two halves as normal scores of their ranks, minus their linear prediction from the normal scores of the ordinary measures. Share = variance of the rest of S, corrected for the number of measures. Repeatability = 2r / (1 + r) of the rest of the two halves. Smallest odds ratio = exp(1.3 · (√7.0 + 0.84) / √I), where 7.0 is about the likelihood ratio that the shared correction asks for (6.5-7.6 in made-up cohorts; 3.84 for a single test), with I = (free patients) · share · (1 - 0.4³ - 0.1³ - 0.5³) / 3, for 40 / 10 / 50 % in the three groups (Whitehead 1993). The factor 1.3 comes from made-up cohorts, where the formula without it was too optimistic; when the ordinary measures predict CPC very well it should be about 1.6 (document 2).
 - **Measurable** (coupling): a patient is flagged "above" if the share of pairs over their surrogates' 95th percentile is itself unusual for the surrogates, and "below" likewise with the 5th. Share above minus share below ≥ 0.10.
 - **Calibrated** (coupling): share of all pairs below their surrogates' 5th percentile ≤ 0.075.
 - **Unique** (reported, decides nothing): 1 - R²/r. R² is the cross-validated share of the measure in one half predicted by ordinary measures from the **other** half, averaged over both directions, never below 0. The best of the predictions counts: ridge regression on values, ridge on ranks, and curved ones (trees; squares and products of the first 8 principal components). Dividing by r is right because r is the most that any predictor from the other half could explain.
@@ -98,8 +102,8 @@ Let A and B be a measure in the first and second half of the minutes, and r thei
 ## 6. CPC test
 Outcome G = 1, 2, 3 for CPC 1-2, 3, 4-5. S is the measure as normal scores of its ranks.
 
-- **Added value (the verdict, for the main measure):** proportional odds model logit P(G ≤ j) = θ_j - η. The model with sex, electrode layout, all ordinary measures (normal scores of their ranks) and their curved prediction of S is compared with the same model plus S. Likelihood ratio; p from 1000 permutations of the part of S that the model without S does not explain (Freedman-Lane), within groups of the same sex and layout. If the model cannot be fitted, p = 1. AUROC for CPC 3-5 against 1-2 from 5-fold cross-validation, repeated 3 times; its interval comes from drawing patients again with fixed predictions and is somewhat too narrow.
-- **The other four measures:** the same test, each with its own curved prediction, with the same 1000 permutations of the patients for all four. The correction is Westfall-Young, step-down: with the likelihood ratios in falling order, the corrected p of number k is the share of permutations in which the largest ratio of the measures k to 4 is at least as large, and never smaller than the one before. The uncorrected p is shown beside it.
+- **Added value (each measure by itself):** proportional odds model logit P(G ≤ j) = θ_j - η. The model with sex, electrode layout, all ordinary measures (normal scores of their ranks) and their curved prediction of S is compared with the same model plus S. Likelihood ratio; p from 1000 permutations of the part of S that the model without S does not explain (Freedman-Lane), within groups of the same sex and layout. If the model cannot be fitted, p = 1. AUROC for CPC 3-5 against 1-2 from 5-fold cross-validation, repeated 3 times; its interval comes from drawing patients again with fixed predictions and is somewhat too narrow.
+- **The verdict:** the five main measures of a part are tested with the same 1000 permutations of the patients, each with its own curved prediction. The verdict is positive if at least one corrected p is at most 0.05. The correction is Westfall-Young, step-down: with the likelihood ratios in falling order, the corrected p of number k is the share of permutations in which the largest ratio of the measures k to 5 is at least as large, and never smaller than the one before. Entropy and landscape area are corrected in the same way, for the two of them. The uncorrected p is shown beside it.
 - **Noise taken out** (information): linear regression of G on sex, layout, S and s. Here s = Σ w_k x_k is one number, the ridge prediction of S from the ordinary measures x. The noise variance of s is estimated from the two halves, (s₁ - s₂)/2, and subtracted (errors in variables), at most 80 %. The covariance of the noise of s and of S, estimated in the same way, is subtracted too, because both come from the same minutes. The halves are first put on the scale of the whole. Noise that both halves share is not seen.
 - **Trend** (interval only): S = α + βG + sex + layout + error, in SD per group step, 95 % patient bootstrap.
 
@@ -110,3 +114,5 @@ Outcome G = 1, 2, 3 for CPC 1-2, 3, 4-5. S is the measure as normal scores of it
 - Schreiber and Schmitz 2000, surrogate time series
 - Sizemore et al. 2018, 10.1007/s10827-017-0672-6, death divided by birth over the density of a network
 - Bobrowski and Skraba 2023, 10.1038/s41598-023-37842-2, death divided by birth in clouds of points
+
+**Extra exploratory tests** (`exploratory.py`). The same test and model for two more measures. Delta coupling loops: X also holds ten measures of the delta network (clustering, modularity, efficiency, Fiedler value, spread of links and of electrode strengths, mean coupling in four groups of distance) and the longest coupling loop. Signal loops from 10-second segments: as in the signal part, with the delay at most 62 samples (0.48 s) and at least 6 segments per half. The two p-values are corrected with Holm.

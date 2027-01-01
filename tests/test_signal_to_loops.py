@@ -148,7 +148,7 @@ def test_loops_of_a_network():
 def test_loops_of_five_or_more_electrodes():
     long, size = m1.longest_loops(np.array([ring([0, 4, 9, 14], 5), ring([0, 4, 9, 14, 17], 5), ring([0, 4, 9, 14, 17, 7], 5)]))
     assert size.tolist() == [4, 5, 6]
-    all_loops = [m1.summary(ring(n, 5))[0] for n in ([0, 4, 9, 14], [0, 4, 9, 14, 17], [0, 4, 9, 14, 17, 7])]
+    all_loops = [m1.summary(ring(n, 5))[m1.STANDARD.index("longest_avg")] for n in ([0, 4, 9, 14], [0, 4, 9, 14, 17], [0, 4, 9, 14, 17, 7])]
     assert long[0] < 0.5 * all_loops[0] and np.allclose(long[1:], all_loops[1:])  # one source pair gives a loop of 4
     from scipy.sparse.csgraph import shortest_path
 
@@ -187,6 +187,25 @@ def test_a_ring_of_neighbours_is_seen_without_the_distance_correction():
     assert out[False] > 0.4 and out[False] > 1.5 * out[True]
 
 
+def test_the_five_measures_say_what_their_names_say():
+    at = m1.STANDARD.index
+    z = np.random.default_rng(4).normal(size=N_EDGES)
+    d, s = m1.bar_ranks(z), m1.summary(z)
+    x = (d[:, 1] - d[:, 0]) / N_EDGES
+    assert s[at("spread_avg")] == pytest.approx(np.sqrt(np.mean((x - x.mean()) ** 2))) and s[at("place_avg")] == pytest.approx(d[:, 0].mean() / N_EDGES)
+    rest = s[len(m1.STANDARD) + N_EDGES :]
+    image, land = rest[: m1.IMAGE_BINS**2], rest[m1.IMAGE_BINS**2 :].reshape(m1.LAYERS, -1)
+    assert image.sum() == len(d) and (np.diff(land, axis=0) <= 0).all()
+    bars, grid = np.array([[0.0, 4.0], [1.0, 3.0]]), np.linspace(0, 4, 401)
+    both = m1.layers(bars, grid, 5)
+    assert both[0].max() == 2 and both[1].max() == 1 and both[2:].max() == 0
+    assert both.sum() * 0.01 == pytest.approx((4**2 + 2**2) / 4, rel=1e-3)  # the area `landscape` measures
+    rng, t = np.random.default_rng(0), np.arange(640) / FS
+    c = one_electrode.cloud(delay.distances((np.sin(2 * np.pi * 6 * t) + 0.1 * rng.normal(size=640))[None], 5, 7, 100))
+    k, g = len(one_electrode.NAMES), one_electrode.GRID.size
+    assert c.size == k + one_electrode.N_PICTURES and c[k + g : k + g + one_electrode.IMAGE_BINS**2].sum() == c[one_electrode.NAMES.index("number")]
+
+
 def test_stage4_reports_every_band(patient):
     cfg, _, table = patient
     from eegtda.topology.stage import topology_for_patient
@@ -197,6 +216,10 @@ def test_stage4_reports_every_band(patient):
     for b in ("ta", "dist", "theta", "alpha", "delta"):
         assert np.isfinite(r[f"m1_{b}_total_avg"]) and r[f"m1_{b}_total_avg_half"].shape == (2,)
     assert np.isfinite(r["e1_total"]) and np.isfinite(r["dl_total"]) and np.isfinite(r["dl_betti0"])
+    for k in ("m1_ta_spread_avg", "m1_ta_place_avg", "e1_spread", "e1_place"):
+        assert np.isfinite(r[k]) and r[f"{k}_half"].shape == (2,)
+    assert r["m1_ta_image"].shape == (19, 19) and r["e1_image"].shape == (30, 30) and "m1_theta_image" not in r
+    assert r["m1_ta_landscape_layers"].shape == (5, 57) and r["e1_landscape_layers"].shape == (5, 61)
 
 
 def test_signal_loops_know_a_rhythm_from_noise_and_need_enough_pieces():

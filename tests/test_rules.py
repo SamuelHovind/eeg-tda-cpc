@@ -42,9 +42,9 @@ def quick(cfg, tmp_path):
 
 def test_the_lists_are_the_ones_in_the_documents():
     assert len(m.ORDINARY) == 31 and len(m.ordinary_names(True)) == 51
-    five = ("longest", "total", "entropy", "number", "landscape")
-    assert m.COMPARED == {p: tuple(f"{p}_{k}" for k in five) for p in ("coupling", "signal")}
-    assert m.MAIN == {"coupling": "coupling_longest", "signal": "signal_longest"} and set(m.SIMPLE) | set(m.SPECTRUM) < set(m.ORDINARY)
+    five = ("number", "longest", "total", "spread", "place")
+    assert m.COMPARED == {p: tuple(f"{p}_{k}" for k in (*five, "entropy", "landscape")) for p in ("coupling", "signal")}
+    assert m.MAIN == {p: tuple(f"{p}_{k}" for k in five) for p in ("coupling", "signal")} and set(m.SIMPLE) | set(m.SPECTRUM) < set(m.ORDINARY)
     assert len(m.SIMPLE) == 23 and len(m.SPECTRUM) == 10
     assert not set(m.BLOCKS) & set(m.ordinary_names(True)) and len(set(m.ordinary_names(True))) == 51
     text = (REPO / "docs" / "6_ordinary_measures_and_sources.md").read_text(encoding="utf-8")
@@ -72,7 +72,7 @@ def test_milestone1_lets_repeatable_measures_go_on_and_never_reads_cpc(cfg):
             p[f"{k}_half"] = np.random.default_rng(int(p["id"][-3:])).normal(size=2)
         p["pn_ta_z"] = p["pn_ta_z"] * 0  # no coupling at all
     rep = m.analyse(ps, RULES)
-    assert set(rep["goes_on"]) == set(m.COMPARED["signal"][1:]) and "not measurable" in rep["measures"]["coupling_total"]["decision"]
+    assert set(rep["goes_on"]) == set(m.COMPARED["signal"]) - {"signal_longest"} and "not measurable" in rep["measures"]["coupling_total"]["decision"]
     assert "not repeatable enough" in rep["measures"]["signal_longest"]["decision"]
     assert any("NO" in line for line in m.table(rep))
 
@@ -153,19 +153,23 @@ def test_only_information_that_ordinary_measures_lack_is_shown(quick, own, stren
     rep = cpc_test.run(quick, QUICK, m1["goes_on"])
     for part, names in m.COMPARED.items():
         a = {n: rep["results"][n]["added"] for n in names}
-        main = a.pop(m.MAIN[part])
-        assert main["shown"] is expected and main["p_final"] == main["p"] and "p_noise_corrected" in main
-        assert main["ordinary_measures"] == (31 if part == "coupling" else 51) and main["auroc_ordinary"] > 0.55
-        assert "with_suppressed_patients" in main and ("beyond_building_blocks" in main) == (part == "coupling")
-        assert main["with_fewer_measures"]["ordinary_measures"] == (23 if part == "coupling" else 10)
-        assert ("with_little_suppression" in main) == (part == "signal") and 0 < m1["measures"][m.MAIN[part]]["left"]["share"] < 1
+        assert any(a[n]["shown"] for n in m.MAIN[part]) is expected
+        for n in m.MAIN[part]:
+            main = a[n]
+            assert "p_noise_corrected" in main and rep["results"][n]["role"] == "main"
+            assert main["ordinary_measures"] == (31 if part == "coupling" else 51) and main["auroc_ordinary"] > 0.55
+            assert "with_suppressed_patients" in main and ("beyond_building_blocks" in main) == (part == "coupling")
+            assert main["with_fewer_measures"]["ordinary_measures"] == (23 if part == "coupling" else 10)
+            assert ("with_little_suppression" in main) == (part == "signal") and 0 < m1["measures"][n]["left"]["share"] < 1
+            assert rep["results"][n]["auroc_alone"] > 0.5
+        assert all("p_noise_corrected" not in a[n] for n in names if n not in m.MAIN[part])
         assert all(1 >= v["p_final"] >= v["p"] > 0 and "lr_permuted" not in v and "lr" not in v for v in a.values())
-        assert max(v["p_final"] for v in a.values()) >= max(v["p"] for v in a.values())
-        assert rep["results"][m.MAIN[part]]["auroc_alone"] > 0.5
-    assert set(rep["results"]) == set(m.MEASURES)  # everything is reported, ten are tested
-    assert sum("added" in v for v in rep["results"].values()) == 10
+    assert set(rep["results"]) == set(m.MEASURES)  # everything is reported, fourteen are tested
+    assert sum("added" in v for v in rep["results"].values()) == 14
+    assert np.shape(rep["persistence_images"]["signal"]["CPC 1-2"]["mean"]) == (30, 30)
+    assert np.shape(rep["landscapes"]["coupling"]["CPC 3"]["mean"]) == (5, 57)
     text = "\n".join(cpc_test.table(mask(json.loads(json.dumps(rep, default=float))), m1))
-    assert ("ADDS to" in text) is expected and ("adds (exploratory)" in text or not expected) and "patient-0" not in text
+    assert ("LOOPS ADD to" in text or "NETWORK STRUCTURE ADDS" in text) is expected and ("adds (exploratory)" in text or not expected) and "patient-0" not in text
 
 
 def test_ordinary_information_in_small_differences_is_not_lost(quick):
@@ -252,13 +256,55 @@ def test_the_longest_loop_is_described_without_a_test(quick):
 
 def test_what_may_be_said():
     good = {"shown": True, "fit_ok": True, "p_noise_corrected": 0.01, "beyond_building_blocks": {"odds_ratio_ci": [1.1, 2.0]}}
-    say = lambda part, a, **ms: cpc_test.verdict({"part": part, "added": {**good, **a}}, ms)  # noqa: E731
-    assert say("coupling", {})[0] == "ADDS to ordinary measures" == say("signal", {})[0]
-    assert say("signal", {})[1].startswith("Also shown") and "misses many" in say("signal", {"p_noise_corrected": 0.2})[1]
-    low = say("signal", {}, low_repeatability=True)
-    assert low[0] == "ADDS to ordinary measures" and "low repeatability" in low[1]
-    assert "not shown for loops" in say("coupling", {"beyond_building_blocks": {"odds_ratio_ci": [0.9, 2.0]}})[0]
-    assert say("coupling", {"shown": False})[0].startswith("NOT SHOWN")
+
+    def say(part, change, **ms):
+        """change: what differs for each main measure from one that is not shown; None: it did not go on."""
+        res = {n: {"added": {**good, "shown": False}} for n in m.MAIN[part]}
+        for k, v in change.items():
+            res[f"{part}_{k}"] = {} if v is None else {"added": {**good, **v}}
+        return cpc_test.verdict(part, res, {f"{part}_{k}": v for k, v in ms.items()})
+
+    assert say("coupling", {"longest": {}, "place": {}})[0] == "LOOPS ADD to ordinary measures, through: longest, place"
+    assert say("signal", {"spread": {}})[0] == "LOOPS ADD to ordinary measures, through: spread"
+    both = say("signal", {"spread": {}, "total": {"p_noise_corrected": 0.2}})[1]
+    assert "taken out: spread." in both and "misses many" in both and "misses many" not in say("signal", {"spread": {}})[1]
+    low = say("signal", {"total": {}}, total={"low_repeatability": True})
+    assert low[0].startswith("LOOPS ADD") and "Low repeatability: total." in low
+    near = {"beyond_building_blocks": {"odds_ratio_ci": [0.9, 2.0]}}
+    assert "not shown for loops" in say("coupling", {"number": near})[0]
+    assert "Beyond triangles, 4-cliques and Betti-0 too: longest." in say("coupling", {"number": near, "longest": {}})
+    assert say("coupling", {})[0].startswith("NOT SHOWN")
+    one = say("coupling", {"place": None}, place={"decision": "stops: not repeatable enough"})
+    assert one[0].startswith("NOT SHOWN") and one[-1] == "Not tested: place (not repeatable enough)"
+    assert say("signal", dict.fromkeys(("number", "longest", "total", "spread", "place")))[0].startswith("NOT TESTED")
+
+
+def test_the_five_main_measures_share_one_correction(quick):
+    """One measure with own information is found, the verdict needs the corrected p, and the two compared measures do not enter."""
+    ps, cpc = cohort(260, seed=3)
+    rng, z = np.random.default_rng(2), (cpc.to_numpy() - 3) / 1.5
+    for i, p in enumerate(ps):
+        p["e1_place"] = 0.9 * z[i] + rng.normal()
+        p["e1_place_half"] = p["e1_place"] + 0.4 * rng.normal(size=2)
+    use(quick, ps, cpc)
+    full, fewer = (cpc_test.run(quick, QUICK, go)["results"] for go in (list(m.COMPARED["signal"]), list(m.MAIN["signal"])))
+    assert full["signal_place"]["added"]["shown"] and full["signal_place"]["role"] == "main"
+    assert all(full[n]["added"]["p_final"] == fewer[n]["added"]["p_final"] for n in m.MAIN["signal"])
+    assert full["signal_entropy"]["added"]["p_final"] >= full["signal_entropy"]["added"]["p"]
+
+
+def test_the_figures_are_drawn_from_the_export(quick, tmp_path):
+    pytest.importorskip("matplotlib")
+    import importlib.util
+
+    ps, cpc = cohort(260)
+    use(quick, ps, cpc)
+    f = tmp_path / "cpc_test.json"
+    f.write_text(json.dumps(mask(json.loads(json.dumps(cpc_test.run(quick, QUICK, []), default=float)))))
+    spec = importlib.util.spec_from_file_location("loop_figures", REPO / "scripts" / "loop_figures.py")
+    script = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(script)
+    assert script.main([str(f)]) == 0 and {p.name for p in tmp_path.glob("*.png")} == {"loops_coupling.png", "loops_signal.png"}
 
 
 def test_a_model_that_cannot_be_fitted_shows_nothing():

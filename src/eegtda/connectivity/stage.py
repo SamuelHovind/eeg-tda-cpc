@@ -5,6 +5,7 @@ Output `Paths.connectivity(pid)` (.npz):
   pn_{ta,theta,alpha,delta}_*       network (171 edges) of 4-13, 4-8, 8-13 and 1-4 Hz with surrogates and halves
   pn_signal*, pn_pair_count*, ...   ordinary measures and facts about the minutes
   dl_x, dl_half                     clean 5 s segments (S, 19, T) float16 uV and the half each belongs to
+  dl_x10, dl_half10                 the same in segments of 10 s, for an exploratory test
   dl_spatial*                       (signal part) ordinary measures of how the electrodes differ and relate
 """
 
@@ -28,6 +29,7 @@ from eegtda.connectivity.pooled import (
 from eegtda.paths import Paths
 from eegtda.preprocessing.harmonize import apply_reference, load_harmonized
 from eegtda.topology.delay import clean_segments
+from eegtda.topology.one_electrode import LONG_PIECE_S
 from eegtda.utils.files import save_npz
 from eegtda.utils.seeds import make_rng
 from eegtda.windows.subepochs import segment_starts, str_to_mask, subepoch_plan
@@ -55,7 +57,7 @@ def connectivity_for_patient(cfg: Config, patient_id: str, table: pd.DataFrame) 
     c, blk = cfg.connectivity, cfg.connectivity.block
     band = (float(c.band_hz[0]), float(c.band_hz[1]))
     rows = table.reset_index(drop=True).iloc[pos]
-    stats, delta, power, cross, segs, freqs = [], [], [], [], [], np.empty(0)
+    stats, delta, power, cross, segs, long_segs, freqs = [], [], [], [], [], [], np.empty(0)
     data, sfreq, loaded = np.empty(0), 0.0, ""
     for row in rows.itertuples(index=False):
         if str(row.recording_id) != loaded:  # one recording in memory at a time
@@ -77,6 +79,7 @@ def connectivity_for_patient(cfg: Config, patient_id: str, table: pd.DataFrame) 
         cross.append(cross_blocks(spec, blk))
         power.append((np.abs(spec) ** 2).sum(axis=0))
         segs.append(clean_segments(x, clean, plan.starts, plan.n_seg, int(round(cfg.delay.segment_s * sfreq))))
+        long_segs.append(clean_segments(x, clean, plan.starts, plan.n_seg, int(round(LONG_PIECE_S * sfreq))))
     out = network_arrays(cfg, patient_id, rows, info, stats, power, freqs, delta)
     h = (len(pos) + 1) // 2  # the same split as patient_network
     parts = (slice(None), slice(0, h), slice(h, None))
@@ -91,6 +94,8 @@ def connectivity_for_patient(cfg: Config, patient_id: str, table: pd.DataFrame) 
         out["pn_loudest"] = sd.max() / np.maximum(np.median(sd), 1e-9)
     out["dl_x"] = seg[0].astype(np.float16)  # relative error < 0.05 %
     out["dl_half"] = np.repeat([0, 1], [len(s) for s in seg[1:]])
+    out["dl_x10"] = np.concatenate(long_segs).astype(np.float16)
+    out["dl_half10"] = np.repeat([0, 1], [sum(len(s) for s in long_segs[p]) for p in parts[1:]])
     return out
 
 
@@ -100,7 +105,9 @@ def network_arrays(cfg: Config, patient_id: str, rows: pd.DataFrame, info: dict[
     """pn_* arrays: networks with surrogates and halves, the signed coupling, each minute's own
     estimate, the spectrum of power and coupling, and the minutes' day, span, amplitude, suppression."""
     bins: dict[str, np.ndarray | None] = {"ta": None}
-    bins.update({k: (freqs >= float(lo)) & (freqs < float(hi)) for k, (lo, hi) in cfg.connectivity.subbands_hz.items()})
+    top = float(cfg.connectivity.band_hz[1])  # the last band keeps its upper edge, as the whole band does
+    bins.update({k: (freqs >= float(lo)) & ((freqs < float(hi)) | ((float(hi) == top) & np.isclose(freqs, top)))
+                 for k, (lo, hi) in cfg.connectivity.subbands_hz.items()})  # fmt: skip
     rng = make_rng(cfg.project.seed, "stage3", patient_id, "pooled_surrogates")
     pn = patient_network(stats, cfg.connectivity.n_surrogates, rng, bins)
     d2 = (len(delta) + 1) // 2  # both halves need 4 blocks for surrogates that differ

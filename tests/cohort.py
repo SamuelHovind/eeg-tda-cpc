@@ -42,6 +42,8 @@ def cohort(n=260, seed=0, own=0.0, by_severity=0.0, noise=0.4):
             p[f"{k}_p_upper"], p[f"{k}_p_lower"] = (0.01, 1.0) if i % 2 else (0.5, 0.5)
         p["m1_ta_curve"] = rng.normal(size=N_EDGES)
         p["e1_curve"], p["e1_curve_surr"] = rng.normal(size=40), rng.normal(size=40)
+        p["m1_ta_image"], p["e1_image"] = rng.normal(size=(19, 19)), rng.normal(size=(30, 30))
+        p["m1_ta_landscape_layers"], p["e1_landscape_layers"] = rng.normal(size=(5, 57)), rng.normal(size=(5, 61))
         ps.append(p)
     return ps, pd.Series(cpc.astype(float), index=[p["id"] for p in ps])
 

@@ -1,14 +1,15 @@
 """Milestone 1: which loop measures are good enough to be tested against CPC? Reads no CPC.
 
-The same five standard measures are judged in both parts. The first, the longest loop, is the MAIN
-measure: it alone gives the verdict of its part. The other four are compared with it. Each goes on when it is
+The same seven measures are judged in both parts. Five describe the loops and are the MAIN measures: how many
+(number), the longest, the total length, the spread of the lengths, and the place (when they open). Together
+they give the verdict of their part. Entropy and landscape area are compared with them. Each goes on when it is
   reliable     the interval of the repeatability of the two halves of the recording reaches min_reliability;
                a value under it is labelled "low repeatability" (a strict limit stopped true effects without
                preventing false ones)
 and, for the coupling part, when the networks themselves hold coupling:
   measurable   more patients have links above their surrogates than below (min_excess)
   calibrated   not too many links below the surrogates, which would mean that they fit badly
-Beside this, for reading the result: what is `left` of a main measure after the ordinary ones, and `unique`, the share of the repeatable variance that the ordinary
+Beside this, for reading the result: what is `left` of each main measure after the ordinary ones, and `unique`, the share of the repeatable variance that the ordinary
 measures do not predict in the other half of the recording (the best of three predictions: straight
 line on values, on ranks, and curved). It depends on the list, falls with better ordinary measures and
 is too high with few patients, so it decides nothing.
@@ -21,6 +22,7 @@ are built from; they are reported on their own (BLOCKS).
 from __future__ import annotations
 
 import json
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -47,8 +49,8 @@ from eegtda.connectivity.pooled import choose_windows, pair_dominance
 from eegtda.paths import Paths
 from eegtda.stats.prediction import cv_r2
 from eegtda.topology.graph_topology import DISTANCE_QUARTILE, residual
+from eegtda.topology.m1 import N_MAIN, thresholds
 from eegtda.topology.m1 import STANDARD as COUPLING_STANDARD
-from eegtda.topology.m1 import thresholds
 from eegtda.topology.one_electrode import MEASURES as SIGNAL_ALL
 from eegtda.topology.one_electrode import STANDARD as SIGNAL_STANDARD
 from eegtda.topology.one_electrode import key
@@ -68,6 +70,8 @@ FEWER = {"coupling": SIMPLE, "signal": SPECTRUM}
 BLOCKS = ("betti0", "triangles", "four_cliques")
 MINUTES = (6, 8, 10, 12, 14, 16, 20)
 LITTLE_SUPPRESSION = 0.05  # share of the time
+FOUND_IN_80 = 1.3  # the formula in `left_over` is too optimistic: effects of its size were found in 61 % of made-up cohorts, not 80 %
+SHARED_CUT = 7.0  # likelihood ratio that the strongest of five measures must reach after the shared correction: 6.5-7.6 in made-up cohorts
 AGAINST_SURROGATES = ("coupling_longest", "coupling_longest_5plus")  # patients above and below their own
 
 # name in the reports -> key in the patient's data; `<key>_half` holds the two halves
@@ -77,12 +81,13 @@ COUPLING = {
                                                           ("alpha", "alpha"), ("delta", "delta")) for c in ("longest", "total")},
     "coupling_longest_5plus": "m1_ta_longest5_avg", "coupling_longest_single": "m1_ta_maxlog", "coupling_loop_electrodes": "m1_ta_loop_nodes",
 }  # fmt: skip
-SIGNAL = {**{f"signal_{c}": key(c) for c in SIGNAL_ALL}, "signal_all19_betti0": "dl_betti0"}
+SIGNAL = {**{f"signal_{c}": key(c) for c in SIGNAL_ALL}, "signal_all19_betti0": "dl_betti0", "signal_longest_10s": "e1_longest_10s"}
 OTHER = {**{b: f"x_{b}" for b in BLOCKS}, **{f"mean_coupling_{b}": f"x_mean_{b}" for b in ("theta", "alpha", "delta")}}
 MEASURES = {**COUPLING, **SIGNAL, **OTHER}
 COMPARED = {"coupling": tuple(f"coupling_{c.removesuffix('_avg')}" for c in COUPLING_STANDARD),
             "signal": tuple(f"signal_{c}" for c in SIGNAL_STANDARD)}  # fmt: skip
-MAIN = {part: names[0] for part, names in COMPARED.items()}  # the verdict of each part rests on this one
+MAIN = {part: names[:N_MAIN] for part, names in COMPARED.items()}  # the verdict of each part rests on these five together
+LONGEST = {part: f"{part}_longest" for part in COMPARED}
 
 
 def part_of(name: str) -> str:
@@ -172,12 +177,17 @@ def reliability(h: np.ndarray, n_boot: int = 1000, seed: int = 0) -> dict[str, A
 
 def network_measures(z: np.ndarray, signed: np.ndarray, pairs: float, delta: float) -> list[float]:
     """NETWORK of one network of debiased wPLI squared."""
-    z = np.asarray(z, dtype=float)
+    return list(_network_measures(np.asarray(z, float).tobytes(), np.asarray(signed, float).tobytes(), float(pairs), float(delta)))
+
+
+@lru_cache(maxsize=8192)  # every loop measure is tested against the same ordinary measures of the same patients
+def _network_measures(z: bytes, signed: bytes, pairs: float, delta: float) -> tuple[float, ...]:
+    z, signed = np.frombuffer(z), np.frombuffer(signed)
     w = weights(z)
     m = float(w.sum() / (len(w) * (len(w) - 1)))
-    return [float(z.mean()), clustering_coefficient(w), modularity(w), global_efficiency(w) / m if m > 0 else 0.0,
-            fiedler_value(w), *weight_spread(z), float(pairs), pair_dominance(signed) if pairs >= 1 else 0.0,
-            *(float(z[DISTANCE_QUARTILE == q].mean()) for q in range(4)), float(delta)]  # fmt: skip
+    return (float(z.mean()), clustering_coefficient(w), modularity(w), global_efficiency(w) / m if m > 0 else 0.0,
+            fiedler_value(w), *weight_spread(z), pairs, pair_dominance(signed) if pairs >= 1 else 0.0,
+            *(float(z[DISTANCE_QUARTILE == q].mean()) for q in range(4)), delta)  # fmt: skip
 
 
 def _fill(x) -> np.ndarray:
@@ -264,14 +274,15 @@ def uniqueness(y: np.ndarray, h: np.ndarray, whole: np.ndarray, halves: np.ndarr
     return float(1 - np.mean(cross) / r) if r > 0 and np.isfinite(cross).all() else float("nan")
 
 
-def left_over(y: np.ndarray, h: np.ndarray, whole: np.ndarray) -> dict[str, float]:
+def left_over(y: np.ndarray, h: np.ndarray, whole: np.ndarray, cut: float = ndtri(0.975) ** 2) -> dict[str, float]:
     """What the CPC test has to work with, on ranks as there, without CPC. y: the measure; h: its halves;
     whole: ordinary measures.
       share          of the differences between patients that the ordinary measures do not explain
       repeatability  of that rest in the two halves; before: of the measure itself, on ranks
       odds_ratio     per SD, about the smallest that is found in 80 % of cohorts of this size, if 40 / 10 / 50 %
-                     have CPC 1-2 / 3 / 4-5 (information of a proportional-odds model, Whitehead 1993). Somewhat
-                     too low when the ordinary measures explain much."""
+                     have CPC 1-2 / 3 / 4-5 (information of a proportional-odds model, Whitehead 1993), raised to the power
+                     FOUND_IN_80. Still too low when the ordinary measures explain CPC very well. cut: the
+                     likelihood ratio needed (default: one test at 5 %; SHARED_CUT for the main measures)."""
     n, c = len(y), np.column_stack([np.ones(len(y)), rank_normal(whole)])
     q = np.linalg.svd(c, full_matrices=False)
     q = q[0][:, q[1] > 1e-9 * q[1][0]]
@@ -284,7 +295,7 @@ def left_over(y: np.ndarray, h: np.ndarray, whole: np.ndarray) -> dict[str, floa
     info = free * share * (1 - 0.4**3 - 0.1**3 - 0.5**3) / 3
     return {"share": share, "repeatability": sb(float(np.corrcoef(rest[:, 1:].T)[0, 1])),
             "repeatability_before": sb(float(np.corrcoef(v[:, 1:].T)[0, 1])),
-            "odds_ratio": float(np.exp((ndtri(0.975) + ndtri(0.8)) / np.sqrt(info)))}  # fmt: skip
+            "odds_ratio": float(np.exp(FOUND_IN_80 * (np.sqrt(cut) + ndtri(0.8)) / np.sqrt(info)))}  # fmt: skip
 
 
 def minutes_table(cfg: Config, ids: list[str]) -> dict[str, Any]:
@@ -357,11 +368,11 @@ def analyse(ps: list[dict], rules: dict) -> dict[str, Any]:
         if name not in COMPARED.get(part, ()):
             continue
         whole, halves = lists[part]
-        v["role"] = "main" if name == MAIN[part] else "compared"
+        v["role"] = "main" if name in MAIN[part] else "compared"
         v["unique"] = uniqueness(y[ok], h[ok], whole[ok], halves[:, ok], rel)
-        if name == MAIN[part]:
-            v["left"] = left_over(y[ok], h[ok], whole[ok])
-        if name == MAIN["coupling"]:
+        if name in MAIN[part]:
+            v["left"] = left_over(y[ok], h[ok], whole[ok], SHARED_CUT)
+        if name in MAIN["coupling"]:
             v["unique_beyond_building_blocks"] = uniqueness(y[ok], h[ok], np.hstack([whole, blocks])[ok],
                                                             np.concatenate([halves, blocks_h], axis=2)[:, ok], rel)  # fmt: skip
         if part == "signal":
@@ -376,6 +387,9 @@ def analyse(ps: list[dict], rules: dict) -> dict[str, Any]:
         rep["goes_on"] += [] if why else [name]
     rep["loops_of_the_network"] = {**{k: shares(v, 1) for k, v in loop_groups(pop).items()},
                                    "surrogates_with_4_electrodes": _share([_f(p, "m1_ta_loop4_surr") for p in pop])}  # fmt: skip
+    from eegtda import exploratory  # it uses this module
+
+    rep["exploratory"] = exploratory.blind(pop, rules)
     rep["enough_patients_for_unique"] = len(pop) >= int(g["min_patients_unique"])
     rep["ordinary_measures"] = {part: x[0].shape[1] for part, x in lists.items()}
     rep["ordinary_repeatability"] = {part: ordinary_repeatability(x[1], part == "signal") for part, x in lists.items()}
@@ -402,16 +416,15 @@ def table(rep: dict[str, Any]) -> list[str]:
         if "reliability_little_suppression" in v:
             out.append(f"  {'':20s}repeatable in patients suppressed under {LITTLE_SUPPRESSION:.0%} of the time: {f(v['reliability_little_suppression']).strip()}")
     out += ["", "  WHAT IS LEFT OF THE MAIN MEASURES AFTER THE ORDINARY ONES (on ranks, as in the CPC test)"]
-    for part, n in MAIN.items():
-        w = shown.get(n, {}).get("left") or {}
-        if w.get("share") == w.get("share") is not None:  # neither missing nor NaN
-            out += [f"    {n}: {f(100 * w['share']).strip().split('.')[0]} % of the differences between patients are left; repeatability {f(w['repeatability']).strip()}"
-                    f" (before: {f(w['repeatability_before']).strip()})",
-                    f"      with {rep['ordinary_measures'][part]} ordinary measures and this many patients, odds ratios under about "
-                    f"{f(w['odds_ratio']).strip()} per SD will often be missed"]  # fmt: skip
+    for part, names in MAIN.items():
+        left = {n: w for n in names for w in [shown.get(n, {}).get("left") or {}] if w.get("share") == w.get("share") is not None}  # neither missing nor NaN
+        out += [f"    {part}, {rep['ordinary_measures'][part]} ordinary measures"] if left else []
+        out += [f"      {n:20s}{100 * w['share']:3.0f} % of the differences between patients are left; repeatability {f(w['repeatability']).strip()}"
+                f" (before: {f(w['repeatability_before']).strip()}); odds ratios under about {f(w['odds_ratio']).strip()} per SD will often be missed"
+                for n, w in left.items()]  # fmt: skip
     out += ["    Little or unrepeatable rest: `not shown` is then likely even if loops matter", ""]
     q = rep["ordinary_repeatability"]
-    out += ["  the first of each part is the main measure; the others are compared with it",
+    out += ["  the first five of each part are the main measures; entropy and landscape are compared with them",
             "  repeatability of the ordinary measures, median (lowest quarter): "
             + ", ".join(f"{p} {f(v['median']).strip()} ({f(v['lowest_quarter']).strip()})" for p, v in q.items()),
             "    about 0.9: noise explains few false `adds`; about 0.7: many (docs, 3)"]  # fmt: skip
@@ -425,7 +438,9 @@ def table(rep: dict[str, Any]) -> list[str]:
             + f" (4 in {g['surrogates_with_4_electrodes']:.0%} of the surrogates)",
             "      4 is also what one pair of connected sources gives, without any ring"]  # fmt: skip
     out += [f"    {n}: above own surrogates {g[n]['above']}, below {g[n]['below']} (by chance about 5 % each)" for n in AGAINST_SURROGATES]
-    return out
+    from eegtda import exploratory
+
+    return out + exploratory.table_blind(rep["exploratory"])
 
 
 def run(cfg: Config, rules: dict) -> dict[str, Any]:

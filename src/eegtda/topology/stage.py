@@ -20,6 +20,8 @@ def topology_for_patient(cfg: Config, patient_id: str, conn: dict[str, np.ndarra
         **one_electrode.patient_readouts(conn, make_rng(seed, "stage4", patient_id, "one_electrode"), d.dim,
                                          d.one_electrode_points, d.one_electrode_segments,
                                          d.one_electrode_surrogates, d.min_segments),
+        **one_electrode.long_readouts(conn, make_rng(seed, "signal10", patient_id), d.dim, d.one_electrode_points,
+                                      d.one_electrode_segments, d.one_electrode_surrogates),
         **delay.patient_readouts(conn, d.dim, d.n_points, d.quantile, d.min_segments),
         **delay.betti0(conn, d.dim, d.n_points, d.min_segments),
     }  # fmt: skip
